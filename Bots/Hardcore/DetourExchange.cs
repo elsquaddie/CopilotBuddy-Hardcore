@@ -4,17 +4,21 @@ using System.Text.Json;
 
 namespace Bots.Hardcore;
 
-internal sealed record DetourOption(string Choice, double StepYards, double ForwardYards);
+internal sealed record DetourOption(string Choice, double StepYards, double ForwardYards, double RiseYards = 0);
 internal sealed record DetourReply(Guid Id, string Choice);
 internal sealed record TravelLocation(double X, double Y, double Z);
 internal sealed record TravelContext(uint Map, uint Zone, TravelLocation Origin, TravelLocation Goal,
     double GoalYards, string Task, string Blocker, uint BlockerEntry, int Attempt);
-internal sealed record PriorityHint(Guid Id, DateTimeOffset ExpiresAt, string Choice, uint Map, uint Zone, int Level)
+internal sealed record PriorityHint(Guid Id, DateTimeOffset ExpiresAt, string Choice, uint Map, uint Zone, int Level, TravelLocation? Goal = null)
 {
     public string? Select(DateTimeOffset now, uint map, uint zone, int level) =>
         Id != Guid.Empty && ExpiresAt > now && ExpiresAt <= now.AddSeconds(15) && Map == map && Zone == zone && Level == level &&
         Choice is "visit_vendor_now" or "defer_vendor_visit" or "check_class_training" or "scan_local_vendors" or
-            "check_vendor_database" or "scan_ready_turnin" or "rescan_neutral_xp" ? Choice : null;
+            "check_vendor_database" or "scan_ready_turnin" or "rescan_neutral_xp" or "probe_shallow_route" or "probe_contour_route" ? Choice : null;
+
+    public bool MatchesGoal(TravelLocation current) => Goal is { } goal &&
+        Vector3.DistanceSquared(new((float)goal.X, (float)goal.Y, (float)goal.Z),
+            new((float)current.X, (float)current.Y, (float)current.Z)) <= 4;
 }
 
 internal sealed record DetourRequest(Guid Id, DateTimeOffset ExpiresAt, DetourOption[] Options, TravelContext? Context = null)

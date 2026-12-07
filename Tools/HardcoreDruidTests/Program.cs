@@ -57,6 +57,13 @@ Check(TravelStep.First(Vector3.Zero, [new Vector3(0, 0, .1f)]) == null,
 Check(TravelStep.BeforeBoundary(Vector3.Zero, new(6, 0, 0), new(6, 0, 0)) is { X: > 5 and < 6 } &&
     TravelStep.BeforeBoundary(Vector3.Zero, new(6, 0, 0), new(3, 0, 0)) == null,
     "move the test point inward from a mesh corner while preserving an intervening barrier");
+Check(TravelStep.ShortApproach(Vector3.Zero, new(8.47f, .54f, 2.98f), new(5.39f, .34f, 1.89f)) is { X: > 3 and < 5 } &&
+    TravelStep.ShortApproach(Vector3.Zero, new(8, 0, 2.8f), new(1.2f, 0, .4f)) == null,
+    "try a shorter uphill approach before the observed navmesh boundary without crossing it");
+Check(TravelStep.DetourProbes(Vector2.UnitX, 1).SequenceEqual([new(3, 4), new(0, 7), new(4, 10)]) &&
+    TravelStep.DetourProbes(Vector2.UnitX, -1).All(point => point.Y < 0) &&
+    TravelStep.DetourProbes(Vector2.UnitX, 1, contourFirst: true).First() == new Vector2(0, 7),
+    "sample both a narrow and a wide approach on each side of a blocked slope");
 var bodyRays = TravelStep.BodyRays(Vector3.Zero, new(5, 0, 0), .5f, 3).ToArray();
 Check(bodyRays.Length == 9 && bodyRays.Max(ray => ray.End.X) == 5.5f &&
     bodyRays.Any(ray => ray.Start.Y == .5f) && bodyRays.Any(ray => ray.Start.Y == -.5f) &&
@@ -125,6 +132,11 @@ Check(priorityHint.Select(DateTimeOffset.UnixEpoch, 1, 215, 4) == "visit_vendor_
     priorityHint.Select(priorityHint.ExpiresAt, 1, 215, 4) == null &&
     (priorityHint with { Choice = "attack" }).Select(DateTimeOffset.UnixEpoch, 1, 215, 4) == null,
     "accept a current Decisions maintenance priority only for the matching map, zone and level");
+var routeHint = priorityHint with { Choice = "probe_contour_route", Goal = new(-3430.3, -139.3, 103.1) };
+Check(routeHint.Select(DateTimeOffset.UnixEpoch, 1, 215, 4) == "probe_contour_route" &&
+    routeHint.MatchesGoal(new(-3430.3, -139.2, 103)) && !routeHint.MatchesGoal(new(-3430.3, -139.2, 107)) &&
+    !(routeHint with { Goal = null }).MatchesGoal(new(-3430.3, -139.2, 103)),
+    "apply a route recovery only to the same verified objective and floor");
 var profileHistory = new CharacterHistory().WithTrainingCheck(4)
     .WithMissingTrainer(1, 26324, DateTimeOffset.UnixEpoch);
 Check(profileHistory.TrainingLevel == 4 && profileHistory.WithTrainingCheck(2).TrainingLevel == 4 &&

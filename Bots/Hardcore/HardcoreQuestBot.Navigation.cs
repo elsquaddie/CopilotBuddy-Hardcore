@@ -1,5 +1,6 @@
 using System.IO;
 using System.Numerics;
+using System.Text.Json;
 using Styx.Helpers;
 using Styx.Logic.AreaManagement;
 using Styx.Logic.Pathing;
@@ -19,6 +20,8 @@ public partial class HardcoreQuestBot
     private int _recoveryAttempts;
     private string? _lastDetourSide;
     private bool _travelBacktracked;
+    private (WoWPoint Goal, double Until)? _questRouteRetry;
+    private double _nextRouteReport;
     private PendingDetour? _pendingDetour;
     private DetourExchange? _detourExchange;
     private GrindArea? _hotspotArea;
@@ -82,13 +85,30 @@ public partial class HardcoreQuestBot
         }
 
         if (!blockedStep && !_travelProgress.Stalled(new(start.X, start.Y, start.Z), _scene.Now)) return false;
+        bool contourFirst = false;
+        if (BotPoi.Current.Type is PoiType.QuestPickUp or PoiType.QuestTurnIn)
+        {
+            contourFirst = TryApplyDecisionsRecovery("probe_contour_route", goal);
+            if (contourFirst || TryApplyDecisionsRecovery("probe_shallow_route", goal))
+            {
+                _recoveryAttempts = 0;
+                _lastDetourSide = null;
+                _travelDetour = null;
+                if (!contourFirst && StepTo(goal, NoTarget, trace: true, allowJump: false))
+                {
+                    _travelProgress.Reset();
+                    _blockedSince = 0;
+                    return true;
+                }
+            }
+        }
         if (_recoveryAttempts >= 2)
         {
             exhausted = "no movement progress after two verified detour attempts";
             return true;
         }
 
-        var candidates = FindLocalDetours(start, goal);
+        var candidates = FindLocalDetours(start, goal, contourFirst);
         _recoveryAttempts++;
         if (candidates.Length == 0)
         {
@@ -121,6 +141,20 @@ public partial class HardcoreQuestBot
     }
 
     private static TravelLocation Describe(WoWPoint point) => new(Math.Round(point.X, 1), Math.Round(point.Y, 1), Math.Round(point.Z, 1));
+
+    private void ReportQuestRouteBlock(WoWPoint goal, string reason)
+    {
+        if (BotPoi.Current.Type is not (PoiType.QuestPickUp or PoiType.QuestTurnIn) || _scene.Now < _nextRouteReport)
+            return;
+        var me = _scene.Me;
+        _nextRouteReport = _scene.Now + 8;
+        Logging.WriteDebug("[HardcoreRoute] " + JsonSerializer.Serialize(new
+        {
+            map = me.MapId, zone = me.ZoneId, level = me.Level, origin = Describe(me.Location), goal = Describe(goal),
+            goalYards = Math.Round(me.Location.Distance(goal), 1), task = BotPoi.Current.Type.ToString(),
+            blocker = reason.StartsWith("no movement progress", StringComparison.Ordinal) ? "no_displacement" : _movementBlockKind
+        }));
+    }
 
     private bool TryBacktrack(string reason)
     {
@@ -175,7 +209,7 @@ public partial class HardcoreQuestBot
         return false;
     }
 
-    private VerifiedDetour[] FindLocalDetours(WoWPoint start, WoWPoint goal)
+    private VerifiedDetour[] FindLocalDetours(WoWPoint start, WoWPoint goal, bool contourFirst)
     {
         var direction = HardcoreTelemetry.XY(goal) - HardcoreTelemetry.XY(start);
         if (direction.LengthSquared() < 1) return [];
@@ -186,14 +220,19 @@ public partial class HardcoreQuestBot
         {
             string choice = side == 1 ? "left" : "right";
             if (choice == _lastDetourSide) continue;
-            var offset = direction * 4 + lateral * (side * 10);
-            var destination = new WoWPoint(start.X + offset.X, start.Y + offset.Y, start.Z);
-            if (!TryStep(destination, NoTarget, out var step)) continue;
-            var displacement = HardcoreTelemetry.XY(step) - HardcoreTelemetry.XY(start);
-            if (Vector2.Dot(displacement, lateral) * side < 2) continue;
-            var option = new DetourOption(choice,
-                Math.Round(displacement.Length(), 1), Math.Round(Vector2.Dot(displacement, direction), 1));
-            candidates.Add(new(option, destination));
+            foreach (var offset in TravelStep.DetourProbes(direction, side, contourFirst))
+            {
+                var probe = start.Add(offset.X, offset.Y, 0);
+                var destination = Navigator.FindNearestPoint(probe);
+                if (!HardcoreTelemetry.Valid(destination) || probe.Distance2D(destination) > 1.5 ||
+                    Math.Abs(destination.Z - start.Z) > 3 || !TryStep(destination, NoTarget, out var step)) continue;
+                var displacement = HardcoreTelemetry.XY(step) - HardcoreTelemetry.XY(start);
+                if (Vector2.Dot(displacement, lateral) * side < 2) continue;
+                var option = new DetourOption(choice, Math.Round(displacement.Length(), 1),
+                    Math.Round(Vector2.Dot(displacement, direction), 1), Math.Round(step.Z - start.Z, 1));
+                candidates.Add(new(option, destination));
+                break;
+            }
         }
         return candidates.OrderByDescending(candidate => candidate.Option.ForwardYards).ToArray();
     }

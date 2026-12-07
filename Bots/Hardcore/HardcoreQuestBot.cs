@@ -93,6 +93,8 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         _nextExperienceWaypointScan = 0;
         _options = HardcoreSettings.Load();
         ResetTravel();
+        _questRouteRetry = null;
+        _nextRouteReport = 0;
         ResetCapitalSale();
         _unavailableDatabaseMerchants.Clear();
         _merchantRouteBackoff.Clear();
@@ -341,6 +343,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         WoWMovement.MoveStop();
         BotPoi.Clear("Hardcore: changing active mode");
         ResetTravel();
+        _questRouteRetry = null;
         ResetReadyTurnIn();
         _experienceGoal = null;
         _repositionTarget = _openerTarget = 0;
@@ -881,7 +884,9 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             return RejectTravel(trace, $"navmesh could not verify step {start} -> {next}", "navmesh");
         if (blocked)
         {
-            var inset = TravelStep.BeforeBoundary(new(start.X, start.Y, start.Z), step, new(hit.X, hit.Y, hit.Z));
+            var origin = new Vector3(start.X, start.Y, start.Z);
+            var boundary = new Vector3(hit.X, hit.Y, hit.Z);
+            var inset = TravelStep.BeforeBoundary(origin, step, boundary) ?? TravelStep.ShortApproach(origin, step, boundary);
             if (inset is not { } inside || !Navigator.TryRaycast(start, new(inside.X, inside.Y, inside.Z), out _, out bool stillBlocked) || stillBlocked)
                 return RejectTravel(trace, $"navmesh boundary at {hit}, step {start} -> {next}, goal {destination}", "navmesh");
             next = new(inside.X, inside.Y, inside.Z);
@@ -937,6 +942,8 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (!_fresh || _paused || !_scene.Me.IsValid || _scene.Busy || _scene.Me.Level >= _options.StopLevel)
             return MoveResult.Failed;
         if (!HardcoreTelemetry.Valid(destination)) return MoveResult.Failed;
+        if (_questRouteRetry is { } retry && retry.Goal.Distance(destination) <= 2 && _scene.Now < retry.Until)
+            return MoveResult.Moved;
         if (_scene.Me.Location.Distance(destination) < Math.Clamp(precision, 1, 4))
         {
             ResetTravel();
@@ -957,6 +964,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             }
             RecoverTravel(destination, out exhausted, blockedStep: true);
         }
+        if (exhausted != null && merchantEntry == null) ReportQuestRouteBlock(destination, exhausted);
         if (exhausted != null && (hotspotArea == null || !TryAlternateHotspot(hotspotArea, destination, exhausted)) &&
             !TryDeferExperienceHotspot(destination, exhausted) && !TryBacktrack(exhausted))
         {
@@ -998,7 +1006,18 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         WoWMovement.MoveStop();
         if (_blockedSince == 0 || _scene.Now - _lastReport >= 10) Status(reason);
         if (_blockedSince == 0) _blockedSince = _scene.Now;
-        if (_scene.Now - _blockedSince > 25) return Halt(reason + "; held for 25s, review observer data/quest");
+        if (_scene.Now - _blockedSince > 25)
+        {
+            if (BotPoi.Current.Type is (PoiType.QuestPickUp or PoiType.QuestTurnIn) && _travelGoal is { } goal)
+            {
+                _questRouteRetry = (goal, _scene.Now + 5);
+                ResetTravel();
+                _blockedSince = 0;
+                Status($"quest approach stalled; keeping the objective and rechecking the route in 5s: {reason}");
+                return RunStatus.Success;
+            }
+            return Halt(reason + "; held for 25s, review observer data/quest");
+        }
         return RunStatus.Success;
     }
 

@@ -33,13 +33,17 @@ $choices = @(
     @{ value = 'check_vendor_database'; description = 'No suitable live merchant has a verified approach. Look for another reachable merchant in the zone database and verify it against the live world.' }
     @{ value = 'scan_ready_turnin'; description = 'Recheck completed quests and nearby live, friendly turn-in NPCs. Continue only when a reachable NPC and matching quest are confirmed.' }
     @{ value = 'rescan_neutral_xp'; description = 'Recheck the nearby live neutral targets and reachable profile hotspots for experience. Keep existing combat and route safety checks.' }
+    @{ value = 'probe_shallow_route'; description = 'Keep the quest destination and check shorter candidate steps with smaller changes in elevation.' }
+    @{ value = 'probe_contour_route'; description = 'Keep the quest destination and check lateral candidate steps along the terrain before regaining forward progress.' }
     @{ value = 'observe_existing_action'; description = 'Evidence shows normal progress or is too limited. Continue observation without assuming a cause.' }
 )
 $recoveryChoices = @{
     vendor_unseen = @('scan_local_vendors','check_vendor_database')
     quest_scan_idle = @('scan_ready_turnin')
     experience_route_idle = @('rescan_neutral_xp')
+    quest_route_blocked = @('probe_shallow_route','probe_contour_route')
 }
+$incidentOnlyChoices = @($recoveryChoices.Values | ForEach-Object { $_ })
 
 function Read-CombatNumber($Value, [double]$Maximum) {
     if ($Value -isnot [ValueType] -or $Value -is [bool] -or -not [double]::IsFinite($Value)) { throw 'Invalid numeric combat field.' }
@@ -106,6 +110,7 @@ function Get-RunState([IO.FileInfo]$Log) {
         obstacle_reported = [bool]$ObstacleReported
         progress_stalled = $false
         last_confirmed_progress = $null
+        quest_route = $null
         combat = $null
         inventory = $null
     }
@@ -123,6 +128,7 @@ function Get-RunState([IO.FileInfo]$Log) {
                 $state.progress_stalled = $false
                 $state.combat = $null
                 $state.inventory = $null
+                $state.quest_route = $null
             }
             '^\[[\d:.]+\] \[D\] \[HardcoreInventory\] (\{.{1,2048}\})$' {
                 try {
@@ -191,7 +197,14 @@ function Get-RunState([IO.FileInfo]$Log) {
                 $state.last_block = 'none_reported'
                 $state.progress_stalled = $false
             }
-            '^\[[\d:.]+\] \[N\] \[Hardcore\] (?:no movement progress|.+; no verified local detour)' {
+            '^\[[\d:.]+\] \[(?:D|N)\] \[HardcoreRoute\] (\{.{1,1536}\})$' {
+                $state.quest_route = Read-QuestRoute $Matches[1]
+                $state.phase = if ($state.quest_route) { 'quest_route_blocked' } else { 'heading_to_objective' }
+                $state.combat = $null
+                $state.last_block = 'navigation'
+                $state.progress_stalled = $true
+            }
+            '^\[[\d:.]+\] \[N\] \[Hardcore\] (?:no movement progress|quest approach stalled|.+; no verified local detour)' {
                 $state.last_block = 'navigation'
                 $state.progress_stalled = $true
             }
@@ -244,7 +257,10 @@ function Get-IncidentKind($State) {
         if ($State.last_block -in @('navigation','combat_safety','game_state_error')) { return 'guard_stop' }
         return $null
     }
-    if ($State.progress_stalled) { return 'movement_stalled' }
+    if ($State.progress_stalled) {
+        if ($State.phase -eq 'quest_route_blocked' -and $State.quest_route) { return 'quest_route_blocked' }
+        return 'movement_stalled'
+    }
     if ($State.phase -eq 'combat' -and $State.combat.action -in @('Heal','Finish','Retreat')) { return "combat_$($State.combat.action.ToLowerInvariant())" }
     if ($State.phase -ne 'combat' -and $State.inventory) {
         if ($State.inventory.free_normal_slots -lt 2 -and ($State.phase -eq 'vendor_unseen' -or $State.inventory.missing_vendor -gt 0)) {
@@ -280,7 +296,7 @@ function Invoke-Advice($State, [string]$Incident, [IO.FileInfo]$Log) {
     $available = if ($recoveryChoices.ContainsKey($Incident)) {
         @($choices | Where-Object value -cin ($recoveryChoices[$Incident] + 'observe_existing_action'))
     } else {
-        @($choices | Where-Object value -cnotin @('scan_local_vendors','check_vendor_database','scan_ready_turnin','rescan_neutral_xp'))
+        @($choices | Where-Object value -cnotin $incidentOnlyChoices)
     }
     $request = @{
         model = 'gpt-6-luna'
@@ -288,7 +304,7 @@ function Invoke-Advice($State, [string]$Incident, [IO.FileInfo]$Log) {
         questions = @(@{
             type = 'choice'
             name = 'next_diagnostic'
-            instructions = 'Select a listed priority justified by the recorded state. For a missing merchant, compare visible friendly vendors with the option to verify another database location. Preserve the selected mode and prefer the current task when it can progress safely. An obstacle report is a player observation. Do not infer unobserved details.'
+            instructions = 'Select a listed priority justified by the recorded state. For a missing merchant, compare visible friendly vendors with another database location. For a blocked quest route, use the observed blocker, destination and elevation difference to choose a route-probing strategy. The client verifies each step. Preserve the selected mode and current task. An obstacle report is a player observation. Do not infer unobserved details.'
             choices = @($available)
         })
     }
@@ -320,18 +336,26 @@ function Invoke-Advice($State, [string]$Incident, [IO.FileInfo]$Log) {
     $result.timestamp = [DateTime]::UtcNow.ToString('o')
     $result.source_log = $Log.Name
     $result.source_log_last_write_utc = $observedLogWrite
-    $current = if ($ChooseDetours -and $State.inventory -and $State.worker -eq 'running' -and
-        $result.advice -cin @('visit_vendor_now','defer_vendor_visit','check_class_training','scan_local_vendors','check_vendor_database','scan_ready_turnin','rescan_neutral_xp')) {
+    $routeAction = $result.advice -cin $recoveryChoices.quest_route_blocked
+    $scope = if ($routeAction) { $State.quest_route } else { $State.inventory }
+    $publishable = @('visit_vendor_now','defer_vendor_visit','check_class_training') + $incidentOnlyChoices
+    $current = if ($ChooseDetours -and $scope -and $State.worker -eq 'running' -and $result.advice -cin $publishable) {
         Get-RunState $Log
     }
+    $sameScope = if ($routeAction) {
+        $current.quest_route -and (Get-QuestRouteKey $current.quest_route) -ceq (Get-QuestRouteKey $scope) -and
+            $current.quest_route.blocker -eq $scope.blocker
+    } else {
+        $current.inventory -and $current.inventory.map_id -eq $scope.map_id -and
+            $current.inventory.zone_id -eq $scope.zone_id -and $current.inventory.level -eq $scope.level -and
+            $current.inventory.mode -eq $scope.mode -and $current.inventory.free_normal_slots -eq $scope.free_normal_slots -and
+            $current.inventory.missing_vendor -eq $scope.missing_vendor
+    }
     if ($current.worker -eq 'running' -and $current.quiet_seconds -lt 15 -and (Get-IncidentKind $current) -eq $Incident -and
-        $current.inventory -and $current.inventory.map_id -eq $State.inventory.map_id -and
-        $current.inventory.zone_id -eq $State.inventory.zone_id -and $current.inventory.level -eq $State.inventory.level -and
-        $current.inventory.mode -eq $State.inventory.mode -and
-        $current.inventory.free_normal_slots -eq $State.inventory.free_normal_slots -and
-        $current.inventory.missing_vendor -eq $State.inventory.missing_vendor) {
+        $sameScope) {
         $hint = @{ Id=[Guid]::NewGuid(); ExpiresAt=[DateTimeOffset]::UtcNow.AddSeconds(12); Choice=$result.advice
-                   Map=[uint32]$State.inventory.map_id; Zone=[uint32]$State.inventory.zone_id; Level=[int]$State.inventory.level }
+                   Map=[uint32]$scope.map_id; Zone=[uint32]$scope.zone_id; Level=[int]$scope.level }
+        if ($routeAction) { $hint.Goal = @{ X = $scope.goal.x; Y = $scope.goal.y; Z = $scope.goal.z } }
         $path = Join-Path $detourFolder 'priority-response.json'
         $temporary = "$path.$PID.tmp"
         try {
@@ -357,6 +381,30 @@ function Read-TravelLocation($Point) {
     return $coordinates
 }
 
+function Read-QuestRoute([string]$Payload) {
+    try {
+        $record = ConvertFrom-Json -InputObject $Payload -Depth 4
+        if ($record.task -cnotin @('QuestPickUp','QuestTurnIn') -or
+            $record.blocker -cnotin @('path','navmesh','geometry','body','aggro','no_displacement')) { return }
+        $map = Read-CombatNumber $record.map 10000
+        $zone = Read-CombatNumber $record.zone 10000
+        $level = Read-CombatNumber $record.level 80
+        $distance = Read-CombatNumber $record.goalYards 100000
+        if ($map -ne $record.map -or $zone -ne $record.zone -or $level -ne $record.level -or
+            $map % 1 -ne 0 -or $zone % 1 -ne 0 -or $level % 1 -ne 0 -or $level -lt 1 -or
+            $distance -ne $record.goalYards) { return }
+        $origin = Read-TravelLocation $record.origin
+        $goal = Read-TravelLocation $record.goal
+        return @{ map_id = $map; zone_id = $zone; level = $level; task = $record.task; blocker = $record.blocker
+                  origin = $origin; goal = $goal; goal_yards = $distance; goal_rise_yards = [Math]::Round($goal.z - $origin.z, 1) }
+    } catch { return }
+}
+
+function Get-QuestRouteKey($Route) {
+    $goal = $Route.goal
+    "$($Route.map_id)|$($Route.zone_id)|$($Route.level)|$($Route.task)|$($goal.x)|$($goal.y)|$($goal.z)"
+}
+
 function Get-DetourOffer {
     $file = Get-Item -LiteralPath (Join-Path $detourFolder 'detour-request.json') -ErrorAction SilentlyContinue
     if (-not $file -or $file.Length -gt 2048) { return }
@@ -372,9 +420,10 @@ function Get-DetourOffer {
             if ($option.Choice -cnotin @('left', 'right') -or $options.ContainsKey($option.Choice)) { return }
             $length = [double]$option.StepYards
             $forward = [double]$option.ForwardYards
-            if (-not [double]::IsFinite($length) -or -not [double]::IsFinite($forward) -or
-                $length -lt 2 -or $length -gt 9.1 -or [Math]::Abs($forward) -gt 9.1) { return }
-            $options[$option.Choice] = @{ step_yards = $length; forward_yards = $forward }
+            $rise = [double]$option.RiseYards
+            if (-not [double]::IsFinite($length) -or -not [double]::IsFinite($forward) -or -not [double]::IsFinite($rise) -or
+                $length -lt 2 -or $length -gt 9.1 -or [Math]::Abs($forward) -gt 9.1 -or [Math]::Abs($rise) -gt 3.1) { return }
+            $options[$option.Choice] = @{ step_yards = $length; forward_yards = $forward; rise_yards = $rise }
         }
         $context = $null
         if ($offer.Context) {
@@ -405,7 +454,7 @@ function Invoke-DetourChoice($Offer) {
         questions = @(@{
             name = 'detour'
             type = 'choice'
-            instructions = 'Both first steps passed local terrain and threat checks. Use the game-world location, current goal, blocker and step measurements to choose a side with useful progress. Only select a listed side.'
+            instructions = 'Both first steps passed local terrain and threat checks. Compare progress and elevation for the current goal and blocker. Only select a listed side.'
             choices = @(@{value='left';description='Use the verified left side step.'},
                         @{value='right';description='Use the verified right side step.'})
         })
@@ -519,8 +568,10 @@ do {
         }
         $incident = Get-IncidentKind $state
         if ($incident -and [DateTimeOffset]::UtcNow -ge $run.nextApiAt -and
-            -not ($incident -eq 'movement_stalled' -and $ChooseDetours -and (Get-DetourOffer))) {
-            $episode = "$incident|$($state.inventory.map_id)|$($state.inventory.zone_id)|$($state.inventory.level)|$($state.inventory.mode)|$($state.inventory.missing_vendor)"
+            -not ($incident -in @('movement_stalled','quest_route_blocked') -and $ChooseDetours -and (Get-DetourOffer))) {
+            $episode = if ($incident -eq 'quest_route_blocked') { "$incident|$(Get-QuestRouteKey $state.quest_route)" } else {
+                "$incident|$($state.inventory.map_id)|$($state.inventory.zone_id)|$($state.inventory.level)|$($state.inventory.mode)|$($state.inventory.missing_vendor)"
+            }
             if ([int]$episodeAttempts[$episode] -lt 2) {
                 $episodeAttempts[$episode] = [int]$episodeAttempts[$episode] + 1
                 Invoke-WatchedDecision { Invoke-Advice $state $incident $log } $incident

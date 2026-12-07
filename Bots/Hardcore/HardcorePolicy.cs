@@ -84,6 +84,27 @@ internal static class TravelStep
         return fromStart >= .2f ? start + delta * (fromStart / length) : null;
     }
 
+    public static Vector3? ShortApproach(Vector3 start, Vector3 end, Vector3 hit)
+    {
+        var delta = end - start;
+        float length = delta.Length();
+        if (!float.IsFinite(length) || length < 2) return null;
+        float distance = Vector3.Dot(hit - start, delta) / length;
+        return distance is >= 2.5f && distance < length - .8f
+            ? start + delta * (Math.Min(4, distance - 1) / length)
+            : null;
+    }
+
+    public static IEnumerable<Vector2> DetourProbes(Vector2 direction, int side, bool contourFirst = false)
+    {
+        var lateral = new Vector2(-direction.Y, direction.X) * side;
+        var shortDiagonal = direction * 3 + lateral * 4;
+        var contour = lateral * 7;
+        yield return contourFirst ? contour : shortDiagonal;
+        yield return contourFirst ? shortDiagonal : contour;
+        yield return direction * 4 + lateral * 10;
+    }
+
     public static IEnumerable<BodyRay> BodyRays(Vector3 start, Vector3 end, float radius, float height)
     {
         var delta = new Vector2(end.X - start.X, end.Y - start.Y);

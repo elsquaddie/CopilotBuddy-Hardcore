@@ -93,9 +93,10 @@ public partial class HardcoreQuestBot
         return _priorityHint?.Select(DateTimeOffset.UtcNow, me.MapId, me.ZoneId, me.Level);
     }
 
-    private bool TryApplyDecisionsRecovery(string choice)
+    private bool TryApplyDecisionsRecovery(string choice, WoWPoint? goal = null)
     {
-        if (CurrentDecisionsPriority() != choice || _priorityHint is not { } hint || hint.Id == _lastAppliedRecovery)
+        if (CurrentDecisionsPriority() != choice || _priorityHint is not { } hint || hint.Id == _lastAppliedRecovery ||
+            goal is { } destination && !hint.MatchesGoal(Describe(destination)))
             return false;
         _lastAppliedRecovery = hint.Id;
         Logging.Write("[Hardcore] Decisions recovery accepted: {0} ({1})", choice, hint.Id);
