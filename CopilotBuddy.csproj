@@ -62,7 +62,7 @@
   </ItemGroup>
 
   <!-- PostBuild: move satellite culture folders into Languages/ subdir (HB pattern) -->
-  <Target Name="MoveSatelliteAssemblies" AfterTargets="Build">
+  <Target Name="MoveSatelliteAssemblies" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT'">
     <Exec Command="if exist &quot;$(OutputPath)Languages\&quot; rmdir /S /Q &quot;$(OutputPath)Languages&quot;
 for /D %%c in (&quot;$(OutputPath)*&quot;) do (
   if exist &quot;%%c\CopilotBuddy.resources.dll&quot; (
