@@ -1,9 +1,11 @@
 using System.IO;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Styx.Helpers;
+using Styx.Logic.Pathing;
 
 namespace Bots.Hardcore;
 
@@ -54,12 +56,13 @@ internal sealed class HardcoreSettings
         File.Move(pending, path, true);
     }
 
-    public static void CheckProfile(string? path)
+    public static WoWPoint[] CheckProfile(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             throw new InvalidDataException("Load a local Hardcore quest profile first.");
         using var reader = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
         var document = XDocument.Load(reader);
+        var hotspots = new HashSet<WoWPoint>();
         foreach (var element in document.Descendants())
         {
             string name = element.Name.LocalName;
@@ -68,6 +71,16 @@ internal sealed class HardcoreSettings
                 name.Equals("RunCode", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("UseTransport", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Hardcore blocks profile action {name}; load an audited profile: {Path.GetFileName(path)}");
+            if (name.Equals("Hotspot", StringComparison.OrdinalIgnoreCase) &&
+                Coordinate(element, "X", out float x) && Coordinate(element, "Y", out float y) && Coordinate(element, "Z", out float z))
+            {
+                var point = new WoWPoint(x, y, z);
+                if (HardcoreTelemetry.Valid(point)) hotspots.Add(point);
+            }
         }
+        return hotspots.ToArray();
     }
+
+    private static bool Coordinate(XElement element, string name, out float coordinate) =>
+        float.TryParse((string?)element.Attribute(name), NumberStyles.Float, CultureInfo.InvariantCulture, out coordinate);
 }

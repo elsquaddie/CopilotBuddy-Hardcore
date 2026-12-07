@@ -165,9 +165,12 @@ internal static class CombatCastWindow
 
 internal static class ExperienceTarget
 {
-    public static bool Eligible(int playerLevel, int playerHealth, int enemyLevel, int enemyHealth) =>
-        enemyLevel >= Math.Max(1, playerLevel - 2) && enemyLevel <= playerLevel &&
-        enemyHealth > 0 && enemyHealth <= playerHealth;
+    public static bool Eligible(int playerLevel, int playerHealth, int enemyLevel, int enemyHealth)
+    {
+        // The Hardcore leveling cap is 30. The WotLK grey-level rule here covers that range.
+        int greyLevel = playerLevel <= 5 ? 0 : playerLevel - 5 - playerLevel / 10;
+        return enemyLevel > greyLevel && enemyLevel <= playerLevel && enemyHealth > 0 && enemyHealth <= playerHealth;
+    }
 }
 
 internal sealed class CastingPositionHold

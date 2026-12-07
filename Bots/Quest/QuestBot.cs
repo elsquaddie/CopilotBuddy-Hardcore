@@ -76,6 +76,7 @@ public class QuestBot : BotBase
 
     // QuestBot requires a profile to function (HB 6.2.3 pattern)
     public override bool RequiresProfile => true;
+    protected virtual bool StopWhenQuestOrderCompletes => true;
 
     public override void Start()
     {
@@ -97,7 +98,7 @@ public class QuestBot : BotBase
         // so that profile AvoidMobs / MobIDs / level range / critter / player-pet filtering
         // is honored (previously the bot pathed through chain-of-mobs to reach an AvoidMob).
         Targeting.Instance.IncludeTargetsFilter += new IncludeTargetsFilterDelegate(LevelBot.LevelBotIncludeTargetsFilter);
-        QuestState.Instance.Order.OnNoMoreNodes += new EventHandler<EventArgs>(OnNoMoreNodes);
+        if (StopWhenQuestOrderCompletes) QuestState.Instance.Order.OnNoMoreNodes += OnNoMoreNodes;
         if (StyxSettings.Instance.ProfileDebuggingMode && !CheckQuestBehaviors(ProfileManager.CurrentOuterProfile))
             throw new HonorbuddyUnableToStartException("Could not construct all quest behaviors.");
         ProfileBatchManager.Reset();

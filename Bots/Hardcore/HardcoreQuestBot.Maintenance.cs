@@ -12,7 +12,7 @@ using Styx.WoWInternals.WoWObjects;
 
 namespace Bots.Hardcore;
 
-public sealed partial class HardcoreQuestBot
+public partial class HardcoreQuestBot
 {
     private static readonly WeightSet BalanceLevelingGear = new("Hardcore Balance Leveling", new Dictionary<Stat, float>()
     {
@@ -46,16 +46,23 @@ public sealed partial class HardcoreQuestBot
             BotPoi.Current.Type != PoiType.None || QuestFrame.Instance.IsVisible || me.FactionTemplate is not { } faction) return false;
         _nextTrainerScan = _scene.Now + 30;
         var trainer = NpcQueries.GetNearestTrainer(faction, me.MapId, me.Location, me.Class);
-        if (trainer == null || trainer.Location.Distance(me.Location) > 55) return false;
+        if (trainer == null || trainer.Location.Distance(me.Location) > 250)
+        {
+            Status($"level {bracket * 2} training due; no verified class trainer nearby");
+            return false;
+        }
         var local = ObjectManager.CachedUnits.FirstOrDefault(unit => unit.Entry == trainer.Entry && unit.IsValid &&
             unit.IsFriendly && unit.IsTrainer && !unit.Dead && unit.Distance <= 55);
-        if (local == null) return false;
         var position = HardcoreTelemetry.XY(me.Location);
-        if (local.WithinInteractRange ? !Clear([new(position, 0), new(position, 2)], NoTarget) :
-            !TryStep(local.Location, NoTarget, out _)) return false;
+        var location = local?.Location ?? trainer.Location;
+        if (local?.WithinInteractRange == true ? !Clear([new(position, 0), new(position, 2)], NoTarget) : !TryStep(location, NoTarget, out _))
+        {
+            Status($"level {bracket * 2} training due; approach to trainer NPC {trainer.Entry} is blocked");
+            return false;
+        }
         _trainerBracket = bracket;
-        BotPoi.Current = new BotPoi(new Vendor(local, Vendor.VendorType.Train), PoiType.Train);
-        Status($"checking druid trainer NPC {local.Entry} for spells through level {bracket * 2}");
+        BotPoi.Current = new BotPoi(new Vendor(trainer.Entry, trainer.Name, Vendor.VendorType.Train, location), PoiType.Train);
+        Status($"checking druid trainer NPC {trainer.Entry} for spells through level {bracket * 2}");
         return true;
     }
 
@@ -66,8 +73,9 @@ public sealed partial class HardcoreQuestBot
         var position = HardcoreTelemetry.XY(me.Location);
         if (!Clear([new(position, 0), new(position, 2)], NoTarget)) return false;
         if (_scene.Now < _refreshmentUntil || me.GetAllAuras().Any(aura => aura.Name is "Food" or "Drink" or "Refreshment")) return true;
-        if (me.HealthPercent >= 80 && me.ManaPercent >= 60) return false;
-        var item = me.HealthPercent < 80 ? Consumable.GetBestFood(false) : Consumable.GetBestDrink(false);
+        if (me.HealthPercent >= 65 && me.ManaPercent >= 50) return false;
+        var item = me.HealthPercent < 65 ? Consumable.GetBestFood(false) : null;
+        if (item == null && me.ManaPercent < 50) item = Consumable.GetBestDrink(false);
         if (item is not { IsValid: true, Usable: true } || item.CooldownTimeLeft > TimeSpan.Zero) return false;
         item.UseContainerItem();
         _refreshmentUntil = _scene.Now + 2;
@@ -75,20 +83,21 @@ public sealed partial class HardcoreQuestBot
         return true;
     }
 
-    private bool TryWearUpgrade()
+    private bool TryWearUpgrade(bool allowTurnIn = false)
     {
         var me = _scene.Me;
         var equipped = me.Inventory?.Equipped;
         if (equipped == null) return false;
         if (_pendingEquip is { } pending)
         {
-            if (_scene.Now < pending.Expires && equipped.GetItemBySlot((uint)pending.Slot)?.Guid != pending.Guid) return true;
-            bool equippedNow = equipped.GetItemBySlot((uint)pending.Slot)?.Guid == pending.Guid;
+            bool equippedNow = ReadEquipmentSlot(equipped, pending.Slot)?.Guid == pending.Guid;
+            if (_scene.Now < pending.Expires && !equippedNow) return true;
             Status(equippedNow ? $"equipped upgrade item {pending.Entry} in {pending.Slot}" :
                 $"client did not confirm equipping item {pending.Entry}");
             _pendingEquip = null;
         }
-        if (_scene.Now < _nextGearScan || BotPoi.Current.Type != PoiType.None || me.IsMoving || me.IsCasting || me.IsFalling) return false;
+        if (_scene.Now < _nextGearScan || (BotPoi.Current.Type != PoiType.None &&
+            !(allowTurnIn && BotPoi.Current.Type == PoiType.QuestTurnIn)) || me.IsMoving || me.IsCasting || me.IsFalling) return false;
         _nextGearScan = _scene.Now + 8;
         if (QuestFrame.Instance.IsVisible || TrainerFrame.Instance.IsVisible || MerchantFrame.Instance.IsVisible ||
             GossipFrame.Instance.IsVisible) return false;
@@ -100,7 +109,7 @@ public sealed partial class HardcoreQuestBot
                        from slot in InventoryManager.GetInventorySlotsByEquipSlot(item.ItemInfo.InventoryType)
                        where IsSafeSlot(item, slot, equipped)
                        let gain = BalanceLevelingGear.EvaluateItem(item.ItemInfo) -
-                           BalanceLevelingGear.EvaluateItem(equipped.GetItemBySlot((uint)slot)?.ItemInfo)
+                           BalanceLevelingGear.EvaluateItem(ReadEquipmentSlot(equipped, slot)?.ItemInfo)
                        where gain > .25f
                        select new GearUpgrade(item, slot, gain);
         var best = upgrades.MaxBy(upgrade => upgrade.Gain);
@@ -112,6 +121,45 @@ public sealed partial class HardcoreQuestBot
             chosen.BagIndex + 1, chosen.BagSlot + 1, chosen.Entry, (int)best.Slot);
         _pendingEquip = (chosen.Guid, chosen.Entry, best.Slot, _scene.Now + 2);
         return true;
+    }
+
+    private static WoWItem? ReadEquipmentSlot(WoWPaperDoll equipped, InventorySlot slot) =>
+        equipped.GetItemBySlot((uint)slot - 1);
+
+    private List<WoWItem> InferiorClothes()
+    {
+        var me = _scene.Me;
+        var equipped = me.Inventory?.Equipped;
+        var result = new List<WoWItem>();
+        if (equipped == null) return result;
+        var protectedIds = ProtectedItemsManager.GetAllItemIds().ToHashSet();
+        var protectedNames = ProtectedItemsManager.GetAllItemNames().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in me.BagItems)
+        {
+            if (!IsWearable(item, me) || protectedIds.Contains(item.Entry) || protectedNames.Contains(item.Name) ||
+                item.ItemInfo is not { ItemClass: WoWItemClass.Armor, SellPrice: > 0, ItemSetId: 0 } info ||
+                item.Quality > WoWItemQuality.Uncommon || (!item.IsSoulbound && item.Quality > WoWItemQuality.Common) ||
+                item.ItemSpells.Count > 0 || item.GetEnchantment(0) is { Id: > 0 } ||
+                (info.SocketColor?.Any(socket => (uint)socket != 0) ?? true) ||
+                info.InventoryType is not (InventoryType.Head or InventoryType.Shoulder or InventoryType.Chest or
+                    InventoryType.Robe or InventoryType.Waist or InventoryType.Legs or InventoryType.Feet or
+                    InventoryType.Wrist or InventoryType.Hand or InventoryType.Cloak)) continue;
+            var slots = InventoryManager.GetInventorySlotsByEquipSlot(info.InventoryType);
+            if (slots.Count != 1 || ReadEquipmentSlot(equipped, slots[0])?.ItemInfo is not { } current) continue;
+            if (BalanceLevelingGear.EvaluateItem(current) > BalanceLevelingGear.EvaluateItem(info) + .25f) result.Add(item);
+        }
+        return result;
+    }
+
+    private void SellInferiorClothes()
+    {
+        foreach (var item in InferiorClothes())
+        {
+            if (item.BagSlot < 0) continue;
+            Lua.DoString("local link=GetContainerItemLink({0},{1}); if MerchantFrame and MerchantFrame:IsVisible() and " +
+                "link and tonumber(link:match('item:(%d+)'))=={2} and not GetContainerItemQuestInfo({0},{1}) " +
+                "then UseContainerItem({0},{1}) end", item.BagIndex + 1, item.BagSlot + 1, item.Entry);
+        }
     }
 
     private static bool IsWearable(WoWItem item, LocalPlayer me) => item.IsValid &&

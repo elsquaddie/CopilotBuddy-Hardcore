@@ -189,9 +189,10 @@ Check(castPosition.Continue(2961, 0, 34.2, safe: true) && castPosition.Continue(
 Check(!castPosition.Continue(2961, 2, 31.9, safe: true) &&
     !new CastingPositionHold().Continue(2961, 0, 33, safe: false),
     "quit waiting for a stalled enemy or when the casting position becomes unsafe");
-Check(ExperienceTarget.Eligible(7, 100, 6, 90) && !ExperienceTarget.Eligible(7, 100, 4, 80) &&
+Check(ExperienceTarget.Eligible(7, 100, 6, 90) && ExperienceTarget.Eligible(7, 100, 3, 80) &&
+    !ExperienceTarget.Eligible(7, 100, 2, 80) && !ExperienceTarget.Eligible(20, 100, 13, 80) &&
     !ExperienceTarget.Eligible(7, 100, 8, 80) && !ExperienceTarget.Eligible(7, 100, 7, 140),
-    "limit optional experience pulls to nearby level brackets and ordinary health pools");
+    "farm ordinary level-appropriate mobs until the 3.3.5 grey experience cutoff");
 Check(TravelStep.GainsDistance(new(2, 0), new(4, 0), [Vector2.Zero]) &&
     !TravelStep.GainsDistance(new(2, 0), new(3, 0), [Vector2.Zero, new(4, 0)]) &&
     !TravelStep.GainsDistance(new(2, 0), new(1, 0), [Vector2.Zero]),

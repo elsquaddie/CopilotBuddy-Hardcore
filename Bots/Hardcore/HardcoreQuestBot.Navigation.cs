@@ -8,7 +8,7 @@ using Styx.WoWInternals;
 
 namespace Bots.Hardcore;
 
-public sealed partial class HardcoreQuestBot
+public partial class HardcoreQuestBot
 {
     private sealed record VerifiedDetour(DetourOption Option, WoWPoint Destination);
     private sealed record PendingDetour(DetourRequest Request, VerifiedDetour[] Candidates, WoWPoint Origin);
@@ -101,7 +101,8 @@ public sealed partial class HardcoreQuestBot
         {
             var me = _scene.Me;
             var context = new TravelContext(me.MapId, me.ZoneId, Describe(start), Describe(goal), Math.Round(start.Distance2D(goal), 1),
-                BotPoi.Current.Type.ToString(), blockedStep ? _movementBlockKind : "no_displacement",
+                _capitalVendor != 0 || _bagVendor != null ? "Sell" : BotPoi.Current.Type.ToString(),
+                blockedStep ? _movementBlockKind : "no_displacement",
                 blockedStep ? _movementBlockEntry : 0, _recoveryAttempts);
             var request = new DetourRequest(Guid.NewGuid(), DateTimeOffset.UtcNow.AddSeconds(3.5),
                 candidates.Select(candidate => candidate.Option).ToArray(), context);

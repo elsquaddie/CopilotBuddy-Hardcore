@@ -24,6 +24,9 @@ $choices = @(
     @{ value = 'inspect_hardcore_guard'; description = 'A safety veto or retreat is reported. Inspect the specific guard reason and available alternatives.' }
     @{ value = 'review_cast_window'; description = 'Compare health loss, latency and cast duration. Check a shorter spell, melee or retreat if the longer cast does not fit.' }
     @{ value = 'review_consumables'; description = 'Check tagged potions and flasks for usability and cooldown. Consider their role along with the current health, mana and combat pressure.' }
+    @{ value = 'visit_vendor_now'; description = 'The bags are blocking progress or a nearby vendor makes immediate grey-item sale efficient. Resume the quest after freeing slots.' }
+    @{ value = 'defer_vendor_visit'; description = 'The bags have sufficient room and the merchant is a detour. Keep working on the quest and sell when a vendor is closer.' }
+    @{ value = 'check_class_training'; description = 'A new even-level bracket is due for class training. Check for a reachable class trainer and available services before more leveling.' }
     @{ value = 'observe_existing_action'; description = 'Evidence shows normal progress or is too limited. Continue observation without assuming a cause.' }
 )
 
@@ -80,6 +83,7 @@ function Get-RunState([IO.FileInfo]$Log) {
         obstacle_reported = [bool]$ObstacleReported
         progress_stalled = $false
         combat = $null
+        inventory = $null
     }
 
     foreach ($line in (Get-Content -LiteralPath $Log.FullName -Tail 180)) {
@@ -91,6 +95,23 @@ function Get-RunState([IO.FileInfo]$Log) {
                 $state.looted_in_excerpt = $false
                 $state.progress_stalled = $false
                 $state.combat = $null
+                $state.inventory = $null
+            }
+            '^\[[\d:.]+\] \[D\] \[HardcoreInventory\] (\{.{1,1024}\})$' {
+                try {
+                    $bags = $Matches[1] | ConvertFrom-Json -Depth 3
+                    $state.inventory = @{
+                        free_slots = Read-CombatNumber $bags.free 200
+                        free_normal_slots = Read-CombatNumber $bags.freeNormal 200
+                        grey_candidates = Read-CombatNumber $bags.grey 200
+                        level = Read-CombatNumber $bags.level 80
+                        training_due = $bags.trainingDue -eq $true
+                        nearby_vendor_yards = if ($null -ne $bags.vendorYards) { Read-CombatNumber $bags.vendorYards 250 } else { $null }
+                        map_id = Read-CombatNumber $bags.map 10000
+                        zone_id = Read-CombatNumber $bags.zone 10000
+                        in_town = $bags.inTown -eq $true
+                    }
+                } catch { }
             }
             '^\[[\d:.]+\] \[D\] \[HardcoreCombat\] (\{.+\})$' {
                 $snapshot = Read-CombatSnapshot $Matches[1]
@@ -162,6 +183,13 @@ function Get-IncidentKind($State) {
     }
     if ($State.progress_stalled) { return 'movement_stalled' }
     if ($State.phase -eq 'combat' -and $State.combat.action -in @('Heal','Finish','Retreat')) { return "combat_$($State.combat.action.ToLowerInvariant())" }
+    if ($State.phase -ne 'combat' -and $State.inventory) {
+        if ($State.inventory.free_normal_slots -lt 2) { return 'inventory_pressure' }
+        if ($State.inventory.training_due) { return 'class_training_due' }
+        if ($State.inventory.in_town -and $State.inventory.grey_candidates -gt 0 -and $null -ne $State.inventory.nearby_vendor_yards) {
+            return 'vendor_opportunity'
+        }
+    }
     if ($State.worker -eq 'running' -and $State.phase -in @('heading_to_turn_in', 'heading_to_objective') -and
         $State.quiet_seconds -ge 15) { return 'travel_quiet' }
     return $null
@@ -187,7 +215,7 @@ function Invoke-Advice($State, [string]$Incident) {
         questions = @(@{
             type = 'choice'
             name = 'next_diagnostic'
-            instructions = 'Choose one read-only diagnostic for a WoW quest bot based on this summary. An obstacle report is a player observation. A quiet log does not prove that movement failed. Do not infer a failed turn-in or change game state.'
+            instructions = 'Recommend one next priority for a WoW quest bot from its observed state. For selling, compare free inventory slots with the vendor distance. Consider class training when an even-level bracket is due. An obstacle report is a player observation. Do not assume an unobserved condition or issue commands.'
             choices = $choices
         })
     }

@@ -5,7 +5,7 @@ using Styx.Logic.Combat;
 
 namespace Bots.Hardcore;
 
-public sealed partial class HardcoreQuestBot
+public partial class HardcoreQuestBot
 {
     private static readonly (int Id, string Role)[] LoggedSpells =
     [
