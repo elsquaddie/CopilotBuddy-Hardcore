@@ -59,8 +59,17 @@ public partial class HardcoreQuestBot
             .Select(pair =>
             {
                 var spell = pair.Spell!;
+                var effects = spell.SpellEffects.OfType<SpellEffect>().Select(effect => new
+                {
+                    kind = effect.EffectType == WoWSpellEffectType.Heal ? "heal" :
+                        effect.EffectType == WoWSpellEffectType.SchoolDamage ? "damage" :
+                        effect.AuraType == WoWApplyAuraType.PeriodicHeal ? "periodic_heal" :
+                        effect.AuraType == WoWApplyAuraType.PeriodicDamage ? "periodic_damage" : "other",
+                    dbcBase = Math.Max(0, effect.BasePoints + 1), tickMs = effect.Amplitude
+                }).Where(effect => effect.kind != "other").ToArray();
                 return new { baseId = pair.Id, id = spell.Id, role = pair.Role, castMs = spell.CastTime, cost = spell.PowerCost,
-                    cooldownMs = (int)Math.Clamp(spell.CooldownTimeLeft.TotalMilliseconds, 0, 3600000), safe = CanCompleteCast(spell) };
+                    durationMs = spell.InternalInfo.DurationIndex == 0 ? 0 : Math.Max(0, spell.BaseDuration),
+                    cooldownMs = (int)Math.Clamp(spell.CooldownTimeLeft.TotalMilliseconds, 0, 3600000), safe = CanCompleteCast(spell), effects };
             }).ToArray();
         var consumables = me.BagItems.Where(item => item.ItemInfo is { ItemClass: WoWItemClass.Consumable } info &&
                 info.ContainerClass is WoWItemContainerClass.Potion or WoWItemContainerClass.Flask)
@@ -76,11 +85,15 @@ public partial class HardcoreQuestBot
             manaPoints = me.CurrentMana, hpLossPerSecond = Math.Round(_healthLossPerSecond, 1), latencyMs = StyxWoW.WoWClient.Latency,
             castId = me.IsCasting ? me.Casting : 0, castLeftMs = (int)Math.Clamp(me.CurrentCastTimeLeft.TotalMilliseconds, 0, 60000),
             moving = me.IsMoving, globalCooldown = SpellManager.GlobalCooldown,
+            hpPoints = me.CurrentHealth, maxHpPoints = me.MaxHealth,
+            auras = me.GetAllAuras().Take(18).Select(aura => new
+                { id = aura.SpellId, remainingMs = aura.TimeLeftMs, stacks = aura.StackCount, harmful = aura.IsHarmful }).ToArray(),
             enemies = _scene.Engaged.Zip(frame.Engaged).Take(6).Select(pair => new
             {
                 id = pair.First.Entry, hp = Math.Round(pair.Second.Health, 1), distance = Math.Round(pair.First.Distance, 1),
                 level = pair.First.Level, unsafeEnemy = pair.Second.Unsafe, rootable = pair.Second.CanRoot,
-                melee = pair.Second.MeleeRange, aggressive = pair.Second.Aggressive
+                melee = pair.Second.MeleeRange, aggressive = pair.Second.Aggressive, hpPoints = pair.First.CurrentHealth,
+                maxHpPoints = pair.First.MaxHealth
             }).ToArray(), spells, consumables
         };
         Logging.WriteDebug("[HardcoreCombat] " + JsonSerializer.Serialize(snapshot));

@@ -45,6 +45,8 @@ function Read-CombatSnapshot([string]$Payload) {
             level = Read-CombatNumber $sample.level 80
             hp = Read-CombatNumber $sample.hp 100
             mana = Read-CombatNumber $sample.mana 100
+            hp_points = Read-CombatNumber ($sample.hpPoints ?? 0) 1000000
+            max_hp_points = Read-CombatNumber ($sample.maxHpPoints ?? 0) 1000000
             mana_points = Read-CombatNumber $sample.manaPoints 100000
             health_loss_per_second = Read-CombatNumber $sample.hpLossPerSecond 200
             latency_ms = Read-CombatNumber $sample.latencyMs 30000
@@ -52,17 +54,27 @@ function Read-CombatSnapshot([string]$Payload) {
             cast_remaining_ms = Read-CombatNumber $sample.castLeftMs 60000
             moving = $sample.moving -eq $true
             global_cooldown = $sample.globalCooldown -eq $true
+            auras = @($sample.auras | Where-Object { $_ } | Select-Object -First 18 | ForEach-Object {
+                @{ id = Read-CombatNumber $_.id 1000000; stacks = Read-CombatNumber $_.stacks 255
+                   remaining_ms = Read-CombatNumber $_.remainingMs 86400000; harmful = $_.harmful -eq $true }
+            })
             enemies = @($sample.enemies | Select-Object -First 6 | ForEach-Object {
                 @{ id = Read-CombatNumber $_.id 1000000; hp = Read-CombatNumber $_.hp 100
                    distance = Read-CombatNumber $_.distance 500; level = Read-CombatNumber $_.level 100
                    unsafe = $_.unsafeEnemy -eq $true; rootable = $_.rootable -eq $true; in_melee = $_.melee -eq $true
-                   aggressive = $_.aggressive -eq $true }
+                   aggressive = $_.aggressive -eq $true; hp_points = Read-CombatNumber ($_.hpPoints ?? 0) 1000000
+                   max_hp_points = Read-CombatNumber ($_.maxHpPoints ?? 0) 1000000 }
             })
             spells = @($sample.spells | Select-Object -First 12 | ForEach-Object {
                 @{ id = Read-CombatNumber $_.id 1000000; base_id = Read-CombatNumber $_.baseId 1000000
                    role = if ($_.role -cin @('damage','heal','control','defense','movement')) { $_.role } else { 'unknown' }
                    cast_ms = Read-CombatNumber $_.castMs 60000; mana_cost = Read-CombatNumber $_.cost 100000
-                   cooldown_ms = Read-CombatNumber $_.cooldownMs 3600000; safe_cast = $_.safe -eq $true }
+                   duration_ms = Read-CombatNumber ($_.durationMs ?? 0) 86400000
+                   cooldown_ms = Read-CombatNumber $_.cooldownMs 3600000; safe_cast = $_.safe -eq $true
+                   base_effects = @($_.effects | Where-Object { $_.kind -cin @('heal','damage','periodic_heal','periodic_damage') } |
+                       Select-Object -First 3 | ForEach-Object {
+                           @{ kind = $_.kind; dbc_base = Read-CombatNumber $_.dbcBase 1000000; tick_ms = Read-CombatNumber $_.tickMs 60000 }
+                       }) }
             })
             consumables = @($sample.consumables | Where-Object { $_.kind -cin @('Potion','Flask') } |
                 Select-Object -First 12 | ForEach-Object {
@@ -165,6 +177,9 @@ function Get-RunState([IO.FileInfo]$Log) {
             }
             '^\[[\d:.]+\] \[N\] \[Hardcore\] (aggro NPC|skipping pull for 25s:|pull not clear:|retreat until combat ends)' {
                 $state.last_block = 'combat_safety'
+            }
+            '^\[[\d:.]+\] \[N\] \[Hardcore\] (temporary game state error|game state unavailable|telemetry or game API error)' {
+                $state.last_block = 'game_state_error'
             }
             '^\[[\d:.]+\] \[N\] Bot stopping! Reason:' { $state.worker = 'stopping' }
             '^\[[\d:.]+\] \[D\] Worker thread exited cleanly' { $state.worker = 'stopped' }

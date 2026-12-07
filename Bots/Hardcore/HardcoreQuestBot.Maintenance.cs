@@ -1,5 +1,6 @@
 using Styx;
 using Styx.Database;
+using Styx.Logic;
 using Styx.Logic.Inventory;
 using Styx.Logic.Inventory.Frames.Gossip;
 using Styx.Logic.Inventory.Frames.Merchant;
@@ -25,6 +26,8 @@ public partial class HardcoreQuestBot
     private (ulong Guid, uint Entry, InventorySlot Slot, double Expires)? _pendingEquip;
     private double _nextGearScan, _nextTrainerScan, _refreshmentUntil;
     private int _trainerBracket;
+    private readonly HashSet<int> _missingTrainers = [];
+    private (int Entry, int Bracket, int Checks, double Expires)? _trainerVisit;
 
     private void ResetEquipmentCheck()
     {
@@ -36,6 +39,27 @@ public partial class HardcoreQuestBot
     {
         _trainerBracket = 0;
         _nextTrainerScan = 0;
+        _trainerVisit = null;
+        _missingTrainers.Clear();
+    }
+
+    private void ConfirmTownTraining()
+    {
+        if (_trainerVisit is not { } visit) return;
+        if (Vendors.TrainerChecks != visit.Checks)
+        {
+            _trainerBracket = visit.Bracket;
+            _trainerVisit = null;
+            Status($"checked available druid spells through level {visit.Bracket * 2} with NPC {visit.Entry}");
+        }
+        else if (BotPoi.Current.Type != PoiType.Train || _scene.Now >= visit.Expires)
+        {
+            if (BotPoi.Current.Type == PoiType.Train) BotPoi.Clear("Hardcore: trainer visit not confirmed");
+            _missingTrainers.Add(visit.Entry);
+            _trainerVisit = null;
+            _nextTrainerScan = _scene.Now + 1;
+            Status($"trainer NPC {visit.Entry} unavailable; searching for another druid trainer");
+        }
     }
 
     private bool TryQueueTownTraining()
@@ -45,13 +69,18 @@ public partial class HardcoreQuestBot
         if (bracket <= _trainerBracket || me.IsCasting || me.IsFalling || _scene.Now < _nextTrainerScan ||
             BotPoi.Current.Type != PoiType.None || QuestFrame.Instance.IsVisible || me.FactionTemplate is not { } faction) return false;
         _nextTrainerScan = _scene.Now + 30;
-        var trainer = NpcQueries.GetNearestTrainer(faction, me.MapId, me.Location, me.Class);
+        var visible = ObjectManager.CachedUnits.Where(unit => unit.IsClassTrainer && unit.IsValid && unit.IsFriendly &&
+                !unit.Dead && unit.Distance <= 55 && !_missingTrainers.Contains((int)unit.Entry))
+            .OrderBy(unit => unit.Distance).Take(6)
+            .FirstOrDefault(unit => NpcQueries.GetNpcById(unit.Entry)?.TrainerClass == (int)me.Class);
+        var trainer = visible == null ? NpcQueries.GetNearestTrainer(faction, me.MapId, me.Location, me.Class, _missingTrainers) :
+            NpcQueries.GetNpcById(visible.Entry);
         if (trainer == null || trainer.Location.Distance(me.Location) > 250)
         {
             Status($"level {bracket * 2} training due; no verified class trainer nearby");
             return false;
         }
-        var local = ObjectManager.CachedUnits.FirstOrDefault(unit => unit.Entry == trainer.Entry && unit.IsValid &&
+        var local = visible ?? ObjectManager.CachedUnits.FirstOrDefault(unit => unit.Entry == trainer.Entry && unit.IsValid &&
             unit.IsFriendly && unit.IsTrainer && !unit.Dead && unit.Distance <= 55);
         var position = HardcoreTelemetry.XY(me.Location);
         var location = local?.Location ?? trainer.Location;
@@ -60,7 +89,7 @@ public partial class HardcoreQuestBot
             Status($"level {bracket * 2} training due; approach to trainer NPC {trainer.Entry} is blocked");
             return false;
         }
-        _trainerBracket = bracket;
+        _trainerVisit = (trainer.Entry, bracket, Vendors.TrainerChecks, _scene.Now + 55);
         BotPoi.Current = new BotPoi(new Vendor(trainer.Entry, trainer.Name, Vendor.VendorType.Train, location), PoiType.Train);
         Status($"checking druid trainer NPC {trainer.Entry} for spells through level {bracket * 2}");
         return true;

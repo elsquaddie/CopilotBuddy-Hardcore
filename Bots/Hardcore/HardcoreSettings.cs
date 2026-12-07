@@ -23,6 +23,7 @@ internal sealed class HardcoreSettings
     public bool EnableTravelJumps { get; init; }
     public bool EnableDecisionsDetours { get; init; }
     public bool EnableNeutralExperience { get; init; } = true;
+    public bool AllowNeutralPulls { get; init; } = true;
     public bool SellGreyOnCapitalVisit { get; init; }
     public string WhisperText { get; init; } = "[Автоответ] Сейчас занят. Прочитаю сообщение, когда вернусь.";
 

@@ -51,6 +51,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
     private double _pullExpires, _openerDeadline, _stompUntil, _nextTravelJump;
     private int _rootTries;
     private bool _directApproved, _fresh, _paused, _pendingFollowup;
+    private int _gameReadFailures;
     private sealed record LootCandidate(double Expires, double? FirstSeenDead = null);
 
     public override string Name => "Hardcore - Balance Questing";
@@ -88,8 +89,10 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         _nextCast = _lastReport = _blockedSince = _pullExpires = _stompUntil = 0;
         _nextTravelJump = _scene.Now + 45;
         _lastStatus = ""; _paused = _fresh = _directApproved = false;
+        _gameReadFailures = 0;
         ResetTownTraining();
         ResetEquipmentCheck();
+        ResetReadyTurnIn();
         _recentLoot.Clear();
         _prioritizedLoot = 0;
         base.Start();
@@ -139,19 +142,34 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     private RunStatus TickGuarded()
     {
-        try { return TickHardcore(); }
+        try
+        {
+            var result = TickHardcore();
+            if (_fresh) _gameReadFailures = 0;
+            return result;
+        }
         catch (Exception ex)
         {
             Logging.WriteException(ex);
-            return Halt("telemetry or game API error; take over manually");
+            return RecheckAfterGameError(ex.GetType().Name);
         }
+    }
+
+    private RunStatus RecheckAfterGameError(string detail)
+    {
+        _fresh = false;
+        if (++_gameReadFailures >= 3) return Halt($"game state unavailable after three reads ({detail})");
+        try { if (StyxWoW.IsInWorld) WoWMovement.MoveStop(); }
+        catch (Exception ex) { Logging.WriteException(ex); }
+        Status($"temporary game state error ({detail}); rechecking ({_gameReadFailures}/3)");
+        return RunStatus.Success;
     }
 
     private RunStatus TickHardcore()
     {
         _fresh = false;
         if (_paused) return RunStatus.Success;
-        if (!_scene.Read()) return Halt("game state unavailable; refusing to resume by itself");
+        if (!_scene.Read()) return RecheckAfterGameError("game state unreadable");
         var me = _scene.Me;
         _fresh = true;
         if (_scene.ChangedMap) { ResetTravel(); _breadcrumbs.Clear(); _pullBackoff.Clear(); _recentLoot.Clear(); _hotspotArea = null; _pendingPull = _repositionTarget = _openerTarget = _prioritizedLoot = 0; }
@@ -168,6 +186,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         }
         HandleWhisper();
         bool busy = _scene.Busy;
+        if (!busy) ConfirmTownTraining();
         LogInventory();
         TrackCombatHealth(busy);
         if (busy) { ResetTravel(); _blockedSince = 0; _repositionTarget = _openerTarget = 0; }
@@ -230,6 +249,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         switch (choice.Action)
         {
             case CombatAction.YieldToQuest:
+                if (!ExperienceOnly && Quest.QuestState.Instance.Order.CurrentNode == null && TryPrepareReadyTurnIn()) return RunStatus.Success;
                 if (TryWearUpgrade()) return RunStatus.Success;
                 if (TryCapitalSale()) return RunStatus.Success;
                 if (TryQueueTownTraining()) return RunStatus.Success;
@@ -279,7 +299,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     internal bool TrySelectNeutralExperience()
     {
-        if (!_options.EnableNeutralExperience || !_fresh || _paused || _scene.Busy ||
+        if (!_options.EnableNeutralExperience || !_options.AllowNeutralPulls || !_fresh || _paused || _scene.Busy ||
             BotPoi.Current.Type != PoiType.None || _scene.Now < _nextExperienceScan) return false;
         var me = _scene.Me;
         if (me.Level >= _options.StopLevel || me.HealthPercent < 90 || me.ManaPercent < 65 || me.IsCasting ||
@@ -300,7 +320,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     private bool ContinueExperienceAfterProfile()
     {
-        if (!_options.EnableNeutralExperience || BotPoi.Current.Type != PoiType.None) return false;
+        if (!_options.EnableNeutralExperience || !_options.AllowNeutralPulls || BotPoi.Current.Type != PoiType.None) return false;
         if (TrySelectNeutralExperience()) return true;
         var me = _scene.Me;
         if (_outerProfile?.ContinentId != me.MapId) return false;
@@ -335,9 +355,9 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
     {
         var auras = unit.GetAllAuras();
         double rootsLeft = auras.Where(a => a.CreatorGuid == _scene.Me.Guid &&
-            a.Spell?.SpellEffects.Any(e => e.AuraType == WoWApplyAuraType.ModRoot) == true)
+            a.Spell?.SpellEffects.Any(e => e?.AuraType == WoWApplyAuraType.ModRoot) == true)
             .Select(a => a.TimeLeft.TotalSeconds).DefaultIfEmpty().Max();
-        bool dotted = auras.Any(a => a.IsHarmful && (a.Spell == null || a.Spell.SpellEffects.Any(e => e.AuraType is
+        bool dotted = auras.Any(a => a.IsHarmful && (a.Spell == null || a.Spell.SpellEffects.Any(e => e?.AuraType is
             WoWApplyAuraType.PeriodicDamage or WoWApplyAuraType.PeriodicDamagePercent or WoWApplyAuraType.PeriodicLeech)));
         bool finishingRange = unit.Level <= _scene.Me.Level && unit.HealthPercent <= 15 &&
             unit.Distance <= 29 && unit.InLineOfSpellSight;
@@ -462,6 +482,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
     private PullVeto? AssessPull(WoWUnit unit)
     {
         if (_pullBackoff.Contains(unit.Guid, _scene.Now)) return new("target is deferred");
+        if (!_options.AllowNeutralPulls && unit.IsNeutral) return new("neutral pulls are disabled");
         if (!SafeTarget(unit)) return new("target is unsafe, prohibited, or too high-level");
         if (unit.TaggedByOther) return new("target is tagged by someone else");
         if (!Navigator.IsNavigatorLoaded) return new("navigation is unavailable");
@@ -651,6 +672,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             return;
         }
         if (busy && !two && me.HealthPercent < 78 && Known(774) is { } hot && !me.HasAura(hot.Name) && Cast(774, me)) return;
+        bool melee = busy && !two && TryMelee(enemy);
         bool fired = false;
         if (busy && BalanceRotation.UseDamageOverTime(enemy.HealthPercent, me.ManaPercent))
         {
@@ -672,7 +694,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             _pendingFollowup = false;
             _pullExpires = _lastCastEndsBy + 2;
         }
-        if (!fired && busy && !two && TryMelee(enemy))
+        if (!fired && melee)
         {
             Status($"fighting {enemy.Entry}; melee attack available");
             return;

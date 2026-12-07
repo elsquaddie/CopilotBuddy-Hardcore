@@ -6,6 +6,7 @@ using Styx.Logic;
 using Styx.Logic.Inventory.Frames.Gossip;
 using Styx.Logic.Inventory.Frames.Merchant;
 using Styx.Logic.Inventory.Frames.Quest;
+using Styx.Logic.POI;
 using Styx.Logic.Profiles;
 using Styx.WoWInternals;
 using Styx.WoWInternals.WoWObjects;
@@ -65,7 +66,8 @@ public partial class HardcoreQuestBot
         uint city = me.ZoneId;
         bool bagsFull = me.FreeNormalBagSlots < 2;
         bool inTown = TravelStep.IsCapital(city) || me.IsResting;
-        if (!inTown && !bagsFull && _copperBeforeSale == null)
+        bool nearVendor = _lastBags?.VendorYards is <= 14 || _capitalVendor != 0;
+        if (!inTown && !nearVendor && !bagsFull && _copperBeforeSale == null)
         {
             if (_visitedCapital != 0) ResetCapitalSale();
             return false;
@@ -77,6 +79,7 @@ public partial class HardcoreQuestBot
         }
         if (_scene.Busy || me.IsCasting || me.IsFalling || me.HealthPercent < 65 || me.Level >= _options.StopLevel ||
             ProfileManager.CurrentProfile?.SellGrey != true || (!bagsFull && QuestFrame.Instance.IsVisible)) return false;
+        if (!bagsFull && _capitalVendor == 0 && BotPoi.Current.Type == PoiType.QuestTurnIn) return false;
 
         var merchant = MerchantFrame.Instance;
         var here = HardcoreTelemetry.XY(me.Location);
