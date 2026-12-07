@@ -235,7 +235,7 @@ public class GrindObjective : QuestObjective
 
     private bool IsMobObjective(WoWUnit unit)
     {
-        if (unit is WoWPlayer)
+        if (unit is WoWPlayer || !unit.IsValid || unit.Dead)
             return false;
         if ((long)unit.Entry == (long)this.Objective.ID)
             return true;

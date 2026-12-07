@@ -12,11 +12,15 @@ internal sealed class HardcoreSettings
     public string CalibrationId { get; init; } = "local-realm";
     public int StopLevel { get; init; } = 30;
     public double UnknownRadius { get; init; } = 60;
+    public SocialAssistLink[] ConfirmedAssistLinks { get; init; } = [];
     public uint[] RootableMeleeEntries { get; init; } = [];
     public uint[] NeverPullEntries { get; init; } = [];
     public string[] WhisperAutoReplyTo { get; init; } = [];
     public bool EnableShadowmeldEscape { get; init; }
     public bool EnableHerbalism { get; init; }
+    public bool EnableTravelJumps { get; init; }
+    public bool EnableDecisionsDetours { get; init; }
+    public bool SellGreyOnCapitalVisit { get; init; }
     public string WhisperText { get; init; } = "[Автоответ] Сейчас занят. Прочитаю сообщение, когда вернусь.";
 
     private static string Folder => Path.Combine(Logging.ApplicationPath, "Hardcore");
@@ -29,7 +33,9 @@ internal sealed class HardcoreSettings
         var settings = JsonSerializer.Deserialize<HardcoreSettings>(File.ReadAllText(path)) ?? throw new InvalidDataException(path);
         if (!Regex.IsMatch(settings.CalibrationId ?? "", @"\A[A-Za-z0-9_-]{1,40}\z") ||
             settings.StopLevel is < 2 or > 30 || !double.IsFinite(settings.UnknownRadius) ||
-            settings.UnknownRadius is < 45 or > 150 || settings.RootableMeleeEntries == null ||
+            settings.UnknownRadius is < 45 or > 150 || settings.ConfirmedAssistLinks == null ||
+            settings.ConfirmedAssistLinks.Any(link => link.CallerEntry == 0 || link.HelperEntry == 0) ||
+            settings.RootableMeleeEntries == null ||
             settings.NeverPullEntries == null || settings.WhisperAutoReplyTo == null || settings.WhisperText == null)
             throw new InvalidDataException("Hardcore/settings.json has invalid values");
         return settings;

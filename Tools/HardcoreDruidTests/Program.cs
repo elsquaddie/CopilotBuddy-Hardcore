@@ -25,11 +25,105 @@ Check(Corridor.Blocker([new(Vector2.Zero, 0), new(Vector2.Zero, 2)], [near], boo
     "predict moving patrol at cast completion");
 Check(Corridor.Blocker([new(Vector2.Zero, 0)], [near with { Entry = 99 }], book, 1, 12, none, 60) == 7,
     "unknown radius blocks local encounter using safety envelope");
+
+var pulled = new SocialMob(1, 2961, 20, Vector2.Zero, true);
+var yellow = new SocialMob(2, 2956, 20, new(9, 0), false);
+var red = new SocialMob(3, 2989, 20, new(24, 0), true);
+var distant = new SocialMob(4, 2990, 20, new(48, 0), true);
+var rival = new SocialMob(5, 3035, 33, new(10, 0), true);
+Check(SocialAggro.Find(pulled, [yellow, rival, distant], 1, []) == null,
+    "a yellow neighbor and an unrelated red do not assist by proximity alone");
+Check(SocialAggro.Find(pulled, [pulled, yellow, red], 1, []) is { Additional: 1 } direct &&
+    direct.Path.SequenceEqual(new uint[] { 2961, 2989 }), "an allied aggressive neighbor can join the pull");
+Check(SocialAggro.Find(pulled, [distant, red, yellow], 1, []) is { Additional: 2 } chain &&
+    chain.Path.SequenceEqual(new uint[] { 2961, 2989, 2990 }), "trace a chain through the first helper past the target radius");
+Check(SocialAggro.Find(pulled, [yellow, distant with { Position = new(32, 0) }], 1,
+    [new(1, 2961, 2956)]) is { Additional: 2 } linked &&
+    linked.Path.SequenceEqual(new uint[] { 2961, 2956, 2990 }), "a confirmed yellow helper can extend the chain");
+Check(SocialAggro.Find(pulled, [yellow], 0, [new(1, 2961, 2956)]) == null &&
+    SocialAggro.Find(pulled, [yellow], 1, [new(1, 2956, 2961)]) == null,
+    "a confirmed link is specific to its map and direction");
+Check(SocialAggro.Find(pulled, [red with { FactionTemplate = 0 }], 1, []) is { Additional: 1 },
+    "keep the conservative assist estimate when an aggressive mob lacks faction data");
+
+var corner = new Vector3(.284f, .3982f, .084f);
+var route = new[] { new Vector3(.01f, .01f, .08f), corner, new Vector3(25, 21, 2) };
+Check(TravelStep.First(Vector3.Zero, route) == corner,
+    "follow a half-yard corner instead of cutting across the navmesh boundary");
+Check(TravelStep.First(Vector3.Zero, [new Vector3(20, 0, 0)]) == new Vector3(9, 0, 0),
+    "keep navigation click-to-move steps bounded to nine yards");
+Check(TravelStep.First(Vector3.Zero, [new Vector3(0, 0, .1f)]) == null,
+    "ignore height-only path points");
+
+Check(!CastReadiness.CanBegin(1500, moving: true, falling: false, clickWalking: false),
+    "a timed cast waits for actual movement to end");
+Check(!CastReadiness.CanBegin(1500, moving: false, falling: false, clickWalking: true),
+    "a timed cast waits for the click-to-move command to stop");
+Check(!CastReadiness.CanBegin(1500, moving: false, falling: true, clickWalking: false),
+    "a timed cast waits until the character lands");
+Check(Math.Abs(CastReadiness.AcknowledgementSeconds(80) - .12) < .001 &&
+    CastReadiness.AcknowledgementSeconds(4000) == .4,
+    "wait only for cast acknowledgement and bound the wait under high latency");
+Check(CastReadiness.CanBegin(1500, moving: false, falling: false, clickWalking: false) &&
+    CastReadiness.CanBegin(0, moving: true, falling: false, clickWalking: true),
+    "cast while stationary and keep instant escape spells available");
+
+Check(!BalanceRotation.UseStarfire(true, distance: 6, mana: 75) &&
+    BalanceRotation.UseStarfire(false, distance: 25, mana: 75),
+    "save the long Starfire cast for a distant pull rather than a close fight");
+Check(BalanceRotation.UseDamageOverTime(75, 75) &&
+    !BalanceRotation.UseDamageOverTime(25, 75) &&
+    !BalanceRotation.UseDamageOverTime(75, 15),
+    "save mana when a damage-over-time spell is unlikely to pay off");
+Check(TravelStep.CanJumpInZone(215) && !TravelStep.CanJumpInZone(1638) &&
+    !TravelStep.CanJumpInZone(4395) && !TravelStep.CanJumpInZone(0),
+    "enable travel jumps in Mulgore and suppress them in capitals or unknown zones");
+
+var targetBackoff = new PullBackoff();
+targetBackoff.Defer(7, 10);
+targetBackoff.Defer(7, 25);
+Check(targetBackoff.Contains(7, 20) && !targetBackoff.Contains(8, 20) && !targetBackoff.Contains(7, 35),
+    "temporarily defer only the rejected target and allow a later retry");
+var threat = new Vector3(15, 0, 0);
+int checkedEscapes = 0;
+var escape = TravelStep.PlanEscape(Vector3.Zero, threat, candidate =>
+{
+    checkedEscapes++;
+    return checkedEscapes == 1 ? null : candidate;
+});
+Check(escape is Vector3 retreat && retreat.X < 0 && checkedEscapes == 2,
+    "validate an alternate retreat step after restart without breadcrumbs");
+Check(TravelStep.PlanEscape(Vector3.Zero, threat, _ => null) == null &&
+    TravelStep.PlanEscape(Vector3.Zero, threat, _ => new Vector3(8, 0, 0)) == null,
+    "do not open combat when the retreat fails validation or approaches the threat");
+
+var progress = new TravelProgress();
+Check(!progress.Stalled(Vector3.Zero, 0) && !progress.Stalled(new(.2f, 0, 0), 3) &&
+    progress.Stalled(new(.2f, 0, 0), 4) && !progress.Stalled(new(1.2f, 0, 0), 5),
+    "detect a four-second stall from actual player displacement rather than issued clicks");
+var offered = new DetourRequest(Guid.NewGuid(), DateTimeOffset.UnixEpoch.AddSeconds(4),
+    [new("left", 6, 2), new("right", 6, 1)]);
+Check(offered.Select(new(offered.Id, "left"), DateTimeOffset.UnixEpoch) == "left" &&
+    offered.Select(new(Guid.NewGuid(), "left"), DateTimeOffset.UnixEpoch) == null &&
+    offered.Select(new(offered.Id, "jump"), DateTimeOffset.UnixEpoch) == null &&
+    offered.Select(new(offered.Id, "right"), offered.ExpiresAt) == null,
+    "accept only a current offered detour for the matching request");
+Check(TravelStep.IsCapital(1638) && TravelStep.IsCapital(4395) &&
+    !TravelStep.IsCapital(215) && !TravelStep.IsCapital(0),
+    "limit automatic city vendor visits to known capitals");
+
+var uphill = new Vector3(7.38f, 3.31f, 3.94f);
+Check(Math.Abs(TravelStep.LimitAscent(Vector3.Zero, uphill).Z - 2.5f) < .01f &&
+    TravelStep.LimitAscent(Vector3.Zero, new Vector3(2, 0, 4)).Z == 4,
+    "shorten the recorded uphill step without relaxing the guard on steep climbs");
+
 var initial = new FightFrame(true, 12, false, 100, 100, [], 1, true);
 var single = new Threat(1, false, 0, false);
 var extra = new Threat(2, true, 0, false);
 var pair = initial with { InCombat = true, Engaged = [single, extra] };
 var policy = new FightPolicy();
+Check(policy.Decide(initial with { PullClear = false }) is { Action: CombatAction.RepositionOrReselect, Target: 1 },
+    "a rejected pre-pull requests repositioning or reselection for the blocked target");
 Check(policy.Decide(initial).Target == 1, "pick the approved single pull");
 Check(policy.Decide(pair) is { Action: CombatAction.Root, Target: 2 }, "root only the extra NPC");
 Check(policy.Decide(pair with { Engaged = [single, extra with { RootLeft = 10 }] }) is
@@ -38,6 +132,52 @@ Check(policy.Decide(pair with { Engaged = [extra] }) is { Action: CombatAction.A
 Check(new FightPolicy().Decide(pair with { Level = 7 }).Action == CombatAction.Retreat, "no double combat before roots");
 Check(new FightPolicy().Decide(pair with { Engaged = [single, extra with { CanRoot = false }] }).Action == CombatAction.Retreat,
     "do not trust roots on casters, immune or dotted units");
+var focusRootable = new FightPolicy();
+focusRootable.Decide(initial);
+Check(focusRootable.Decide(pair with { Engaged = [single with { CanRoot = true }, extra with { CanRoot = false }] }) is
+    { Action: CombatAction.Root, Target: 1 }, "root the original target when it is the only controllable enemy");
+var wounded = pair with { Level = 4, Engaged = [single, extra with { CanRoot = false, FinishingRange = true, Health = 12 }] };
+var finish = new FightPolicy();
+Check(finish.Decide(wounded) is { Action: CombatAction.Finish, Target: 2 } &&
+    finish.Decide(wounded with { Engaged = [single] }) is { Action: CombatAction.Attack, Target: 1 },
+    "finish the wounded enemy first and then fight the remaining enemy alone");
+var timeout = new FightPolicy();
+Check(timeout.Decide(wounded with { Now = 8 }).Action == CombatAction.Finish &&
+    timeout.Decide(wounded with { Now = 11.1 }).Action == CombatAction.Retreat &&
+    timeout.Decide(wounded with { Now = 11.2, Engaged = [single] }).Action == CombatAction.Retreat,
+    "fall back and keep retreating if a quick kill exceeds its window");
+Check(new FightPolicy().Decide(wounded with { Health = 80 }).Action == CombatAction.Retreat &&
+    new FightPolicy().Decide(wounded with { Mana = 40 }).Action == CombatAction.Retreat &&
+    new FightPolicy().Decide(wounded with { Engaged = [single, wounded.Engaged[1] with { Unsafe = true }] }).Action == CombatAction.Retreat,
+    "require enough resources and two ordinary enemies to attempt a finish in a pair");
+Check(new FightPolicy().Decide(pair with { RootsKnown = false }).Action == CombatAction.Retreat &&
+    new FightPolicy().Decide(wounded with { Engaged = [single, wounded.Engaged[1] with { RootLeft = 7 }] }).Action == CombatAction.Retreat,
+    "use learned control and preserve roots even on a wounded enemy");
+var solo = pair with { Engaged = [single with { MeleeRange = true }] };
+Check(new FightPolicy().Decide(solo with { Health = 75, Mana = 18 }).Action == CombatAction.Attack &&
+    new FightPolicy().Decide(solo with { Health = 75, Mana = 18, Engaged = [single], DamageCastAvailable = true }).Action == CombatAction.Attack,
+    "stay in an ordinary single fight at low mana if a melee swing or affordable cast is available");
+var healing = new FightPolicy();
+Check(healing.Decide(solo with { Health = 54, CanHeal = true, Now = 30 }).Action == CombatAction.Heal &&
+    healing.Decide(solo with { Health = 54, CanHeal = true, Now = 35 }).Action == CombatAction.Retreat,
+    "try an affordable self-heal before retreating at 54 percent and bound the attempt");
+Check(new FightPolicy().Decide(solo with { Health = 44, CanHeal = true }).Reason.Contains("health 44%") &&
+    new FightPolicy().Decide(solo with { Engaged = [single with { Unsafe = true }] }).Reason.StartsWith("unsafe enemy"),
+    "report distinct and precise reasons for critical health and unsafe targets");
+Check(CombatCastWindow.CanComplete(60, 5, 1500, 100) &&
+    !CombatCastWindow.CanComplete(60, 5, 3500, 100) &&
+    !CombatCastWindow.CanComplete(51, 3, 1500, 400),
+    "reject a cast whose predicted health at completion crosses the retreat floor, including latency");
+var castPosition = new CastingPositionHold();
+Check(castPosition.Continue(2961, 0, 34.2, safe: true) && castPosition.Continue(2961, .8, 31.9, safe: true),
+    "hold safe ground when the NPC is slightly beyond cast range but closing in");
+Check(!castPosition.Continue(2961, 2, 31.9, safe: true) &&
+    !new CastingPositionHold().Continue(2961, 0, 33, safe: false),
+    "quit waiting for a stalled enemy or when the casting position becomes unsafe");
+Check(TravelStep.GainsDistance(new(2, 0), new(4, 0), [Vector2.Zero]) &&
+    !TravelStep.GainsDistance(new(2, 0), new(3, 0), [Vector2.Zero, new(4, 0)]) &&
+    !TravelStep.GainsDistance(new(2, 0), new(1, 0), [Vector2.Zero]),
+    "a retreat step must increase the distance to the nearest enemy");
 Check(policy.Decide(pair with { Engaged = [single, extra, extra with { Guid = 3 }] }).Action == CombatAction.Retreat &&
     policy.Decide(pair).Action == CombatAction.Retreat, "third add latches retreat until combat clears");
 Check(policy.Decide(initial with { Level = 30 }).Action == CombatAction.Stop &&

@@ -168,6 +168,16 @@ namespace Styx.Logic
 			if (currentProfile.SellPurple)
 				qualityMask |= ItemQuality.Epic;
 
+			if (Bots.Hardcore.HardcoreQuestBot.Active != null)
+				qualityMask &= ItemQuality.Poor;
+			SellItems(qualityMask);
+			ForceSell = false;
+		}
+
+		internal static void SellGreyItems() => SellItems(ItemQuality.Poor);
+
+		private static void SellItems(ItemQuality qualityMask)
+		{
 			var protectedNames = new List<string>();
 			var protectedIds = new List<uint>();
 
@@ -229,7 +239,6 @@ namespace Styx.Logic
 			}
 
 			_merchantFrame.SellItemQualities(qualityMask, protectedNames, protectedIds);
-			ForceSell = false;
 		}
 
 		private static void WaitForMerchantItemCache()

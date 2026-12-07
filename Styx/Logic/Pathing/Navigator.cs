@@ -787,28 +787,26 @@ namespace Styx.Logic.Pathing
 		/// <param name="end">Ray end position.</param>
 		/// <param name="hitPosition">Output hit position if raycast hits.</param>
 		/// <returns>True if raycast hit a navmesh boundary (path is NOT clear).</returns>
-		public static bool Raycast(WoWPoint start, WoWPoint end, out WoWPoint hitPosition)
+		public static bool Raycast(WoWPoint start, WoWPoint end, out WoWPoint hitPosition) =>
+			TryRaycast(start, end, out hitPosition, out bool hit) && hit;
+
+		internal static bool TryRaycast(WoWPoint start, WoWPoint end, out WoWPoint hitPosition, out bool hit)
 		{
 			hitPosition = end;
+			hit = false;
+			if (!IsNavigatorLoaded) return false;
 
-			if (!IsNavigatorLoaded)
-				return false;
-
-			uint mapId = (uint)(GetCurrentMapId());
+			uint mapId = (uint)GetCurrentMapId();
 			var startVec = new Vector3(start.X, start.Y, start.Z);
 			var endVec = new Vector3(end.X, end.Y, end.Z);
-
 			var status = TripperNavigator.Raycast(mapId, startVec, endVec, out float hitT, out _);
-			if (status.Succeeded && hitT < 1.0f)
-			{
-				// Calculate hit position along the ray
-				var direction = endVec - startVec;
-				var hitVec = startVec + direction * hitT;
-				hitPosition = new WoWPoint(hitVec.X, hitVec.Y, hitVec.Z);
-				return true;
-			}
+			if (!status.Succeeded || !float.IsFinite(hitT) || hitT < 0) return false;
+			if (hitT >= 1) return true;
 
-			return false;
+			var hitVec = startVec + (endVec - startVec) * hitT;
+			hitPosition = new WoWPoint(hitVec.X, hitVec.Y, hitVec.Z);
+			hit = true;
+			return true;
 		}
 
 		/// <summary>

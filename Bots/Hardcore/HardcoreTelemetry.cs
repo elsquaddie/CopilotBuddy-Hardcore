@@ -22,6 +22,7 @@ internal sealed class HardcoreTelemetry
     public LocalPlayer Me { get; private set; } = null!;
     public WoWUnit[] Nearby { get; private set; } = [];
     public WoWUnit[] PotentialAssistants { get; private set; } = [];
+    public SocialMob[] SocialMobs { get; private set; } = [];
     public WoWUnit[] Engaged { get; private set; } = [];
     public ThreatTrack[] Tracks { get; private set; } = [];
     public bool ChangedMap { get; private set; }
@@ -43,23 +44,28 @@ internal sealed class HardcoreTelemetry
         Engaged = units.Where(u => !u.IsFriendly && u.Combat && (u.CurrentTargetGuid == me.Guid || (me.Combat && u.Aggro))).ToArray();
         PotentialAssistants = units.Where(u => u is not WoWPlayer && u.Attackable && !u.IsFriendly &&
             u.Distance2DSqr <= 190 * 190).ToArray();
-        Nearby = PotentialAssistants.Where(u => !u.IsNeutral).ToArray();
+        SocialMobs = PotentialAssistants.Select(ReadSocialMob).ToArray();
         var next = new Dictionary<ulong, Recent>();
-        var tracks = new List<ThreatTrack>(Nearby.Length);
+        var nearby = new List<WoWUnit>();
+        var tracks = new List<ThreatTrack>();
         var position = me.Location;
-        foreach (var u in Nearby)
+        for (int i = 0; i < PotentialAssistants.Length; i++)
         {
+            var mob = SocialMobs[i];
+            if (!mob.Hostile) continue;
+            var u = PotentialAssistants[i];
+            nearby.Add(u);
             var p = u.Location;
             Vector2? speed = null;
             if (_recent.TryGetValue(u.Guid, out var old) && now - old.When is >= .04 and <= .75)
             {
-                var candidate = (XY(p) - XY(old.Point)) / (float)(now - old.When);
+                var candidate = (mob.Position - XY(old.Point)) / (float)(now - old.When);
                 if (candidate.LengthSquared() <= 20 * 20) speed = candidate;
             }
             if (!speed.HasValue && !u.IsMoving) speed = Vector2.Zero;
             bool seen = Math.Abs(position.Z - p.Z) <= 2.5f && position.Distance2D(p) <= 70 && u.InLineOfSpellSight;
             next[u.Guid] = new(p, position.Distance2D(p), now, !u.IsMoving, seen, me.MovementInfo.CurrentSpeed);
-            tracks.Add(new(u.Guid, u.Entry, u.Level, XY(p), speed));
+            tracks.Add(new(mob.Guid, mob.Entry, u.Level, mob.Position, speed));
         }
         if (!_inCombat && Busy)
         {
@@ -73,6 +79,7 @@ internal sealed class HardcoreTelemetry
         }
         _inCombat = Busy;
         _recent = next;
+        Nearby = nearby.ToArray();
         Tracks = tracks.ToArray();
         return true;
     }
@@ -98,5 +105,6 @@ internal sealed class HardcoreTelemetry
     }
 
     public static Vector2 XY(WoWPoint p) => new(p.X, p.Y);
+    public static SocialMob ReadSocialMob(WoWUnit u) => new(u.Guid, u.Entry, u.FactionId, XY(u.Location), u.IsHostile);
     public static bool Valid(WoWPoint p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z) && p != WoWPoint.Zero;
 }
