@@ -10,9 +10,20 @@ internal record RadiusSample(uint Map, uint Entry, int LevelDelta, double Clear,
     public double Upper => Math.Max(Clear, Alert + Speed * Delay);
 }
 
-internal sealed class RadiusBook(IEnumerable<RadiusSample> samples, int minimum = 3, double margin = 5)
+// AzerothCore Creature::GetAggroRange: detection_range (default 20) + level difference, 5..45 yd, times Rate.Creature.Aggro.
+internal sealed record AggroPrior(double Rate = 1, double Margin = 5, IReadOnlyDictionary<uint, double>? Detection = null)
+{
+    public double Radius(uint entry, int levelDelta)
+    {
+        double detection = Detection != null && Detection.TryGetValue(entry, out var custom) ? custom : 20;
+        return Math.Clamp(detection + Math.Min(levelDelta, 25), 5, 45) * Rate + Margin;
+    }
+}
+
+internal sealed class RadiusBook(IEnumerable<RadiusSample> samples, int minimum = 3, double margin = 5, AggroPrior? prior = null)
 {
     private readonly List<RadiusSample> _samples = samples.Where(s => s.IsValid).ToList();
+    private readonly AggroPrior _prior = prior ?? new AggroPrior();
     public IReadOnlyList<RadiusSample> Samples => _samples;
     public bool Add(RadiusSample sample)
     {
@@ -30,6 +41,10 @@ internal sealed class RadiusBook(IEnumerable<RadiusSample> samples, int minimum 
         if (!groups.Any(g => g.Count() >= minimum)) return null;
         return groups.Max(g => g.Max(s => s.Upper)) + margin;
     }
+
+    // The formula is the floor; observer samples can only widen it.
+    public double Planning(uint map, uint entry, int delta) =>
+        Math.Max(_prior.Radius(entry, delta), Radius(map, entry, delta) ?? 0);
 }
 
 internal record ThreatTrack(ulong Guid, uint Entry, int Level, Vector2 Position, Vector2? Velocity);
@@ -43,7 +58,7 @@ internal static class Corridor
         foreach (var mob in tracks)
         {
             if (allowed.Contains(mob.Guid)) continue;
-            double radius = book.Radius(map, mob.Entry, mob.Level - level) ?? unknownRadius;
+            double radius = mob.Level > 0 ? book.Planning(map, mob.Entry, mob.Level - level) : unknownRadius;
             var speed = mob.Velocity ?? Vector2.Zero;
             double drift = mob.Velocity.HasValue ? 3 : 8;
             for (int i = 0; i < points.Count; i++)
@@ -117,5 +132,43 @@ internal sealed class FightPolicy(int stopLevel = 30)
     {
         _retreat = true;
         return new(CombatAction.Retreat, null, reason);
+    }
+}
+
+internal enum StallKind { Pull, Travel }
+internal enum StallStep { Hold, SkipTarget, ClearBlocker, Park }
+internal record StallDecision(StallStep Step, ulong? Target, string Reason);
+
+// Out-of-combat escalation when a pull or a step stays unsafe: wait, skip the target, pull a lone blocker, then park.
+internal sealed class StallLadder(double hold = 12, double park = 75, int maxSkips = 4, double window = 300)
+{
+    private readonly Queue<double> _skips = new();
+    private double? _since;
+    private ulong? _cleared;
+
+    public void Reset() => _since = null;
+
+    public StallDecision Next(double now, StallKind kind, ulong? target, ulong? blocker, bool blockerPullable)
+    {
+        while (_skips.Count > 0 && now - _skips.Peek() > window) _skips.Dequeue();
+        if (_skips.Count >= maxSkips)
+            return new(StallStep.Park, null, $"{_skips.Count} targets skipped within {window / 60:0} min");
+        _since ??= now;
+        double waited = now - _since.Value;
+        if (waited < hold) return new(StallStep.Hold, null, "waiting for the area to clear");
+        if (kind == StallKind.Pull && target is { } skip)
+        {
+            _skips.Enqueue(now);
+            _since = null;
+            return new(StallStep.SkipTarget, skip, "pull stayed unsafe; skip this target");
+        }
+        if (kind == StallKind.Travel && blocker is { } lone && blockerPullable && _cleared != lone)
+        {
+            _cleared = lone;
+            _since = null;
+            return new(StallStep.ClearBlocker, lone, "single safe mob blocks the path; pull it");
+        }
+        return waited >= park ? new(StallStep.Park, null, $"blocked for {waited:0}s with no safe option") :
+            new(StallStep.Hold, null, "no safe option yet");
     }
 }

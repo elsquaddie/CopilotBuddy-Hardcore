@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="../../Bots/Hardcore/HardcorePolicy.cs" Link="HardcorePolicy.cs" />
     <Compile Include="../../Bots/Hardcore/PreemptiveRoot.cs" Link="PreemptiveRoot.cs" />
+    <Compile Include="../../Bots/Hardcore/HardcoreSettings.cs" Link="HardcoreSettings.cs" />
     <Compile Include="../../TreeSharp/Composite.cs" Link="TreeSharp/Composite.cs" />
     <Compile Include="../../TreeSharp/RunStatus.cs" Link="TreeSharp/RunStatus.cs" />
     <Compile Include="../../TreeSharp/ContextChangeHandler.cs" Link="TreeSharp/ContextChangeHandler.cs" />

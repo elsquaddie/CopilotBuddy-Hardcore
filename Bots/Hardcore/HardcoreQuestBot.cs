@@ -29,11 +29,13 @@ public sealed class HardcoreQuestBot : Bots.Quest.QuestBot
     private RadiusBook _book = null!;
     private HardcoreTelemetry _scene = new();
     private FightPolicy _combat = new();
+    private StallLadder _stall = new();
     private Composite? _root;
     private Profile? _outerProfile;
-    private double _nextCast, _lastReport, _blockedSince;
+    private double _nextCast, _lastReport;
     private string _lastStatus = "";
     private ulong _rootTarget, _pendingPull;
+    private ulong? _lastBlocker;
     private double _pullExpires;
     private int _rootTries;
     private bool _directApproved, _fresh, _paused;
@@ -56,7 +58,8 @@ public sealed class HardcoreQuestBot : Bots.Quest.QuestBot
         _breadcrumbs.Clear(); _whispers.Clear(); _replied.Clear(); _replyUntil.Clear(); _herbTriedUntil.Clear();
         _nextReply = 0;
         _rootTarget = _pendingPull = 0; _rootTries = 0;
-        _nextCast = _lastReport = _blockedSince = _pullExpires = 0;
+        _nextCast = _lastReport = _pullExpires = 0;
+        _stall = new(); _lastBlocker = null;
         _lastStatus = ""; _paused = _fresh = _directApproved = false;
         base.Start();
         WoWChat.Whisper += OnWhisper;
@@ -130,7 +133,7 @@ public sealed class HardcoreQuestBot : Bots.Quest.QuestBot
         }
         HandleWhisper();
         bool busy = _scene.Busy;
-        if (busy) _blockedSince = 0;
+        if (busy) _stall.Reset();
         if (!busy && !me.IsFalling && Clear([new(HardcoreTelemetry.XY(me.Location), 0)], NoTarget))
         {
             if (_breadcrumbs.Count == 0 || _breadcrumbs[^1].Distance(me.Location) >= 4)
@@ -162,8 +165,12 @@ public sealed class HardcoreQuestBot : Bots.Quest.QuestBot
                 if (!me.IsMoving && !me.IsCasting && (Buff() || TryHerb())) return RunStatus.Success;
                 return RunStatus.Failure;
             case CombatAction.Wait:
-                if (target != null && SafeTarget(target) && target.Distance > 29 && TryApproach(target)) return RunStatus.Success;
-                return Wait("pull not clear: range, nearby mobs, or no escape route");
+                if (target != null && SafeTarget(target) && target.Distance > 29 && TryApproach(target))
+                {
+                    _stall.Reset();
+                    return RunStatus.Success;
+                }
+                return Wait("pull not clear: range, nearby mobs, or no escape route", StallKind.Pull, target?.Guid);
             case CombatAction.Recover:
                 WoWMovement.MoveStop();
                 if (!me.IsCasting && me.HealthPercent < 90 && me.ManaPercent >= 25)
@@ -238,7 +245,9 @@ public sealed class HardcoreQuestBot : Bots.Quest.QuestBot
         var loc = _scene.Me.Location;
         var delta = loc - target.Location;
         var point = target.Location + delta * (27f / (float)target.Distance);
-        return RequestMove(point, 1) is MoveResult.Moved or MoveResult.ReachedDestination;
+        if (!_fresh || _paused || _scene.Busy || _scene.Me.Level >= _options.StopLevel || !HardcoreTelemetry.Valid(point))
+            return false;
+        return StepTo(point, new HashSet<ulong> { target.Guid });
     }
 
     private WoWSpell? Known(int spell)
@@ -291,7 +300,7 @@ public sealed class HardcoreQuestBot : Bots.Quest.QuestBot
         if (busy && (enemy.Distance > 29 || !enemy.InLineOfSpellSight)) { Retreat("lost line of attack"); return; }
         var ignored = busy ? _scene.Engaged.Select(u => u.Guid).ToHashSet() : new HashSet<ulong> { enemy.Guid };
         if (!Clear([new(HardcoreTelemetry.XY(me.Location), 0), new(HardcoreTelemetry.XY(me.Location), 2)], ignored))
-        { if (busy) Retreat("patrol about to reach fight"); else Wait("patrol near opener"); return; }
+        { if (busy) Retreat("patrol about to reach fight"); else Wait("patrol near opener", StallKind.Pull, enemy.Guid); return; }
         if (busy && !two && enemy.Distance < 7 && !_scene.Me.IsMoving && EscapePoint(ignored) is { } step &&
             step.Distance2D(enemy.Location) > enemy.Distance2D + 4 && StepTo(step, ignored)) return;
         WoWMovement.MoveStop();
@@ -336,12 +345,15 @@ public sealed class HardcoreQuestBot : Bots.Quest.QuestBot
         return null;
     }
 
-    private bool Clear(IReadOnlyList<TravelPoint> path, IReadOnlySet<ulong> ignore) =>
-        Corridor.Blocker(path, _scene.Tracks, _book, _scene.Me.MapId, _scene.Me.Level, ignore, _options.UnknownRadius) == null;
+    private ulong? Blocking(IReadOnlyList<TravelPoint> path, IReadOnlySet<ulong> ignore) =>
+        Corridor.Blocker(path, _scene.Tracks, _book, _scene.Me.MapId, _scene.Me.Level, ignore, _options.UnknownRadius);
+
+    private bool Clear(IReadOnlyList<TravelPoint> path, IReadOnlySet<ulong> ignore) => Blocking(path, ignore) == null;
 
     private bool TryStep(WoWPoint destination, IReadOnlySet<ulong> ignore, out WoWPoint next)
     {
         next = WoWPoint.Zero;
+        _lastBlocker = null;
         var me = _scene.Me;
         var start = me.Location;
         var path = Navigator.GeneratePath(start, destination);
@@ -352,8 +364,9 @@ public sealed class HardcoreQuestBot : Bots.Quest.QuestBot
         if (d > 9) next = start + (next - start) * (float)(9 / d);
         if (Math.Abs(next.Z - start.Z) > 3 || start.Distance2D(next) < .7f || Navigator.Raycast(start, next, out _)) return false;
         var speed = Math.Clamp(me.MovementInfo.RunSpeed, 3, 12);
-        return Clear([new(HardcoreTelemetry.XY(start), 0),
+        _lastBlocker = Blocking([new(HardcoreTelemetry.XY(start), 0),
             new(HardcoreTelemetry.XY(next), Math.Min(3, start.Distance(next) / speed + .25))], ignore);
+        return _lastBlocker == null;
     }
 
     private bool StepTo(WoWPoint destination, IReadOnlySet<ulong> ignore)
@@ -373,8 +386,9 @@ public sealed class HardcoreQuestBot : Bots.Quest.QuestBot
         if (_scene.Me.Location.Distance(destination) < Math.Clamp(precision, 1, 4))
             return MoveResult.ReachedDestination;
         if (_scene.Me.IsCasting) return MoveResult.Moved;
-        if (StepTo(destination, NoTarget)) { _blockedSince = 0; return MoveResult.Moved; }
-        Wait("unverified ground path or aggro in travel corridor");
+        if (StepTo(destination, NoTarget)) { _stall.Reset(); return MoveResult.Moved; }
+        Wait(GetUnit(_lastBlocker) is { } mob ? $"aggro corridor blocked by NPC {mob.Entry}" : "unverified ground path",
+            StallKind.Travel);
         return MoveResult.Moved; // wait rather than ask the quest engine to try an unchecked fallback
     }
 
@@ -392,12 +406,29 @@ public sealed class HardcoreQuestBot : Bots.Quest.QuestBot
     internal bool AllowInteract(WoWObject obj) => _fresh && !_paused && !_scene.Busy && !_scene.Me.IsCasting &&
         _scene.Me.Level < _options.StopLevel && obj.IsValid && obj.Distance <= 4.5;
 
-    private RunStatus Wait(string reason)
+    private RunStatus Wait(string reason, StallKind kind, ulong? target = null)
     {
         WoWMovement.MoveStop();
-        Status(reason);
-        if (_blockedSince == 0) _blockedSince = _scene.Now;
-        if (_scene.Now - _blockedSince > 25) return Halt(reason + "; held for 25s, review observer data/quest");
+        var blocker = GetUnit(_lastBlocker);
+        bool pullable = blocker != null && SafeTarget(blocker) && !Blacklist.Contains(blocker.Guid);
+        var step = _stall.Next(_scene.Now, kind, target, blocker?.Guid, pullable);
+        switch (step.Step)
+        {
+            case StallStep.SkipTarget when step.Target is { } skip:
+                Blacklist.Add(skip, TimeSpan.FromMinutes(5));
+                if (BotPoi.Current.Guid == skip) BotPoi.Clear("Hardcore: " + step.Reason);
+                Status($"ladder: {step.Reason} ({reason})");
+                break;
+            case StallStep.ClearBlocker when GetUnit(step.Target) is { } lone:
+                BotPoi.Current = new BotPoi(lone, PoiType.Kill);
+                Status($"ladder: {step.Reason}, NPC {lone.Entry} ({reason})");
+                break;
+            case StallStep.Park:
+                return Halt($"parked: {reason}; {step.Reason}");
+            default:
+                Status(reason);
+                break;
+        }
         return RunStatus.Success;
     }
 
