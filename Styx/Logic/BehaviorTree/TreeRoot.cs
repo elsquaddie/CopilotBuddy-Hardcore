@@ -127,6 +127,8 @@ namespace Styx.Logic.BehaviorTree
 		{
 			// Initialize spell database from Spells.bin before refreshing spells
 			SpellDb.Initialize();
+			if (Current is Bots.Hardcore.HardcoreObserver)
+				return;
 			Lua.DoString("ClearTarget();");
 			Lua.DoString("MoveForwardStop();MoveBackwardStop();StrafeLeftStop();StrafeRightStop();");
 
@@ -137,7 +139,7 @@ namespace Styx.Logic.BehaviorTree
 
 			BotPoi.Clear();
 			SpellManager.Initialize();
-			if (RoutineManager.Current == null)
+			if (RoutineManager.Current == null && Current is not Bots.Hardcore.HardcoreQuestBot)
 			{
 				throw new HonorbuddyUnableToStartException("Unable to start. No Combat Routine loaded.");
 			}
@@ -419,15 +421,16 @@ namespace Styx.Logic.BehaviorTree
 
 				WoWPulsator.Pulse(flags);
 				BotEvents.RaisePulse(EventArgs.Empty);
+				bool hardcore = Current is Bots.Hardcore.HardcoreObserver or Bots.Hardcore.HardcoreQuestBot;
 
 				// HB 4.3.4 ns3/Class3.cs: proactive reset every tick so LastHardwareAction
 				// never goes stale during idle periods (waiting for respawn, standing, etc.)
-				StyxWoW.ResetAfk();
+				if (!hardcore) StyxWoW.ResetAfk();
 
 				// Reactive check every 30s: if WoW still reports AFK (e.g. after reconnect
 				// or login), send spacebar to dismiss the AFK dialog.
 				// From HB 4.3.4 ns3/Class3.smethod_1: KeyboardManager.KeyUpDown(' ')
-				if (_afkCheckTimer.Elapsed.TotalSeconds >= 30.0)
+				if (!hardcore && _afkCheckTimer.Elapsed.TotalSeconds >= 30.0)
 				{
 					_afkCheckTimer.Restart();
 					var afkResult = Lua.GetReturnValues("return UnitIsAFK(\"player\")");

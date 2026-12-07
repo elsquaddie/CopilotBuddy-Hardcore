@@ -460,6 +460,9 @@ namespace Styx.Logic.Pathing
 
 		public static MoveResult MoveTo(WoWPoint destination, float precision, string destinationName)
 		{
+			if (Bots.Hardcore.HardcoreQuestBot.Active is { } hardcore)
+				return hardcore.RequestMove(destination, precision);
+
 			if (destination == WoWPoint.Zero)
 				return MoveResult.Failed;
 

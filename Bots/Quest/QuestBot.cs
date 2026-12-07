@@ -55,6 +55,10 @@ public class QuestBot : BotBase
         });
     }
 
+    // No stock corpse release, autonomous targeting, combat routine or unrestricted roaming.
+    protected static Composite CreateHardcoreQuestActions() => new PrioritySelector(
+        LevelBot.CreateLootBehavior(), LevelBot.CreateVendorBehavior(), CreateQuestOrderBehavior());
+
     public override Composite Root
     {
         get
@@ -153,6 +157,7 @@ public class QuestBot : BotBase
             QuestState.Instance.Order.CurrentBehavior.Dispose();
             QuestState.Instance.Order.CurrentBehavior = (ForcedBehavior)null;
         }
+        QuestState.Instance.Order.OnNoMoreNodes -= OnNoMoreNodes;
         LootTargeting.Instance.IncludeTargetsFilter -= new IncludeTargetsFilterDelegate(LevelBot.LevelbotIncludeLootsFilter);
         Targeting.Instance.IncludeTargetsFilter -= new IncludeTargetsFilterDelegate(LevelBot.LevelBotIncludeTargetsFilter);
     }

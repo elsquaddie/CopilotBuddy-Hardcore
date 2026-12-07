@@ -384,6 +384,8 @@ namespace Styx.WoWInternals.WoWObjects
         
         public virtual void Interact(bool ignoreTimer)
         {
+            if (Bots.Hardcore.HardcoreQuestBot.Active is { } hardcore && !hardcore.AllowInteract(this))
+                return;
             if (BaseAddress == 0U)
                 return;
                 
