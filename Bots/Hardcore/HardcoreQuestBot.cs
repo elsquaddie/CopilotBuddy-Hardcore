@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.IO;
 using System.Numerics;
+using System.Security.Cryptography;
 using Styx;
 using Styx.Helpers;
 using Styx.Combat.CombatRoutine;
@@ -7,6 +9,10 @@ using Styx.Logic;
 using Styx.Logic.AreaManagement;
 using Styx.Logic.BehaviorTree;
 using Styx.Logic.Combat;
+using Styx.Logic.Inventory.Frames.Gossip;
+using Styx.Logic.Inventory.Frames.Merchant;
+using Styx.Logic.Inventory.Frames.Quest;
+using Styx.Logic.Inventory.Frames.Trainer;
 using Styx.Logic.Pathing;
 using Styx.Logic.POI;
 using Styx.Logic.Profiles;
@@ -43,6 +49,8 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
     private WoWPoint[] _profileHotspots = [];
     private WoWPoint? _experienceGoal;
     private readonly HashSet<WoWPoint> _visitedExperienceHotspots = [];
+    private readonly Dictionary<WoWPoint, double> _blockedExperienceHotspots = new();
+    private double _nextExperienceWaypointScan;
     private double _nextCast, _lastCastEndsBy, _lastReport, _blockedSince;
     private string _lastStatus = "", _movementBlock = "";
     private string _movementBlockKind = "path";
@@ -50,15 +58,25 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
     private ulong _rootTarget, _pendingPull, _repositionTarget, _openerTarget;
     private double _pullExpires, _openerDeadline, _stompUntil, _nextTravelJump;
     private int _rootTries;
-    private bool _directApproved, _fresh, _paused, _pendingFollowup;
+    private bool _directApproved, _fresh, _paused;
     private int _gameReadFailures;
+    private readonly HardcoreModeSwitch _mode = new();
     private sealed record LootCandidate(double Expires, double? FirstSeenDead = null);
 
     public override string Name => "Hardcore - Balance Questing";
     protected override bool StopWhenQuestOrderCompletes => false;
-    protected virtual bool ExperienceOnly => false;
-    public override Composite Root => _root ??= new PreemptiveRoot(TickGuarded, ExperienceOnly ?
-        new PrioritySelector(Grind.LevelBot.CreateLootBehavior(), Grind.LevelBot.CreateVendorBehavior()) : CreateHardcoreQuestActions());
+    protected virtual bool StartsInExperienceMode => false;
+    private HardcoreMode InitialMode => StartsInExperienceMode ? HardcoreMode.NeutralExperience : HardcoreMode.Questing;
+    private bool ExperienceOnly => _mode.Current == HardcoreMode.NeutralExperience;
+    public override Composite Root => _root ??= new PreemptiveRoot(TickGuarded, new PrioritySelector(
+        new Decorator(_ => ExperienceOnly, new PrioritySelector(Grind.LevelBot.CreateLootBehavior(), Grind.LevelBot.CreateVendorBehavior())),
+        new Decorator(_ => !ExperienceOnly, CreateHardcoreQuestActions())));
+
+    internal void QueueMode(HardcoreQuestBot selection)
+    {
+        _mode.Request(selection.InitialMode);
+        Logging.Write("[Hardcore] Queued {0} after the current action", selection.Name);
+    }
 
     public override void Start()
     {
@@ -67,18 +85,25 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (PluginManager.Plugins?.Any(p => p.Enabled) == true)
             throw new HonorbuddyUnableToStartException("Disable all other plugins before starting Hardcore mode.");
         _outerProfile = ProfileManager.CurrentOuterProfile;
+        _mode.Reset(InitialMode);
         _profileHotspots = HardcoreSettings.CheckProfile(_outerProfile?.FilePath);
         _experienceGoal = null;
         _visitedExperienceHotspots.Clear();
+        _blockedExperienceHotspots.Clear();
+        _nextExperienceWaypointScan = 0;
         _options = HardcoreSettings.Load();
         ResetTravel();
         ResetCapitalSale();
+        _unavailableDatabaseMerchants.Clear();
+        _merchantRouteBackoff.Clear();
         _lastBags = null;
         _nextBagSnapshot = 0;
         _detourExchange = _options.EnableDecisionsDetours ? new(System.IO.Path.Combine(Logging.ApplicationPath, "Hardcore")) : null;
         _book = _options.LoadBook();
         _combat = new FightPolicy(_options.StopLevel);
         _scene = new();
+        _jumpTrial = null;
+        _lastBodyCheck = null;
         TrackCombatHealth(false);
         _hotspotArea = null;
         _breadcrumbs.Clear(); _pullBackoff.Clear(); _whispers.Clear(); _replied.Clear(); _replyUntil.Clear(); _herbTriedUntil.Clear();
@@ -99,6 +124,13 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         WoWChat.Whisper += OnWhisper;
         Targeting.Instance.WeighTargetsFilter += RemoveUnavailableTargets;
         Active = this;
+        try
+        {
+            using var assembly = File.OpenRead(typeof(HardcoreQuestBot).Assembly.Location);
+            Logging.Write("[HardcoreBuild] SHA256 {0}", Convert.ToHexString(SHA256.HashData(assembly)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { Logging.WriteDebug("[HardcoreBuild] unable to read assembly: {0}", ex.GetType().Name); }
         Logging.Write("[Hardcore] Starting with {0} measured contacts. No death recovery. Outside quests only.", _book.Samples.Count);
     }
 
@@ -172,7 +204,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (!_scene.Read()) return RecheckAfterGameError("game state unreadable");
         var me = _scene.Me;
         _fresh = true;
-        if (_scene.ChangedMap) { ResetTravel(); _breadcrumbs.Clear(); _pullBackoff.Clear(); _recentLoot.Clear(); _hotspotArea = null; _pendingPull = _repositionTarget = _openerTarget = _prioritizedLoot = 0; }
+        if (_scene.ChangedMap) { ResetTravel(); ResetCapitalSale(); _unavailableDatabaseMerchants.Clear(); _merchantRouteBackoff.Clear(); _breadcrumbs.Clear(); _pullBackoff.Clear(); _recentLoot.Clear(); _hotspotArea = null; _jumpTrial = null; _lastBodyCheck = null; _pendingPull = _repositionTarget = _openerTarget = _prioritizedLoot = 0; }
         if (me.Dead || me.IsGhost) return Halt("death: no release or resurrection");
         if (me.IsInInstance || me.IsSwimming || me.Transport != null || me.IsFlying)
             return Halt("unsupported terrain/transport");
@@ -183,9 +215,13 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             _outerProfile = ProfileManager.CurrentOuterProfile;
             _experienceGoal = null;
             _visitedExperienceHotspots.Clear();
+            _blockedExperienceHotspots.Clear();
+            _nextExperienceWaypointScan = 0;
         }
         HandleWhisper();
         bool busy = _scene.Busy;
+        if (ApplyQueuedMode(busy)) return RunStatus.Success;
+        ObserveJumpLanding();
         if (!busy) ConfirmTownTraining();
         LogInventory();
         TrackCombatHealth(busy);
@@ -213,7 +249,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             if (me.IsCasting) return RunStatus.Success;
             if (_scene.Now < _pullExpires)
             {
-                if (!_pendingFollowup && GetUnit(_pendingPull) is { IsValid: true, Dead: false } followup && AssessPull(followup) == null)
+                if (GetUnit(_pendingPull) is { IsValid: true, Dead: false } followup && AssessPull(followup) == null)
                     Attack(followup, busy: false, followup: true);
                 return RunStatus.Success;
             }
@@ -251,9 +287,12 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             case CombatAction.YieldToQuest:
                 if (!ExperienceOnly && Quest.QuestState.Instance.Order.CurrentNode == null && TryPrepareReadyTurnIn()) return RunStatus.Success;
                 if (TryWearUpgrade()) return RunStatus.Success;
+                if (CurrentDecisionsPriority() == "check_class_training" && TryQueueTownTraining()) return RunStatus.Success;
                 if (TryCapitalSale()) return RunStatus.Success;
                 if (TryQueueTownTraining()) return RunStatus.Success;
-                if ((ExperienceOnly || Quest.QuestState.Instance.Order.CurrentNode == null) && ContinueExperienceAfterProfile()) return RunStatus.Success;
+                if (ExperienceOnly && ContinueExperienceAfterProfile()) return RunStatus.Success;
+                if (!ExperienceOnly && Quest.QuestState.Instance.Order.CurrentNode == null && BotPoi.Current.Type == PoiType.None)
+                    Status("quest profile complete; watching for verified quest turn-ins");
                 _rootTries = 0;
                 if (!me.IsMoving && !me.IsCasting && (Buff() || TryHerb())) return RunStatus.Success;
                 return RunStatus.Failure;
@@ -292,12 +331,30 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         return RunStatus.Success;
     }
 
+    private bool ApplyQueuedMode(bool busy)
+    {
+        if (!_mode.Pending || busy || _pendingPull != 0 || _capitalVendor != 0 || _bagVendor != null ||
+            _scene.Me.IsCasting || _scene.Me.IsFalling ||
+            BotPoi.Current.Type is PoiType.Loot or PoiType.Sell or PoiType.Train ||
+            QuestFrame.Instance.IsVisible || GossipFrame.Instance.IsVisible || MerchantFrame.Instance.IsVisible ||
+            TrainerFrame.Instance.IsVisible || !_mode.Apply(ready: true)) return false;
+        WoWMovement.MoveStop();
+        BotPoi.Clear("Hardcore: changing active mode");
+        ResetTravel();
+        ResetReadyTurnIn();
+        _experienceGoal = null;
+        _repositionTarget = _openerTarget = 0;
+        _blockedSince = 0;
+        Status(ExperienceOnly ? "switched to Neutral Experience" : "switched to Balance Questing");
+        return true;
+    }
+
     private WoWUnit? GetUnit(ulong? guid) => guid.HasValue ? ObjectManager.GetObjectByGuid<WoWUnit>(guid.Value) : null;
     private bool SafeTarget(WoWUnit unit) => unit is not WoWPlayer && unit.Level is > 0 &&
         unit.Level <= _scene.Me.Level + 1 && unit.Attackable && !unit.Elite && !unit.IsFriendly &&
         !_options.NeverPullEntries.Contains(unit.Entry);
 
-    internal bool TrySelectNeutralExperience()
+    private bool TrySelectNeutralExperience()
     {
         if (!_options.EnableNeutralExperience || !_options.AllowNeutralPulls || !_fresh || _paused || _scene.Busy ||
             BotPoi.Current.Type != PoiType.None || _scene.Now < _nextExperienceScan) return false;
@@ -333,18 +390,23 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (_visitedExperienceHotspots.Count >= _profileHotspots.Length) _visitedExperienceHotspots.Clear();
         if (_experienceGoal == null)
         {
+            bool rescan = TryApplyDecisionsRecovery("rescan_neutral_xp");
+            if (!rescan && _scene.Now < _nextExperienceWaypointScan) return true;
+            _nextExperienceWaypointScan = _scene.Now + 2;
             foreach (var point in _profileHotspots.Where(point => !_visitedExperienceHotspots.Contains(point) &&
-                        here.Distance(point) is > 4 and <= 280).OrderBy(here.DistanceSqr).Take(5))
+                        _blockedExperienceHotspots.GetValueOrDefault(point) <= _scene.Now &&
+                        here.Distance(point) is > 4 and <= 280).OrderBy(here.DistanceSqr).Take(rescan ? 9 : 5))
             {
                 if (!TryStep(point, NoTarget, out _)) continue;
                 _experienceGoal = point;
-                Status("moving to a verified experience hotspot");
+                Status($"moving to a verified neutral experience hotspot at {point}");
                 break;
             }
         }
         if (_experienceGoal is not { } goal)
         {
-            Wait("no verified neutral experience target or hotspot");
+            WoWMovement.MoveStop();
+            Status("no verified neutral experience target or hotspot; checking the area again");
             return true;
         }
         RequestMove(goal, 4);
@@ -686,12 +748,10 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         {
             if (followup)
             {
-                _pendingFollowup = true;
                 Status($"follow-up cast on NPC {enemy.Entry} while the opening hit is pending");
                 return;
             }
             _pendingPull = enemy.Guid;
-            _pendingFollowup = false;
             _pullExpires = _lastCastEndsBy + 2;
         }
         if (!fired && melee)
@@ -802,9 +862,17 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         var path = Navigator.GeneratePath(start, destination);
         if (path.Length == 0 || path[^1].Distance(destination) > 4 || path[0].Distance(start) > 4)
             return RejectTravel(trace, $"path {start} -> {destination}: {path.Length} points, endpoints {path.FirstOrDefault()} -> {path.LastOrDefault()}");
-        var firstStep = TravelStep.First(new Vector3(start.X, start.Y, start.Z),
-            path.Skip(1).Where(HardcoreTelemetry.Valid).Select(point => new Vector3(point.X, point.Y, point.Z)));
-        if (firstStep is not { } step) return RejectTravel(trace, $"no usable step from {start} to {destination}");
+        var candidates = TravelStep.CandidateSteps(new(start.X, start.Y, start.Z),
+            path.Skip(1).Where(HardcoreTelemetry.Valid).Select(point => new Vector3(point.X, point.Y, point.Z))).Take(3).ToArray();
+        if (candidates.Length == 0) return RejectTravel(trace, $"no usable step from {start} to {destination}");
+        foreach (var step in candidates)
+            if (VerifyStep(start, destination, step, ignore, out next, trace)) return true;
+        return false;
+    }
+
+    private bool VerifyStep(WoWPoint start, WoWPoint destination, Vector3 step, IReadOnlySet<ulong> ignore, out WoWPoint next, bool trace)
+    {
+        var me = _scene.Me;
         step = TravelStep.LimitAscent(new(start.X, start.Y, start.Z), step);
         next = new WoWPoint(step.X, step.Y, step.Z);
         if (Math.Abs(next.Z - start.Z) > 3)
@@ -822,7 +890,8 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         var blocker = Corridor.Blocker([new(HardcoreTelemetry.XY(start), 0),
             new(HardcoreTelemetry.XY(next), Math.Min(3, start.Distance(next) / speed + .25))],
             _scene.Tracks, _book, me.MapId, me.Level, ignore, _options.UnknownRadius);
-        if (blocker is not { } guid) return true;
+        if (blocker is not { } guid)
+            return BodyClearance(start, next) || RejectTravel(trace, $"body clearance blocked: {start} -> {next}", "body");
         var mob = _scene.Tracks.First(t => t.Guid == guid);
         return RejectTravel(trace,
             $"aggro NPC {mob.Entry} at {mob.Position}, distance {Vector2.Distance(HardcoreTelemetry.XY(start), mob.Position):0.0}, step {start} -> {next}",
@@ -837,7 +906,8 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     private bool StepTo(WoWPoint destination, IReadOnlySet<ulong> ignore, bool trace = false, bool allowJump = true)
     {
-        return TryStep(destination, ignore, out var next, trace) && MoveVerifiedStep(next, trace, allowJump);
+        if (TryStep(destination, ignore, out var next, trace)) return MoveVerifiedStep(next, trace, allowJump);
+        return trace && allowJump && _movementBlockKind == "body" && TryMeasuredObstacleJump(next);
     }
 
     private bool MoveVerifiedStep(WoWPoint next, bool trace = false, bool allowJump = true)
@@ -857,12 +927,12 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             !WoWMovement.ClickToMoveInfo.IsClickMoving || !TravelStep.CanJumpInZone(me.ZoneId)) return;
         var here = me.Location;
         if (Math.Abs(next.Z - here.Z) > .4f || here.Distance2D(next) < 6 || !me.IsOutdoors) return;
-        _nextTravelJump = _scene.Now + 45;
-        WoWMovement.Jump();
+        if (!BodyClearance(here.Add(0, 0, .65f), next.Add(0, 0, .65f))) return;
+        JumpFrom(here);
         Logging.WriteDebug("[Hardcore] Jumped on a clear outdoor travel segment");
     }
 
-    internal MoveResult RequestMove(WoWPoint destination, float precision, GrindArea? hotspotArea = null)
+    internal MoveResult RequestMove(WoWPoint destination, float precision, GrindArea? hotspotArea = null, int? merchantEntry = null)
     {
         if (!_fresh || _paused || !_scene.Me.IsValid || _scene.Busy || _scene.Me.Level >= _options.StopLevel)
             return MoveResult.Failed;
@@ -888,8 +958,25 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             RecoverTravel(destination, out exhausted, blockedStep: true);
         }
         if (exhausted != null && (hotspotArea == null || !TryAlternateHotspot(hotspotArea, destination, exhausted)) &&
-            !TryBacktrack(exhausted)) Wait(exhausted);
+            !TryDeferExperienceHotspot(destination, exhausted) && !TryBacktrack(exhausted))
+        {
+            if (merchantEntry is { } entry) DeferMerchantApproach(entry, exhausted);
+            else Wait(exhausted);
+        }
         return MoveResult.Moved;
+    }
+
+    private bool TryDeferExperienceHotspot(WoWPoint destination, string reason)
+    {
+        if (!ExperienceOnly || _experienceGoal != destination) return false;
+        _blockedExperienceHotspots[destination] = _scene.Now + 60;
+        _experienceGoal = null;
+        _nextExperienceWaypointScan = 0;
+        ResetTravel();
+        _blockedSince = 0;
+        WoWMovement.MoveStop();
+        Status($"deferring blocked experience hotspot {destination} for 60s: {reason}");
+        return true;
     }
 
     internal bool AllowDirect(WoWMovement.ClickToMoveType type, ulong guid)
@@ -943,5 +1030,5 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 public sealed class HardcoreNeutralExperienceBot : HardcoreQuestBot
 {
     public override string Name => "Hardcore - Neutral Experience";
-    protected override bool ExperienceOnly => true;
+    protected override bool StartsInExperienceMode => true;
 }

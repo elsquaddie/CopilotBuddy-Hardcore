@@ -1,11 +1,15 @@
+using System.IO;
+using System.Text.Json;
 using Styx;
 using Styx.Database;
+using Styx.Helpers;
 using Styx.Logic;
 using Styx.Logic.Inventory;
 using Styx.Logic.Inventory.Frames.Gossip;
 using Styx.Logic.Inventory.Frames.Merchant;
 using Styx.Logic.Inventory.Frames.Quest;
 using Styx.Logic.Inventory.Frames.Trainer;
+using Styx.Logic.Pathing;
 using Styx.Logic.POI;
 using Styx.Logic.Profiles;
 using Styx.WoWInternals;
@@ -26,8 +30,13 @@ public partial class HardcoreQuestBot
     private (ulong Guid, uint Entry, InventorySlot Slot, double Expires)? _pendingEquip;
     private double _nextGearScan, _nextTrainerScan, _refreshmentUntil;
     private int _trainerBracket;
+    private double _nextPriorityRead;
+    private PriorityHint? _priorityHint;
+    private Guid _lastAppliedRecovery;
     private readonly HashSet<int> _missingTrainers = [];
-    private (int Entry, int Bracket, int Checks, double Expires)? _trainerVisit;
+    private (int Entry, int Bracket, int Checks, double Expires, WoWPoint Position)? _trainerVisit;
+    private CharacterHistory _characterHistory = new();
+    private string? _characterHistoryPath;
 
     private void ResetEquipmentCheck()
     {
@@ -37,10 +46,60 @@ public partial class HardcoreQuestBot
 
     private void ResetTownTraining()
     {
-        _trainerBracket = 0;
+        var me = StyxWoW.Me;
+        var spellIds = me.KnownSpells.Select(spell => spell.Id).ToHashSet();
+        var realm = me.RealmName;
+        _characterHistoryPath = string.IsNullOrWhiteSpace(realm) || me.Guid == 0 ? null :
+            Path.Combine(Logging.ApplicationPath, "Hardcore", "characters", CharacterHistory.FileName(realm.Trim(), me.Guid));
+        _characterHistory = new();
+        if (_characterHistoryPath != null)
+        {
+            try { _characterHistory = CharacterHistory.Load(_characterHistoryPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            { Logging.WriteDebug("[Hardcore] Character history could not be read: {0}", ex.GetType().Name); }
+        }
+        _trainerBracket = Math.Clamp(_characterHistory.TrainingLevel, 0, me.Level) / 2;
+        if (_trainerBracket < 2 && me.Level >= 4 && spellIds.Contains(8921) && spellIds.Contains(774))
+        {
+            _trainerBracket = 2;
+            _characterHistory = _characterHistory.WithTrainingCheck(4);
+            SaveCharacterHistory();
+        }
         _nextTrainerScan = 0;
         _trainerVisit = null;
         _missingTrainers.Clear();
+        _nextPriorityRead = 0;
+        _priorityHint = null;
+        _lastAppliedRecovery = _detourExchange?.ReadPriority()?.Id ?? Guid.Empty;
+    }
+
+    private void SaveCharacterHistory()
+    {
+        if (_characterHistoryPath == null) return;
+        try { _characterHistory.Save(_characterHistoryPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { Logging.WriteDebug("[Hardcore] Character history could not be saved: {0}", ex.GetType().Name); }
+    }
+
+    private string? CurrentDecisionsPriority()
+    {
+        if (_detourExchange == null || _scene.Busy) return null;
+        if (_scene.Now >= _nextPriorityRead)
+        {
+            _nextPriorityRead = _scene.Now + .5;
+            _priorityHint = _detourExchange.ReadPriority();
+        }
+        var me = _scene.Me;
+        return _priorityHint?.Select(DateTimeOffset.UtcNow, me.MapId, me.ZoneId, me.Level);
+    }
+
+    private bool TryApplyDecisionsRecovery(string choice)
+    {
+        if (CurrentDecisionsPriority() != choice || _priorityHint is not { } hint || hint.Id == _lastAppliedRecovery)
+            return false;
+        _lastAppliedRecovery = hint.Id;
+        Logging.Write("[Hardcore] Decisions recovery accepted: {0} ({1})", choice, hint.Id);
+        return true;
     }
 
     private void ConfirmTownTraining()
@@ -49,6 +108,8 @@ public partial class HardcoreQuestBot
         if (Vendors.TrainerChecks != visit.Checks)
         {
             _trainerBracket = visit.Bracket;
+            _characterHistory = _characterHistory.WithTrainingCheck(visit.Bracket * 2);
+            SaveCharacterHistory();
             _trainerVisit = null;
             Status($"checked available druid spells through level {visit.Bracket * 2} with NPC {visit.Entry}");
         }
@@ -56,6 +117,12 @@ public partial class HardcoreQuestBot
         {
             if (BotPoi.Current.Type == PoiType.Train) BotPoi.Clear("Hardcore: trainer visit not confirmed");
             _missingTrainers.Add(visit.Entry);
+            if (_scene.Me.Location.Distance(visit.Position) <= 8 &&
+                !ObjectManager.CachedUnits.Any(unit => unit.Entry == visit.Entry && unit.IsValid && !unit.Dead))
+            {
+                _characterHistory = _characterHistory.WithMissingTrainer(_scene.Me.MapId, visit.Entry, DateTimeOffset.UtcNow);
+                SaveCharacterHistory();
+            }
             _trainerVisit = null;
             _nextTrainerScan = _scene.Now + 1;
             Status($"trainer NPC {visit.Entry} unavailable; searching for another druid trainer");
@@ -69,11 +136,13 @@ public partial class HardcoreQuestBot
         if (bracket <= _trainerBracket || me.IsCasting || me.IsFalling || _scene.Now < _nextTrainerScan ||
             BotPoi.Current.Type != PoiType.None || QuestFrame.Instance.IsVisible || me.FactionTemplate is not { } faction) return false;
         _nextTrainerScan = _scene.Now + 30;
+        var excludedTrainers = _characterHistory.MissingOn(me.MapId, DateTimeOffset.UtcNow);
+        excludedTrainers.UnionWith(_missingTrainers);
         var visible = ObjectManager.CachedUnits.Where(unit => unit.IsClassTrainer && unit.IsValid && unit.IsFriendly &&
-                !unit.Dead && unit.Distance <= 55 && !_missingTrainers.Contains((int)unit.Entry))
+                !unit.Dead && unit.Distance <= 55 && !excludedTrainers.Contains((int)unit.Entry))
             .OrderBy(unit => unit.Distance).Take(6)
             .FirstOrDefault(unit => NpcQueries.GetNpcById(unit.Entry)?.TrainerClass == (int)me.Class);
-        var trainer = visible == null ? NpcQueries.GetNearestTrainer(faction, me.MapId, me.Location, me.Class, _missingTrainers) :
+        var trainer = visible == null ? NpcQueries.GetNearestTrainer(faction, me.MapId, me.Location, me.Class, excludedTrainers) :
             NpcQueries.GetNpcById(visible.Entry);
         if (trainer == null || trainer.Location.Distance(me.Location) > 250)
         {
@@ -89,7 +158,7 @@ public partial class HardcoreQuestBot
             Status($"level {bracket * 2} training due; approach to trainer NPC {trainer.Entry} is blocked");
             return false;
         }
-        _trainerVisit = (trainer.Entry, bracket, Vendors.TrainerChecks, _scene.Now + 55);
+        _trainerVisit = (trainer.Entry, bracket, Vendors.TrainerChecks, _scene.Now + 55, location);
         BotPoi.Current = new BotPoi(new Vendor(trainer.Entry, trainer.Name, Vendor.VendorType.Train, location), PoiType.Train);
         Status($"checking druid trainer NPC {trainer.Entry} for spells through level {bracket * 2}");
         return true;

@@ -30,7 +30,8 @@ public partial class HardcoreQuestBot
         var me = _scene.Me;
         var questFrame = QuestFrame.Instance;
         var gossip = GossipFrame.Instance;
-        if (_scene.Now >= _nextReadyQuestScan)
+        bool rescan = _readyQuestNpc == 0 && TryApplyDecisionsRecovery("scan_ready_turnin");
+        if (rescan || _scene.Now >= _nextReadyQuestScan)
         {
             _nextReadyQuestScan = _scene.Now + 2;
             _readyQuests = me.QuestLog.GetAllQuests().Where(quest => !quest.IsFailed && quest.IsCompleted).ToArray();
@@ -48,7 +49,8 @@ public partial class HardcoreQuestBot
         {
             if (questFrame.IsVisible || gossip.IsVisible) return false;
             npc = ObjectManager.CachedUnits.Where(unit => unit.IsValid && !unit.Dead && unit.IsFriendly && unit.IsQuestGiver &&
-                    unit.QuestGiverStatus is QuestGiverStatus.TurnIn or QuestGiverStatus.TurnInInvisible && unit.Distance <= 65 &&
+                    unit.QuestGiverStatus is QuestGiverStatus.TurnIn or QuestGiverStatus.TurnInInvisible &&
+                    unit.Distance <= (rescan ? 90 : 65) &&
                     _questGiverBackoff.GetValueOrDefault(unit.Guid) <= _scene.Now)
                 .OrderBy(unit => unit.Distance).FirstOrDefault();
             if (npc == null) return false;

@@ -14,6 +14,7 @@ using System.Windows.Forms;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Bots.Hardcore;
 using MahApps.Metro.Controls;
 using GreenMagic;
 using Styx;
@@ -42,6 +43,7 @@ namespace CopilotBuddy.UI
         private int _logCount;
         private const int MaxLogLines = 1000;
         private bool _isRunning;
+        private bool _syncingBotSelection;
         private DispatcherTimer? _infoTimer;
 
         /// <summary>
@@ -674,6 +676,7 @@ namespace CopilotBuddy.UI
             btnStart.IsEnabled = enabled;
             btnSettings.IsEnabled = enabled;
             cmbBotSelector.IsEnabled = enabled;
+            cmbHardcoreMode.IsEnabled = enabled;
             btnBotConfig.IsEnabled = enabled;
             btnClassConfig.IsEnabled = enabled;
             btnDevTools.IsEnabled = enabled;
@@ -777,6 +780,10 @@ namespace CopilotBuddy.UI
         private void StartBot()
         {
             if (_isRunning) return;
+            if (!TreeRoot.IsRunning && BotManager.Current is HardcoreQuestBot &&
+                cmbBotSelector.SelectedItem is string selected &&
+                BotManager.Instance.Bots.TryGetValue(selected, out var chosen) && chosen is HardcoreQuestBot &&
+                !ReferenceEquals(chosen, BotManager.Current)) BotManager.Instance.SetCurrent(chosen);
 
             if (BotManager.Current == null)
             {
@@ -943,12 +950,29 @@ namespace CopilotBuddy.UI
 
         private void cmbBotSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (cmbBotSelector.SelectedItem == null) return;
+            if (_syncingBotSelection || cmbBotSelector.SelectedItem == null) return;
 
             string? botName = cmbBotSelector.SelectedItem.ToString();
             if (botName != null && BotManager.Instance.Bots.TryGetValue(botName, out BotBase? bot) && bot != null)
             {
-                BotManager.Instance.SetCurrent(bot);
+                if (_isRunning || TreeRoot.IsRunning)
+                {
+                    if (BotManager.Current is HardcoreQuestBot active && bot is HardcoreQuestBot selected)
+                        active.QueueMode(selected);
+                    else
+                    {
+                        _syncingBotSelection = true;
+                        try { cmbBotSelector.SelectedItem = e.RemovedItems.Count > 0 ? e.RemovedItems[0] : BotManager.Current?.Name; }
+                        finally { _syncingBotSelection = false; }
+                        return;
+                    }
+                }
+                else BotManager.Instance.SetCurrent(bot);
+
+                hardcoreModePanel.Visibility = bot is HardcoreQuestBot ? Visibility.Visible : Visibility.Collapsed;
+                _syncingBotSelection = true;
+                try { cmbHardcoreMode.SelectedIndex = bot is HardcoreNeutralExperienceBot ? 1 : 0; }
+                finally { _syncingBotSelection = false; }
                 
                 // Show Bot Config button — always visible when a bot is selected.
                 // The handler checks ConfigurationForm at click time.
@@ -957,6 +981,16 @@ namespace CopilotBuddy.UI
                 // Update selected bot index (no immediate save - HB 4.3.4 pattern)
                 CharacterSettings.Instance.SelectedBotIndex = cmbBotSelector.SelectedIndex;
             }
+        }
+
+        private void cmbHardcoreMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_syncingBotSelection || cmbHardcoreMode.SelectedIndex < 0) return;
+
+            bool experience = cmbHardcoreMode.SelectedIndex == 1;
+            string? selection = BotManager.Instance.Bots.FirstOrDefault(pair => pair.Value is HardcoreQuestBot &&
+                (pair.Value is HardcoreNeutralExperienceBot) == experience).Key;
+            if (selection != null) cmbBotSelector.SelectedItem = selection;
         }
 
         private void btnLoadProfile_Click(object sender, RoutedEventArgs e)

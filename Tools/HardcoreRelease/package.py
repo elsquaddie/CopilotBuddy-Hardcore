@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = "Default Profiles/Questbot leveling/Profile v3/"
 STARTERS = {
-    "Tauren": ("Horde/Starter Guides (1-12)_Mulgore (1-12) [Tauren Starter].xml", {747, 750, 752, 753, 780}),
+    "Tauren": ("Horde/Starter Guides (1-12)_Mulgore (1-12) [Tauren Starter].xml", {747, 750, 752, 753, 755, 757, 763, 780}),
     "NightElf": ("Alliance/Starter Guides (1-11)_Night Elf Starter (1-11).xml", {456, 457, 458, 4495}),
 }
 

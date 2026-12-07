@@ -57,6 +57,12 @@ Check(TravelStep.First(Vector3.Zero, [new Vector3(0, 0, .1f)]) == null,
 Check(TravelStep.BeforeBoundary(Vector3.Zero, new(6, 0, 0), new(6, 0, 0)) is { X: > 5 and < 6 } &&
     TravelStep.BeforeBoundary(Vector3.Zero, new(6, 0, 0), new(3, 0, 0)) == null,
     "move the test point inward from a mesh corner while preserving an intervening barrier");
+var bodyRays = TravelStep.BodyRays(Vector3.Zero, new(5, 0, 0), .5f, 3).ToArray();
+Check(bodyRays.Length == 9 && bodyRays.Max(ray => ray.End.X) == 5.5f &&
+    bodyRays.Any(ray => ray.Start.Y == .5f) && bodyRays.Any(ray => ray.Start.Y == -.5f) &&
+    bodyRays.Any(ray => ray.Start.Z > 2.5f), "trace the whole body width and head clearance with forward depth");
+Check(TravelStep.CandidateSteps(Vector3.Zero, [new(.45f, 0, 0), new(3, 1, 0)]).Count() == 2,
+    "make a later corner available for a separate verified step after a short corner is blocked");
 
 Check(!CastReadiness.CanBegin(1500, moving: true, falling: false, clickWalking: false),
     "a timed cast waits for actual movement to end");
@@ -111,6 +117,33 @@ Check(offered.Select(new(offered.Id, "left"), DateTimeOffset.UnixEpoch) == "left
     offered.Select(new(offered.Id, "jump"), DateTimeOffset.UnixEpoch) == null &&
     offered.Select(new(offered.Id, "right"), offered.ExpiresAt) == null,
     "accept only a current offered detour for the matching request");
+var priorityHint = new PriorityHint(Guid.NewGuid(), DateTimeOffset.UnixEpoch.AddSeconds(12), "visit_vendor_now", 1, 215, 4);
+Check(priorityHint.Select(DateTimeOffset.UnixEpoch, 1, 215, 4) == "visit_vendor_now" &&
+    (priorityHint with { Choice = "scan_ready_turnin" }).Select(DateTimeOffset.UnixEpoch, 1, 215, 4) == "scan_ready_turnin" &&
+    (priorityHint with { Choice = "rescan_neutral_xp" }).Select(DateTimeOffset.UnixEpoch, 1, 215, 4) == "rescan_neutral_xp" &&
+    priorityHint.Select(DateTimeOffset.UnixEpoch, 1, 215, 6) == null &&
+    priorityHint.Select(priorityHint.ExpiresAt, 1, 215, 4) == null &&
+    (priorityHint with { Choice = "attack" }).Select(DateTimeOffset.UnixEpoch, 1, 215, 4) == null,
+    "accept a current Decisions maintenance priority only for the matching map, zone and level");
+var profileHistory = new CharacterHistory().WithTrainingCheck(4)
+    .WithMissingTrainer(1, 26324, DateTimeOffset.UnixEpoch);
+Check(profileHistory.TrainingLevel == 4 && profileHistory.WithTrainingCheck(2).TrainingLevel == 4 &&
+    profileHistory.MissingOn(1, DateTimeOffset.UnixEpoch).Contains(26324) &&
+    !profileHistory.MissingOn(0, DateTimeOffset.UnixEpoch).Contains(26324) &&
+    !profileHistory.MissingOn(1, DateTimeOffset.UnixEpoch.AddDays(2)).Contains(26324) &&
+    CharacterHistory.FileName("realm", 1) != CharacterHistory.FileName("realm", 2) &&
+    CharacterHistory.FileName("realm", 1) != CharacterHistory.FileName("other", 1),
+    "keep training progress per character and realm, and expire missing NPC observations per map");
+string savedHistory = Path.GetTempFileName();
+try
+{
+    profileHistory.WithJump(1.5f, 4).WithJump(1.1f, 3).Save(savedHistory);
+    var loadedHistory = CharacterHistory.Load(savedHistory);
+    Check(loadedHistory.TrainingLevel == 4 && loadedHistory.JumpSamples == 2 &&
+        loadedHistory.VerifiedJumpRise == 1.1f && loadedHistory.VerifiedJumpDistance == 3,
+        "persist trainer and conservative jump observations across a character restart");
+}
+finally { File.Delete(savedHistory); }
 Check(TravelStep.IsCapital(1638) && TravelStep.IsCapital(4395) &&
     !TravelStep.IsCapital(215) && !TravelStep.IsCapital(0),
     "limit automatic city vendor visits to known capitals");
@@ -121,6 +154,12 @@ Check(Math.Abs(TravelStep.LimitAscent(Vector3.Zero, uphill).Z - 2.5f) < .01f &&
     "shorten the recorded uphill step without relaxing the guard on steep climbs");
 
 var initial = new FightFrame(true, 12, false, 100, 100, [], 1, true);
+var modeChange = new HardcoreModeSwitch();
+modeChange.Reset(HardcoreMode.Questing);
+modeChange.Request(HardcoreMode.NeutralExperience);
+Check(!modeChange.Apply(ready: false) && modeChange.Current == HardcoreMode.Questing && modeChange.Pending &&
+    modeChange.Apply(ready: true) && modeChange.Current == HardcoreMode.NeutralExperience && !modeChange.Pending,
+    "keep the selected mode queued through an active action and apply it once the guard is ready");
 var single = new Threat(1, false, 0, false);
 var extra = new Threat(2, true, 0, false);
 var pair = initial with { InCombat = true, Engaged = [single, extra] };

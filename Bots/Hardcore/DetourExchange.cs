@@ -9,6 +9,13 @@ internal sealed record DetourReply(Guid Id, string Choice);
 internal sealed record TravelLocation(double X, double Y, double Z);
 internal sealed record TravelContext(uint Map, uint Zone, TravelLocation Origin, TravelLocation Goal,
     double GoalYards, string Task, string Blocker, uint BlockerEntry, int Attempt);
+internal sealed record PriorityHint(Guid Id, DateTimeOffset ExpiresAt, string Choice, uint Map, uint Zone, int Level)
+{
+    public string? Select(DateTimeOffset now, uint map, uint zone, int level) =>
+        Id != Guid.Empty && ExpiresAt > now && ExpiresAt <= now.AddSeconds(15) && Map == map && Zone == zone && Level == level &&
+        Choice is "visit_vendor_now" or "defer_vendor_visit" or "check_class_training" or "scan_local_vendors" or
+            "check_vendor_database" or "scan_ready_turnin" or "rescan_neutral_xp" ? Choice : null;
+}
 
 internal sealed record DetourRequest(Guid Id, DateTimeOffset ExpiresAt, DetourOption[] Options, TravelContext? Context = null)
 {
@@ -43,16 +50,21 @@ internal sealed class DetourExchange(string directory)
         }
     }
 
-    public string? Read(DetourRequest request, DateTimeOffset now)
+    public string? Read(DetourRequest request, DateTimeOffset now) => now < request.ExpiresAt ?
+        request.Select(ReadReply<DetourReply>(ResponsePath), now) : null;
+
+    public PriorityHint? ReadPriority() => ReadReply<PriorityHint>(Path.Combine(directory, "priority-response.json"));
+
+    private static T? ReadReply<T>(string path) where T : class
     {
-        if (now >= request.ExpiresAt || !File.Exists(ResponsePath)) return null;
+        if (!File.Exists(path)) return null;
         try
         {
-            using var file = File.Open(ResponsePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (file.Length is <= 0 or > 1024) return null;
             var body = new byte[(int)file.Length];
             file.ReadExactly(body);
-            return request.Select(JsonSerializer.Deserialize<DetourReply>(body), now);
+            return JsonSerializer.Deserialize<T>(body);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {

@@ -35,6 +35,7 @@ internal sealed class RadiusBook(IEnumerable<RadiusSample> samples, int minimum 
 
 internal record ThreatTrack(ulong Guid, uint Entry, int Level, Vector2 Position, Vector2? Velocity);
 internal record TravelPoint(Vector2 Position, double Seconds);
+internal readonly record struct BodyRay(Vector3 Start, Vector3 End);
 
 internal static class TravelStep
 {
@@ -83,7 +84,28 @@ internal static class TravelStep
         return fromStart >= .2f ? start + delta * (fromStart / length) : null;
     }
 
-    public static Vector3? First(Vector3 start, IEnumerable<Vector3> corners)
+    public static IEnumerable<BodyRay> BodyRays(Vector3 start, Vector3 end, float radius, float height)
+    {
+        var delta = new Vector2(end.X - start.X, end.Y - start.Y);
+        if (delta.LengthSquared() < .04f || !float.IsFinite(radius) || !float.IsFinite(height)) yield break;
+        var direction = Vector2.Normalize(delta);
+        var forward = new Vector3(direction * radius, 0);
+        var side = new Vector3(-direction.Y * radius, direction.X * radius, 0);
+        foreach (float level in new[] { .18f, .55f, .92f })
+        {
+            var up = new Vector3(0, 0, height * level);
+            foreach (int lateral in new[] { 0, -1, 1 })
+            {
+                var offset = up + lateral * side;
+                yield return new(start + offset, end + offset + forward);
+            }
+        }
+    }
+
+    public static Vector3? First(Vector3 start, IEnumerable<Vector3> corners) =>
+        CandidateSteps(start, corners).Select(step => (Vector3?)step).FirstOrDefault();
+
+    public static IEnumerable<Vector3> CandidateSteps(Vector3 start, IEnumerable<Vector3> corners)
     {
         const float minimumProgress = .2f;
         const float maximumStep = 9f;
@@ -92,9 +114,8 @@ internal static class TravelStep
             var offset = corner - start;
             if (offset.X * offset.X + offset.Y * offset.Y < minimumProgress * minimumProgress) continue;
             float length = offset.Length();
-            return length > maximumStep ? start + offset * (maximumStep / length) : corner;
+            yield return length > maximumStep ? start + offset * (maximumStep / length) : corner;
         }
-        return null;
     }
 }
 
@@ -199,6 +220,31 @@ internal sealed class CastingPositionHold
 }
 
 internal enum CombatAction { YieldToQuest, RepositionOrReselect, AwaitContact, Attack, Heal, Root, Finish, Retreat, Stop, Recover }
+internal enum HardcoreMode { Questing, NeutralExperience }
+
+internal sealed class HardcoreModeSwitch
+{
+    private int _requested = -1;
+    public HardcoreMode Current { get; private set; }
+    public bool Pending => Volatile.Read(ref _requested) >= 0;
+
+    public void Reset(HardcoreMode mode)
+    {
+        Current = mode;
+        Interlocked.Exchange(ref _requested, -1);
+    }
+
+    public void Request(HardcoreMode mode) => Interlocked.Exchange(ref _requested, (int)mode);
+
+    public bool Apply(bool ready)
+    {
+        if (!ready) return false;
+        int requested = Interlocked.Exchange(ref _requested, -1);
+        if (requested < 0 || requested == (int)Current) return false;
+        Current = (HardcoreMode)requested;
+        return true;
+    }
+}
 internal record Threat(ulong Guid, bool CanRoot, double RootLeft, bool Unsafe, double Health = 100,
     bool FinishingRange = false, bool MeleeRange = false, bool Aggressive = false);
 internal record FightFrame(bool Alive, int Level, bool InCombat, double Health, double Mana,

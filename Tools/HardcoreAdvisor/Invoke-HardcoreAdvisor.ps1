@@ -4,6 +4,7 @@ param(
     [switch]$ObstacleReported,
     [switch]$DryRun,
     [switch]$Watch,
+    [switch]$Continuous,
     [switch]$ChooseDetours,
     [ValidateRange(1, 20)]
     [int]$MaxDecisions = 3
@@ -16,6 +17,7 @@ if (-not $DryRun -and [string]::IsNullOrWhiteSpace($env:OPENAI_API_KEY)) {
 }
 
 if ($ChooseDetours -and -not $Watch) { throw '-ChooseDetours requires -Watch.' }
+if ($Continuous -and -not $Watch) { throw '-Continuous requires -Watch.' }
 $detourFolder = Join-Path $directory.Parent.FullName 'Hardcore'
 
 $choices = @(
@@ -27,8 +29,17 @@ $choices = @(
     @{ value = 'visit_vendor_now'; description = 'The bags are blocking progress or a nearby vendor makes immediate grey-item sale efficient. Resume the quest after freeing slots.' }
     @{ value = 'defer_vendor_visit'; description = 'The bags have sufficient room and the merchant is a detour. Keep working on the quest and sell when a vendor is closer.' }
     @{ value = 'check_class_training'; description = 'A new even-level bracket is due for class training. Check for a reachable class trainer and available services before more leveling.' }
+    @{ value = 'scan_local_vendors'; description = 'The vendor was absent or its approach was blocked. Prefer another live, friendly vendor whose approach is verified.' }
+    @{ value = 'check_vendor_database'; description = 'No suitable live merchant has a verified approach. Look for another reachable merchant in the zone database and verify it against the live world.' }
+    @{ value = 'scan_ready_turnin'; description = 'Recheck completed quests and nearby live, friendly turn-in NPCs. Continue only when a reachable NPC and matching quest are confirmed.' }
+    @{ value = 'rescan_neutral_xp'; description = 'Recheck the nearby live neutral targets and reachable profile hotspots for experience. Keep existing combat and route safety checks.' }
     @{ value = 'observe_existing_action'; description = 'Evidence shows normal progress or is too limited. Continue observation without assuming a cause.' }
 )
+$recoveryChoices = @{
+    vendor_unseen = @('scan_local_vendors','check_vendor_database')
+    quest_scan_idle = @('scan_ready_turnin')
+    experience_route_idle = @('rescan_neutral_xp')
+}
 
 function Read-CombatNumber($Value, [double]$Maximum) {
     if ($Value -isnot [ValueType] -or $Value -is [bool] -or -not [double]::IsFinite($Value)) { throw 'Invalid numeric combat field.' }
@@ -94,12 +105,16 @@ function Get-RunState([IO.FileInfo]$Log) {
         looted_in_excerpt = $false
         obstacle_reported = [bool]$ObstacleReported
         progress_stalled = $false
+        last_confirmed_progress = $null
         combat = $null
         inventory = $null
     }
 
     foreach ($line in (Get-Content -LiteralPath $Log.FullName -Tail 180)) {
         switch -Regex ($line) {
+            '^\[([\d:.]+)\] \[(?:N|D)\] (?:Starting the bot\.|Cleared POI - Reason Finished looting|\[FBE\] Advancing past \[ForcedQuestTurnIn .*\(IsDone=true\)|\[Hardcore\] (?:vendor sold items|checked available druid spells))' {
+                $state.last_confirmed_progress = $Matches[1]
+            }
             '^\[[\d:.]+\] \[N\] Starting the bot\.$' {
                 $state.worker = 'running'
                 $state.phase = 'starting'
@@ -109,9 +124,9 @@ function Get-RunState([IO.FileInfo]$Log) {
                 $state.combat = $null
                 $state.inventory = $null
             }
-            '^\[[\d:.]+\] \[D\] \[HardcoreInventory\] (\{.{1,1024}\})$' {
+            '^\[[\d:.]+\] \[D\] \[HardcoreInventory\] (\{.{1,2048}\})$' {
                 try {
-                    $bags = $Matches[1] | ConvertFrom-Json -Depth 3
+                    $bags = $Matches[1] | ConvertFrom-Json -Depth 4
                     $state.inventory = @{
                         free_slots = Read-CombatNumber $bags.free 200
                         free_normal_slots = Read-CombatNumber $bags.freeNormal 200
@@ -122,6 +137,16 @@ function Get-RunState([IO.FileInfo]$Log) {
                         map_id = Read-CombatNumber $bags.map 10000
                         zone_id = Read-CombatNumber $bags.zone 10000
                         in_town = $bags.inTown -eq $true
+                        mode = if ($bags.mode -cin @('Questing','NeutralExperience')) { $bags.mode } else { 'unknown' }
+                        task = if ($bags.task -cin @('Quest','QuestTurnIn','QuestPickUp','Sell','Train','Loot','Kill','None')) { $bags.task } else { 'unknown' }
+                        missing_vendor = Read-CombatNumber ($bags.missingVendor ?? 0) 1000000
+                        body_radius_yards = Read-CombatNumber ($bags.radius ?? 0) 20
+                        body_height_yards = Read-CombatNumber ($bags.height ?? 0) 20
+                        nearby_service_npcs = @($bags.actors | Where-Object { $_.kind -cin @('vendor','trainer','quest_giver') } |
+                            Select-Object -First 10 | ForEach-Object {
+                                @{ id = Read-CombatNumber $_.id 1000000; distance = Read-CombatNumber $_.distance 100
+                                   kind = $_.kind; visible = $_.visible -eq $true }
+                            })
                     }
                 } catch { }
             }
@@ -143,13 +168,15 @@ function Get-RunState([IO.FileInfo]$Log) {
                 $state.combat = $null
                 $state.looted_in_excerpt = $true
                 $state.progress_stalled = $false
+                $state.last_block = 'none_reported'
             }
-            '^\[[\d:.]+\] \[D\] Activity: Moving to hotspot' {
+            '^\[[\d:.]+\] (?:\[D\] Activity: Moving to hotspot|\[N\] \[Hardcore\] (?:moving to a verified (?:neutral )?experience hotspot|selecting neutral experience target))' {
                 $state.phase = 'heading_to_objective'
                 $state.combat = $null
                 $state.progress_stalled = $false
+                $state.last_block = 'none_reported'
             }
-            '^\[[\d:.]+\] \[N\] \[TurnIn\] Turning in ' {
+            '^\[[\d:.]+\] \[N\] (?:\[TurnIn\] Turning in |\[Hardcore\] (?:checking nearby turn-in NPC|prioritizing completed quest))' {
                 $state.phase = 'heading_to_turn_in'
                 $state.combat = $null
                 $state.last_block = 'none_reported'
@@ -164,7 +191,7 @@ function Get-RunState([IO.FileInfo]$Log) {
                 $state.last_block = 'none_reported'
                 $state.progress_stalled = $false
             }
-            '^\[[\d:.]+\] \[N\] \[Hardcore\] no movement progress' {
+            '^\[[\d:.]+\] \[N\] \[Hardcore\] (?:no movement progress|.+; no verified local detour)' {
                 $state.last_block = 'navigation'
                 $state.progress_stalled = $true
             }
@@ -172,8 +199,24 @@ function Get-RunState([IO.FileInfo]$Log) {
                 $state.progress_stalled = $false
                 $state.last_block = 'none_reported'
             }
-            '^\[[\d:.]+\] \[N\] \[Hardcore\] (navmesh boundary|navmesh could not verify|no usable step|path \(|step geometry rejected)' {
+            '^\[[\d:.]+\] \[N\] \[Hardcore\] (navmesh boundary|navmesh could not verify|no usable step|path \(|step geometry rejected|body clearance blocked)' {
                 $state.last_block = 'navigation'
+            }
+            '^\[[\d:.]+\] \[N\] \[Hardcore\] (quest profile complete; watching for verified quest turn-ins|no verified neutral experience target or hotspot|deferring blocked experience hotspot|bags full; (?:the database merchant is unavailable|merchant NPC [0-9]+ (?:unavailable|route blocked)|no nearby merchant with a verified approach))' {
+                $state.phase = switch -Wildcard ($Matches[1]) {
+                    'quest profile complete*' { 'quest_scan_idle' }
+                    'bags full*' { 'vendor_unseen' }
+                    default { 'experience_route_idle' }
+                }
+                $state.combat = $null
+                $state.last_block = if ($state.phase -eq 'quest_scan_idle') { 'none_reported' } else { $state.phase }
+                $state.progress_stalled = $false
+            }
+            '^\[[\d:.]+\] \[N\] \[Hardcore\] (vendor sold items|found live merchant NPC|routing to vendor NPC|switched to (?:Neutral Experience|Balance Questing))' {
+                $state.phase = 'maintenance_or_mode_change'
+                $state.combat = $null
+                $state.last_block = 'none_reported'
+                $state.progress_stalled = $false
             }
             '^\[[\d:.]+\] \[N\] \[Hardcore\] (aggro NPC|skipping pull for 25s:|pull not clear:|retreat until combat ends)' {
                 $state.last_block = 'combat_safety'
@@ -181,11 +224,15 @@ function Get-RunState([IO.FileInfo]$Log) {
             '^\[[\d:.]+\] \[N\] \[Hardcore\] (temporary game state error|game state unavailable|telemetry or game API error)' {
                 $state.last_block = 'game_state_error'
             }
-            '^\[[\d:.]+\] \[N\] Bot stopping! Reason:' { $state.worker = 'stopping' }
+            '^\[[\d:.]+\] \[N\] Bot stopping! Reason: (.*)$' {
+                $state.worker = 'stopping'
+                if ($Matches[1] -notlike 'Hardcore:*') { $state.last_block = 'none_reported' }
+            }
             '^\[[\d:.]+\] \[D\] Worker thread exited cleanly' { $state.worker = 'stopped' }
         }
     }
 
+    if ($state.worker -eq 'unknown' -and ($state.inventory -or $state.phase -ne 'unknown')) { $state.worker = 'running' }
     $Log.Refresh()
     $state.quiet_seconds = [int][Math]::Clamp(([DateTime]::UtcNow - $Log.LastWriteTimeUtc).TotalSeconds, 0, 3600)
     return $state
@@ -193,13 +240,18 @@ function Get-RunState([IO.FileInfo]$Log) {
 
 function Get-IncidentKind($State) {
     if ($State.quiet_seconds -gt 120) { return $null }
-    if ($State.worker -in @('stopping', 'stopped') -and $State.last_block -ne 'none_reported') {
-        return 'guard_stop'
+    if ($State.worker -in @('stopping', 'stopped')) {
+        if ($State.last_block -in @('navigation','combat_safety','game_state_error')) { return 'guard_stop' }
+        return $null
     }
     if ($State.progress_stalled) { return 'movement_stalled' }
     if ($State.phase -eq 'combat' -and $State.combat.action -in @('Heal','Finish','Retreat')) { return "combat_$($State.combat.action.ToLowerInvariant())" }
     if ($State.phase -ne 'combat' -and $State.inventory) {
+        if ($State.inventory.free_normal_slots -lt 2 -and ($State.phase -eq 'vendor_unseen' -or $State.inventory.missing_vendor -gt 0)) {
+            return 'vendor_unseen'
+        }
         if ($State.inventory.free_normal_slots -lt 2) { return 'inventory_pressure' }
+        if ($State.phase -in @('quest_scan_idle','experience_route_idle')) { return $State.phase }
         if ($State.inventory.training_due) { return 'class_training_due' }
         if ($State.inventory.in_town -and $State.inventory.grey_candidates -gt 0 -and $null -ne $State.inventory.nearby_vendor_yards) {
             return 'vendor_opportunity'
@@ -210,11 +262,11 @@ function Get-IncidentKind($State) {
     return $null
 }
 
-function Invoke-Decision([string]$Body) {
+function Invoke-Decision([string]$Body, [int]$TimeoutSeconds = 20) {
     try {
         return Invoke-RestMethod -Uri 'https://api.openai.com/v1/decisions' -Method Post `
             -Headers @{ Authorization = "Bearer $env:OPENAI_API_KEY" } -Body $body `
-            -ContentType 'application/json' -TimeoutSec 20 -MaximumRedirection 0
+            -ContentType 'application/json' -TimeoutSec $TimeoutSeconds -MaximumRedirection 0
     } catch {
         $status = $_.Exception.Response.StatusCode
         if ($status) { throw "OpenAI Decisions request failed (HTTP $([int]$status))." }
@@ -222,22 +274,28 @@ function Invoke-Decision([string]$Body) {
     }
 }
 
-function Invoke-Advice($State, [string]$Incident) {
+function Invoke-Advice($State, [string]$Incident, [IO.FileInfo]$Log) {
     $State.incident = $Incident
+    $observedLogWrite = $Log.LastWriteTimeUtc.ToString('o')
+    $available = if ($recoveryChoices.ContainsKey($Incident)) {
+        @($choices | Where-Object value -cin ($recoveryChoices[$Incident] + 'observe_existing_action'))
+    } else {
+        @($choices | Where-Object value -cnotin @('scan_local_vendors','check_vendor_database','scan_ready_turnin','rescan_neutral_xp'))
+    }
     $request = @{
         model = 'gpt-6-luna'
         input = ($State | ConvertTo-Json -Depth 8 -Compress)
         questions = @(@{
             type = 'choice'
             name = 'next_diagnostic'
-            instructions = 'Recommend one next priority for a WoW quest bot from its observed state. For selling, compare free inventory slots with the vendor distance. Consider class training when an even-level bracket is due. An obstacle report is a player observation. Do not assume an unobserved condition or issue commands.'
-            choices = $choices
+            instructions = 'Select a listed priority justified by the recorded state. For a missing merchant, compare visible friendly vendors with the option to verify another database location. Preserve the selected mode and prefer the current task when it can progress safely. An obstacle report is a player observation. Do not infer unobserved details.'
+            choices = @($available)
         })
     }
     $body = $request | ConvertTo-Json -Depth 8
     if ($DryRun) { $body; return }
 
-    $response = Invoke-Decision $body
+    $response = Invoke-Decision $body $(if ($Watch) { 8 } else { 20 })
 
     $answer = @($response.answers | Where-Object name -eq 'next_diagnostic')
     if ($answer.Count -ne 1) { throw 'OpenAI Decisions did not return one answer for next_diagnostic.' }
@@ -245,7 +303,7 @@ function Invoke-Advice($State, [string]$Incident) {
     if ($choice.type -eq 'refusal') {
         $result = [ordered]@{ advice = 'unavailable'; model = $request.model; state = $State }
     } else {
-        $allowed = $choices | Where-Object value -CEQ $choice.choice
+        $allowed = $available | Where-Object value -CEQ $choice.choice
         $confidence = $choice.confidence
         if ($choice.type -ne 'choice' -or -not $allowed -or $confidence -isnot [ValueType] -or
             -not [double]::IsFinite($confidence) -or $confidence -lt 0 -or $confidence -gt 1) {
@@ -260,6 +318,30 @@ function Invoke-Advice($State, [string]$Incident) {
         }
     }
     $result.timestamp = [DateTime]::UtcNow.ToString('o')
+    $result.source_log = $Log.Name
+    $result.source_log_last_write_utc = $observedLogWrite
+    $current = if ($ChooseDetours -and $State.inventory -and $State.worker -eq 'running' -and
+        $result.advice -cin @('visit_vendor_now','defer_vendor_visit','check_class_training','scan_local_vendors','check_vendor_database','scan_ready_turnin','rescan_neutral_xp')) {
+        Get-RunState $Log
+    }
+    if ($current.worker -eq 'running' -and $current.quiet_seconds -lt 15 -and (Get-IncidentKind $current) -eq $Incident -and
+        $current.inventory -and $current.inventory.map_id -eq $State.inventory.map_id -and
+        $current.inventory.zone_id -eq $State.inventory.zone_id -and $current.inventory.level -eq $State.inventory.level -and
+        $current.inventory.mode -eq $State.inventory.mode -and
+        $current.inventory.free_normal_slots -eq $State.inventory.free_normal_slots -and
+        $current.inventory.missing_vendor -eq $State.inventory.missing_vendor) {
+        $hint = @{ Id=[Guid]::NewGuid(); ExpiresAt=[DateTimeOffset]::UtcNow.AddSeconds(12); Choice=$result.advice
+                   Map=[uint32]$State.inventory.map_id; Zone=[uint32]$State.inventory.zone_id; Level=[int]$State.inventory.level }
+        $path = Join-Path $detourFolder 'priority-response.json'
+        $temporary = "$path.$PID.tmp"
+        try {
+            $hint | ConvertTo-Json -Compress | Set-Content -LiteralPath $temporary -Encoding utf8NoBOM
+            [IO.File]::Move($temporary, $path, $true)
+            $result.hint_id = $hint.Id
+        } finally {
+            if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
+        }
+    }
     $entry = $result | ConvertTo-Json -Depth 6 -Compress
     Add-Content -LiteralPath (Join-Path $directory.FullName 'HardcoreAdvisor.jsonl') -Value $entry -Encoding utf8
     $entry
@@ -297,14 +379,14 @@ function Get-DetourOffer {
         $context = $null
         if ($offer.Context) {
             $travel = $offer.Context
-            if ($travel.Blocker -cnotin @('path','navmesh','geometry','aggro','no_displacement')) { return }
+            if ($travel.Blocker -cnotin @('path','navmesh','geometry','body','aggro','no_displacement')) { return }
             $context = @{
                 map_id = Read-CombatNumber $travel.Map 10000
                 zone_id = Read-CombatNumber $travel.Zone 10000
                 origin = Read-TravelLocation $travel.Origin
                 goal = Read-TravelLocation $travel.Goal
                 goal_yards = Read-CombatNumber $travel.GoalYards 100000
-                task = if ($travel.Task -cin @('QuestPickUp','QuestTurnIn','Loot','Kill','Sell')) { $travel.Task } else { 'Travel' }
+                task = if ($travel.Task -cin @('QuestPickUp','QuestTurnIn','Loot','Kill','Sell','NeutralExperience')) { $travel.Task } else { 'Travel' }
                 blocker = $travel.Blocker
                 blocker_npc = Read-CombatNumber $travel.BlockerEntry 1000000
                 attempt = Read-CombatNumber $travel.Attempt 8
@@ -330,7 +412,7 @@ function Invoke-DetourChoice($Offer) {
     }
     $body = $request | ConvertTo-Json -Depth 8
     if ($DryRun) { $body; return }
-    $response = Invoke-Decision $body
+    $response = Invoke-Decision $body 4
     $answer = @($response.answers | Where-Object name -eq 'detour')
     if ($answer.Count -ne 1 -or $answer[0].type -ne 'choice' -or
         $answer[0].choice -cnotin @('left', 'right') -or [DateTimeOffset]::UtcNow -ge $Offer.Expires) { return }
@@ -344,52 +426,108 @@ function Invoke-DetourChoice($Offer) {
     } finally {
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
     }
-    $entry = @{ timestamp = [DateTime]::UtcNow.ToString('o'); model = $request.model; detour = $reply.Choice; travel = $Offer.Context } |
+    $entry = @{ timestamp = [DateTime]::UtcNow.ToString('o'); model = $request.model; detour = $reply.Choice
+                offer_id = $Offer.Id; travel = $Offer.Context } |
         ConvertTo-Json -Compress -Depth 6
     Add-Content -LiteralPath (Join-Path $directory.FullName 'HardcoreAdvisor.jsonl') -Value $entry -Encoding utf8
     $entry
 }
 
+function Invoke-WatchedDecision([scriptblock]$Action, [string]$Incident) {
+    $run.succeeded = $false
+    try {
+        & $Action
+        $run.succeeded = $true
+        $run.completed++
+    } catch {
+        $run.nextApiAt = [DateTimeOffset]::UtcNow.AddSeconds(15)
+        $reason = if ($_.Exception.Message -match '^OpenAI Decisions request failed \(HTTP (\d{3})\)\.$') {
+            "HTTP $($Matches[1])"
+        } else { $_.Exception.GetType().Name }
+        Write-Warning "Decisions $Incident unavailable ($reason). Continuing observation with a 15-second cooldown."
+    }
+}
+
+function Get-DetourEpisode($Offer) {
+    $context = $Offer.Context
+    $key = if ($context) {
+        $goal = $context.goal
+        "$($context.map_id)|$($context.zone_id)|$($context.task)|$($goal.x)|$($goal.y)|$($goal.z)"
+    } else { 'unknown_goal' }
+    $episode = $detourEpisodes[$key]
+    if (-not $episode -or ($context -and ($episode.startDistance - $context.goal_yards) -ge 6)) {
+        $episode = @{ attempts = 0; startDistance = $context.goal_yards }
+        $detourEpisodes[$key] = $episode
+    }
+    return $episode
+}
+
 $deadline = [DateTime]::UtcNow.AddMinutes(15)
-$previousEpisode = $null
-$decisions = 0
+$run = @{ succeeded = $false; completed = 0; nextApiAt = [DateTimeOffset]::MinValue }
+$episodeAttempts = @{}
+$detourEpisodes = @{}
+$episodeLog = $null
+$progressMarker = $null
 $previousOffer = [Guid]::Empty
 $nextLogRead = [DateTimeOffset]::MinValue
+$runtimeAbsentSince = $null
 do {
-    if ($ChooseDetours) {
+    $now = [DateTimeOffset]::UtcNow
+    if ($ChooseDetours -and $now -ge $run.nextApiAt) {
         $offer = Get-DetourOffer
         if ($offer -and $offer.Id -ne $previousOffer) {
             $previousOffer = $offer.Id
-            Invoke-DetourChoice $offer
-            $decisions++
-            if ($decisions -ge $MaxDecisions) { return }
-        }
-        if ([DateTimeOffset]::UtcNow -lt $nextLogRead) {
-            Start-Sleep -Milliseconds 400
-            continue
-        }
-    }
-
-    $nextLogRead = [DateTimeOffset]::UtcNow.AddSeconds(2)
-    $log = Get-ChildItem -LiteralPath $directory.FullName -File -Filter '*.log' |
-        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-    if ($log) {
-        $state = Get-RunState $log
-        if (-not $Watch) { Invoke-Advice $state 'manual'; return }
-        $incident = Get-IncidentKind $state
-        if (-not $incident) {
-            $previousEpisode = $null
-        } else {
-            $episode = "$($log.Name)|$($state.phase)|$($state.last_block)|$incident"
-            if ($episode -ne $previousEpisode) {
-                Invoke-Advice $state $incident
-                $previousEpisode = $episode
-                $decisions++
-                if ($decisions -ge $MaxDecisions) { return }
+            $detour = Get-DetourEpisode $offer
+            if ($detour.attempts -lt 2) {
+                $detour.attempts++
+                Invoke-WatchedDecision { Invoke-DetourChoice $offer } 'detour'
+                if (-not $Continuous -and $run.completed -ge $MaxDecisions) { return }
             }
         }
-    } elseif (-not $Watch) {
-        throw 'No CopilotBuddy runtime log was found in the selected directory.'
+    }
+    if ($now -lt $nextLogRead) {
+        Start-Sleep -Milliseconds 400
+        continue
+    }
+    $nextLogRead = [DateTimeOffset]::UtcNow.AddSeconds(2)
+    if ($Continuous) {
+        if (Get-Process -Name CopilotBuddy,WoW -ErrorAction SilentlyContinue) { $runtimeAbsentSince = $null }
+        elseif ($null -eq $runtimeAbsentSince) { $runtimeAbsentSince = $now }
+        elseif (($now - $runtimeAbsentSince).TotalSeconds -ge 120) { return }
+    }
+
+    try {
+        $log = Get-ChildItem -LiteralPath $directory.FullName -File -Filter '*.log' |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        $state = if ($log) { Get-RunState $log }
+    } catch {
+        if (-not $Watch) { throw }
+        Write-Warning "The runtime log could not be read ($($_.Exception.GetType().Name)). Continuing observation."
+        $state = $null
+    }
+    if (-not $Watch) {
+        if (-not $state) { throw 'No CopilotBuddy runtime log was found in the selected directory.' }
+        Invoke-Advice $state 'manual' $log
+        return
+    }
+    if ($state) {
+        if ($episodeLog -ne $log.Name -or ($state.last_confirmed_progress -and $progressMarker -ne $state.last_confirmed_progress)) {
+            $episodeAttempts.Clear()
+            if ($episodeLog) { $detourEpisodes.Clear() }
+            $episodeLog = $log.Name
+            $progressMarker = $state.last_confirmed_progress
+        }
+        $incident = Get-IncidentKind $state
+        if ($incident -and [DateTimeOffset]::UtcNow -ge $run.nextApiAt -and
+            -not ($incident -eq 'movement_stalled' -and $ChooseDetours -and (Get-DetourOffer))) {
+            $episode = "$incident|$($state.inventory.map_id)|$($state.inventory.zone_id)|$($state.inventory.level)|$($state.inventory.mode)|$($state.inventory.missing_vendor)"
+            if ([int]$episodeAttempts[$episode] -lt 2) {
+                $episodeAttempts[$episode] = [int]$episodeAttempts[$episode] + 1
+                Invoke-WatchedDecision { Invoke-Advice $state $incident $log } $incident
+                if ($run.succeeded) { $episodeAttempts[$episode] = 2 }
+                if (-not $Continuous -and $run.completed -ge $MaxDecisions) { return }
+            }
+        }
     }
     if ($ChooseDetours) { Start-Sleep -Milliseconds 400 } else { Start-Sleep -Seconds 2 }
-} while ([DateTime]::UtcNow -lt $deadline)
+} while ($Continuous -or [DateTime]::UtcNow -lt $deadline)
