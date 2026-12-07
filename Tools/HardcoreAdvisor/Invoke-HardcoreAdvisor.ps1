@@ -36,7 +36,7 @@ function Read-CombatSnapshot([string]$Payload) {
     if ($Payload.Length -gt 8192) { return }
     try {
         $sample = ConvertFrom-Json -InputObject $Payload -Depth 6
-        if ($sample.action -cnotin @('Attack','Heal','Root','Finish','Retreat','Stop')) { return }
+        if ($sample.action -cnotin @('AwaitContact','Attack','Heal','Root','Finish','Retreat','Stop')) { return }
         $result = [ordered]@{
             action = $sample.action
             level = Read-CombatNumber $sample.level 80
@@ -52,7 +52,8 @@ function Read-CombatSnapshot([string]$Payload) {
             enemies = @($sample.enemies | Select-Object -First 6 | ForEach-Object {
                 @{ id = Read-CombatNumber $_.id 1000000; hp = Read-CombatNumber $_.hp 100
                    distance = Read-CombatNumber $_.distance 500; level = Read-CombatNumber $_.level 100
-                   unsafe = $_.unsafeEnemy -eq $true; rootable = $_.rootable -eq $true; in_melee = $_.melee -eq $true }
+                   unsafe = $_.unsafeEnemy -eq $true; rootable = $_.rootable -eq $true; in_melee = $_.melee -eq $true
+                   aggressive = $_.aggressive -eq $true }
             })
             spells = @($sample.spells | Select-Object -First 12 | ForEach-Object {
                 @{ id = Read-CombatNumber $_.id 1000000; base_id = Read-CombatNumber $_.baseId 1000000
@@ -221,6 +222,16 @@ function Invoke-Advice($State, [string]$Incident) {
     $entry
 }
 
+function Read-TravelLocation($Point) {
+    $coordinates = [ordered]@{ x = $Point.X; y = $Point.Y; z = $Point.Z }
+    foreach ($value in $coordinates.Values) {
+        if ($value -isnot [ValueType] -or $value -is [bool] -or -not [double]::IsFinite($value) -or [Math]::Abs($value) -gt 100000) {
+            throw 'Invalid game-world coordinate.'
+        }
+    }
+    return $coordinates
+}
+
 function Get-DetourOffer {
     $file = Get-Item -LiteralPath (Join-Path $detourFolder 'detour-request.json') -ErrorAction SilentlyContinue
     if (-not $file -or $file.Length -gt 2048) { return }
@@ -240,7 +251,23 @@ function Get-DetourOffer {
                 $length -lt 2 -or $length -gt 9.1 -or [Math]::Abs($forward) -gt 9.1) { return }
             $options[$option.Choice] = @{ step_yards = $length; forward_yards = $forward }
         }
-        return @{ Id = $id; Expires = $expires; Options = $options }
+        $context = $null
+        if ($offer.Context) {
+            $travel = $offer.Context
+            if ($travel.Blocker -cnotin @('path','navmesh','geometry','aggro','no_displacement')) { return }
+            $context = @{
+                map_id = Read-CombatNumber $travel.Map 10000
+                zone_id = Read-CombatNumber $travel.Zone 10000
+                origin = Read-TravelLocation $travel.Origin
+                goal = Read-TravelLocation $travel.Goal
+                goal_yards = Read-CombatNumber $travel.GoalYards 100000
+                task = if ($travel.Task -cin @('QuestPickUp','QuestTurnIn','Loot','Kill','Sell')) { $travel.Task } else { 'Travel' }
+                blocker = $travel.Blocker
+                blocker_npc = Read-CombatNumber $travel.BlockerEntry 1000000
+                attempt = Read-CombatNumber $travel.Attempt 8
+            }
+        }
+        return @{ Id = $id; Expires = $expires; Options = $options; Context = $context }
     } catch {
         return
     }
@@ -249,11 +276,11 @@ function Get-DetourOffer {
 function Invoke-DetourChoice($Offer) {
     $request = @{
         model = 'gpt-6-luna'
-        input = ($Offer.Options | ConvertTo-Json -Compress -Depth 3)
+        input = (@{ options = $Offer.Options; travel = $Offer.Context } | ConvertTo-Json -Compress -Depth 6)
         questions = @(@{
             name = 'detour'
             type = 'choice'
-            instructions = 'Both available steps passed local terrain and threat checks. Pick the side with useful forward progress without choosing an unnecessarily long step.'
+            instructions = 'Both first steps passed local terrain and threat checks. Use the game-world location, current goal, blocker and step measurements to choose a side with useful progress. Only select a listed side.'
             choices = @(@{value='left';description='Use the verified left side step.'},
                         @{value='right';description='Use the verified right side step.'})
         })
@@ -274,8 +301,8 @@ function Invoke-DetourChoice($Offer) {
     } finally {
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
     }
-    $entry = @{ timestamp = [DateTime]::UtcNow.ToString('o'); model = $request.model; detour = $reply.Choice } |
-        ConvertTo-Json -Compress
+    $entry = @{ timestamp = [DateTime]::UtcNow.ToString('o'); model = $request.model; detour = $reply.Choice; travel = $Offer.Context } |
+        ConvertTo-Json -Compress -Depth 6
     Add-Content -LiteralPath (Join-Path $directory.FullName 'HardcoreAdvisor.jsonl') -Value $entry -Encoding utf8
     $entry
 }

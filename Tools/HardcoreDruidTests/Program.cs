@@ -54,6 +54,9 @@ Check(TravelStep.First(Vector3.Zero, [new Vector3(20, 0, 0)]) == new Vector3(9, 
     "keep navigation click-to-move steps bounded to nine yards");
 Check(TravelStep.First(Vector3.Zero, [new Vector3(0, 0, .1f)]) == null,
     "ignore height-only path points");
+Check(TravelStep.BeforeBoundary(Vector3.Zero, new(6, 0, 0), new(6, 0, 0)) is { X: > 5 and < 6 } &&
+    TravelStep.BeforeBoundary(Vector3.Zero, new(6, 0, 0), new(3, 0, 0)) == null,
+    "move the test point inward from a mesh corner while preserving an intervening barrier");
 
 Check(!CastReadiness.CanBegin(1500, moving: true, falling: false, clickWalking: false),
     "a timed cast waits for actual movement to end");
@@ -125,7 +128,19 @@ var policy = new FightPolicy();
 Check(policy.Decide(initial with { PullClear = false }) is { Action: CombatAction.RepositionOrReselect, Target: 1 },
     "a rejected pre-pull requests repositioning or reselection for the blocked target");
 Check(policy.Decide(initial).Target == 1, "pick the approved single pull");
+var contact = new FightPolicy();
+var pendingContact = initial with { InCombat = true, ExpectedContact = true, Now = 10 };
+Check(contact.Decide(pendingContact).Action == CombatAction.AwaitContact &&
+    contact.Decide(pendingContact with { Engaged = [single], Now = 10.2 }).Action == CombatAction.Attack,
+    "keep casting position until the enemy snapshot catches up with combat after our first spell");
+var missingContact = new FightPolicy();
+Check(missingContact.Decide(pendingContact).Action == CombatAction.AwaitContact &&
+    missingContact.Decide(pendingContact with { Now = 11 }).Action == CombatAction.Retreat &&
+    new FightPolicy().Decide(pendingContact with { ExpectedContact = false }).Action == CombatAction.Retreat,
+    "retreat when combat identity remains missing or there was no expected pull");
 Check(policy.Decide(pair) is { Action: CombatAction.Root, Target: 2 }, "root only the extra NPC");
+Check(new FightPolicy().Decide(pair with { Engaged = [single with { Aggressive = true }, extra with { Aggressive = true }] }).Action ==
+    CombatAction.Retreat, "retreat from two aggressive enemies before attempting control");
 Check(policy.Decide(pair with { Engaged = [single, extra with { RootLeft = 10 }] }) is
     { Action: CombatAction.Attack, Target: 1 }, "do not attack the rooted NPC");
 Check(policy.Decide(pair with { Engaged = [extra] }) is { Action: CombatAction.Attack, Target: 2 }, "swap after kill");
@@ -174,6 +189,9 @@ Check(castPosition.Continue(2961, 0, 34.2, safe: true) && castPosition.Continue(
 Check(!castPosition.Continue(2961, 2, 31.9, safe: true) &&
     !new CastingPositionHold().Continue(2961, 0, 33, safe: false),
     "quit waiting for a stalled enemy or when the casting position becomes unsafe");
+Check(ExperienceTarget.Eligible(7, 100, 6, 90) && !ExperienceTarget.Eligible(7, 100, 4, 80) &&
+    !ExperienceTarget.Eligible(7, 100, 8, 80) && !ExperienceTarget.Eligible(7, 100, 7, 140),
+    "limit optional experience pulls to nearby level brackets and ordinary health pools");
 Check(TravelStep.GainsDistance(new(2, 0), new(4, 0), [Vector2.Zero]) &&
     !TravelStep.GainsDistance(new(2, 0), new(3, 0), [Vector2.Zero, new(4, 0)]) &&
     !TravelStep.GainsDistance(new(2, 0), new(1, 0), [Vector2.Zero]),

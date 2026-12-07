@@ -31,20 +31,25 @@ public sealed partial class HardcoreQuestBot
         if (!_options.SellGreyOnCapitalVisit) return false;
         var me = _scene.Me;
         uint city = me.ZoneId;
+        if (!TravelStep.IsCapital(city) && !me.IsResting)
+        {
+            if (_visitedCapital != 0) ResetCapitalSale();
+            return false;
+        }
         if (_visitedCapital != city)
         {
             ResetCapitalSale();
             _visitedCapital = city;
         }
-        if (!TravelStep.IsCapital(city) || _scene.Busy || me.IsCasting || me.IsFalling ||
+        if (_scene.Busy || me.IsCasting || me.IsFalling ||
             ProfileManager.CurrentProfile?.SellGrey != true || QuestFrame.Instance.IsVisible) return false;
 
         var merchant = MerchantFrame.Instance;
         if (_copperBeforeSale is { } before)
         {
             if (_scene.Now < _saleVerifyAt) return true;
-            Status(me.Coinage > before ? $"capital vendor sold grey junk (+{me.Coinage - before} copper)" :
-                "capital vendor sale produced no confirmed proceeds");
+            Status(me.Coinage > before ? $"town vendor sold grey junk (+{me.Coinage - before} copper)" :
+                "town vendor sale produced no confirmed proceeds");
             if (merchant.IsVisible && merchant.Merchant?.Guid == _capitalVendor) merchant.Close();
             _copperBeforeSale = null;
             _capitalVendor = 0;

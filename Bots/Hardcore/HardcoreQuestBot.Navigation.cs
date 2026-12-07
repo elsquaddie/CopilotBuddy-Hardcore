@@ -3,19 +3,22 @@ using System.Numerics;
 using Styx.Helpers;
 using Styx.Logic.AreaManagement;
 using Styx.Logic.Pathing;
+using Styx.Logic.POI;
 using Styx.WoWInternals;
 
 namespace Bots.Hardcore;
 
 public sealed partial class HardcoreQuestBot
 {
-    private sealed record VerifiedDetour(DetourOption Option, WoWPoint Point);
+    private sealed record VerifiedDetour(DetourOption Option, WoWPoint Destination);
     private sealed record PendingDetour(DetourRequest Request, VerifiedDetour[] Candidates, WoWPoint Origin);
 
     private readonly TravelProgress _travelProgress = new();
     private WoWPoint? _travelGoal, _travelDetour;
     private double _recoveryDistance;
     private int _recoveryAttempts;
+    private string? _lastDetourSide;
+    private bool _travelBacktracked;
     private PendingDetour? _pendingDetour;
     private DetourExchange? _detourExchange;
     private GrindArea? _hotspotArea;
@@ -26,10 +29,12 @@ public sealed partial class HardcoreQuestBot
         _travelGoal = _travelDetour = null;
         _pendingDetour = null;
         _recoveryAttempts = 0;
+        _lastDetourSide = null;
+        _travelBacktracked = false;
         _travelProgress.Reset();
     }
 
-    private bool RecoverTravel(WoWPoint goal, out string? exhausted)
+    private bool RecoverTravel(WoWPoint goal, out string? exhausted, bool blockedStep = false)
     {
         exhausted = null;
         var start = _scene.Me.Location;
@@ -43,6 +48,8 @@ public sealed partial class HardcoreQuestBot
         {
             _recoveryAttempts = 0;
             _recoveryDistance = start.Distance2D(goal);
+            _lastDetourSide = null;
+            _travelBacktracked = false;
         }
         if (_travelDetour is { } detour && start.Distance(detour) < 1.2)
         {
@@ -74,7 +81,7 @@ public sealed partial class HardcoreQuestBot
             return true;
         }
 
-        if (!_travelProgress.Stalled(new(start.X, start.Y, start.Z), _scene.Now)) return false;
+        if (!blockedStep && !_travelProgress.Stalled(new(start.X, start.Y, start.Z), _scene.Now)) return false;
         if (_recoveryAttempts >= 2)
         {
             exhausted = "no movement progress after two verified detour attempts";
@@ -85,25 +92,51 @@ public sealed partial class HardcoreQuestBot
         _recoveryAttempts++;
         if (candidates.Length == 0)
         {
-            exhausted = "no movement progress and no verified local detour";
+            exhausted = blockedStep ? $"{_movementBlock}; no verified local detour" : "no movement progress and no verified local detour";
             return true;
         }
 
-        if (_detourExchange != null && candidates.Length > 1)
+        var here = HardcoreTelemetry.XY(start);
+        if (_detourExchange != null && candidates.Length > 1 && Clear([new(here, 0), new(here, 1.5)], NoTarget))
         {
-            var request = new DetourRequest(Guid.NewGuid(), DateTimeOffset.UtcNow.AddSeconds(4),
-                candidates.Select(candidate => candidate.Option).ToArray());
+            var me = _scene.Me;
+            var context = new TravelContext(me.MapId, me.ZoneId, Describe(start), Describe(goal), Math.Round(start.Distance2D(goal), 1),
+                BotPoi.Current.Type.ToString(), blockedStep ? _movementBlockKind : "no_displacement",
+                blockedStep ? _movementBlockEntry : 0, _recoveryAttempts);
+            var request = new DetourRequest(Guid.NewGuid(), DateTimeOffset.UtcNow.AddSeconds(3.5),
+                candidates.Select(candidate => candidate.Option).ToArray(), context);
             if (_detourExchange.Publish(request))
             {
                 WoWMovement.MoveStop();
                 _pendingDetour = new(request, candidates, start);
-                Status("no movement progress; waiting briefly for a Decisions detour choice");
+                Status($"no movement progress ({context.Blocker}); waiting briefly for a Decisions detour choice");
                 return true;
             }
         }
 
         BeginVerifiedDetour(candidates, null);
         return true;
+    }
+
+    private static TravelLocation Describe(WoWPoint point) => new(Math.Round(point.X, 1), Math.Round(point.Y, 1), Math.Round(point.Z, 1));
+
+    private bool TryBacktrack(string reason)
+    {
+        if (_travelBacktracked) return false;
+        _travelBacktracked = true;
+        var start = _scene.Me.Location;
+        foreach (var point in _breadcrumbs.AsEnumerable().Reverse().Where(point => point.Distance(start) is >= 5 and <= 18).Take(4))
+        {
+            if (!StepTo(point, NoTarget, allowJump: false)) continue;
+            _travelDetour = point;
+            _lastDetourSide = null;
+            _recoveryAttempts = 0;
+            _travelProgress.Reset();
+            _blockedSince = 0;
+            Status($"backtracking on a verified step to replan the quest route: {reason}");
+            return true;
+        }
+        return false;
     }
 
     internal MoveResult RequestHotspotMove(GrindArea area, WoWPoint destination)
@@ -149,14 +182,16 @@ public sealed partial class HardcoreQuestBot
         var candidates = new List<VerifiedDetour>(2);
         foreach (int side in new[] { -1, 1 })
         {
-            var offset = direction * 2 + lateral * (side * 6);
+            string choice = side == 1 ? "left" : "right";
+            if (choice == _lastDetourSide) continue;
+            var offset = direction * 4 + lateral * (side * 10);
             var destination = new WoWPoint(start.X + offset.X, start.Y + offset.Y, start.Z);
             if (!TryStep(destination, NoTarget, out var step)) continue;
             var displacement = HardcoreTelemetry.XY(step) - HardcoreTelemetry.XY(start);
             if (Vector2.Dot(displacement, lateral) * side < 2) continue;
-            var option = new DetourOption(side == 1 ? "left" : "right",
+            var option = new DetourOption(choice,
                 Math.Round(displacement.Length(), 1), Math.Round(Vector2.Dot(displacement, direction), 1));
-            candidates.Add(new(option, step));
+            candidates.Add(new(option, destination));
         }
         return candidates.OrderByDescending(candidate => candidate.Option.ForwardYards).ToArray();
     }
@@ -165,8 +200,9 @@ public sealed partial class HardcoreQuestBot
     {
         foreach (var candidate in candidates.OrderByDescending(candidate => candidate.Option.Choice == preferred))
         {
-            if (!StepTo(candidate.Point, NoTarget, trace: true)) continue;
-            _travelDetour = candidate.Point;
+            if (!StepTo(candidate.Destination, NoTarget, trace: true, allowJump: false)) continue;
+            _travelDetour = candidate.Destination;
+            _lastDetourSide = candidate.Option.Choice;
             _travelProgress.Reset();
             _blockedSince = 0;
             Status($"local detour selected: {candidate.Option.Choice} ({(candidate.Option.Choice == preferred ? "Decisions" : "local fallback")})");

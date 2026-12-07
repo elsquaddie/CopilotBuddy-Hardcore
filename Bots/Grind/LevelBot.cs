@@ -1280,6 +1280,8 @@ namespace Bots.Grind
                         new ActionSetPoi(ctx => new BotPoi(StyxWoW.Me.CurrentTarget, PoiType.Kill))
                     ))
                 ),
+                new TreeSharp.Action(ctx => Hardcore.HardcoreQuestBot.Active?.TrySelectNeutralExperience() == true
+                    ? RunStatus.Success : RunStatus.Failure),
                 // Move to hotspot if needed
                 new DecoratorIsNotPoiType(PoiType.Kill, new Decorator(
                     ctx => ShouldMoveToHotspot(),

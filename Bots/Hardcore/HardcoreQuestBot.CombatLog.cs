@@ -79,7 +79,8 @@ public sealed partial class HardcoreQuestBot
             enemies = _scene.Engaged.Zip(frame.Engaged).Take(6).Select(pair => new
             {
                 id = pair.First.Entry, hp = Math.Round(pair.Second.Health, 1), distance = Math.Round(pair.First.Distance, 1),
-                level = pair.First.Level, unsafeEnemy = pair.Second.Unsafe, rootable = pair.Second.CanRoot, melee = pair.Second.MeleeRange
+                level = pair.First.Level, unsafeEnemy = pair.Second.Unsafe, rootable = pair.Second.CanRoot,
+                melee = pair.Second.MeleeRange, aggressive = pair.Second.Aggressive
             }).ToArray(), spells, consumables
         };
         Logging.WriteDebug("[HardcoreCombat] " + JsonSerializer.Serialize(snapshot));

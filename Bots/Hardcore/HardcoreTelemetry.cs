@@ -14,6 +14,7 @@ internal sealed class HardcoreTelemetry
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private Dictionary<ulong, Recent> _recent = [];
     private Dictionary<ulong, Recent> _beforeAggro = [];
+    private readonly Dictionary<ulong, bool> _preCombatHostility = new();
     private bool _inCombat;
     private double? _contactAt;
     private uint _map;
@@ -35,7 +36,7 @@ internal sealed class HardcoreTelemetry
         ChangedMap = _player != me.Guid || _map != me.MapId;
         if (ChangedMap)
         {
-            _recent.Clear(); _beforeAggro.Clear(); _inCombat = false; _contactAt = null;
+            _recent.Clear(); _beforeAggro.Clear(); _preCombatHostility.Clear(); _inCombat = false; _contactAt = null;
             (_map, _player) = (me.MapId, me.Guid);
         }
         double now = Now;
@@ -76,6 +77,8 @@ internal sealed class HardcoreTelemetry
         {
             _beforeAggro = [];
             _contactAt = null;
+            _preCombatHostility.Clear();
+            foreach (var mob in SocialMobs) _preCombatHostility[mob.Guid] = mob.Hostile;
         }
         _inCombat = Busy;
         _recent = next;
@@ -105,6 +108,7 @@ internal sealed class HardcoreTelemetry
     }
 
     public static Vector2 XY(WoWPoint p) => new(p.X, p.Y);
+    public bool WasHostile(WoWUnit unit) => _preCombatHostility.TryGetValue(unit.Guid, out bool hostile) ? hostile : unit.IsHostile;
     public static SocialMob ReadSocialMob(WoWUnit u) => new(u.Guid, u.Entry, u.FactionId, XY(u.Location), u.IsHostile);
     public static bool Valid(WoWPoint p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z) && p != WoWPoint.Zero;
 }

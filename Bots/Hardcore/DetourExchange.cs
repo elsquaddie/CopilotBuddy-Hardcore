@@ -6,8 +6,11 @@ namespace Bots.Hardcore;
 
 internal sealed record DetourOption(string Choice, double StepYards, double ForwardYards);
 internal sealed record DetourReply(Guid Id, string Choice);
+internal sealed record TravelLocation(double X, double Y, double Z);
+internal sealed record TravelContext(uint Map, uint Zone, TravelLocation Origin, TravelLocation Goal,
+    double GoalYards, string Task, string Blocker, uint BlockerEntry, int Attempt);
 
-internal sealed record DetourRequest(Guid Id, DateTimeOffset ExpiresAt, DetourOption[] Options)
+internal sealed record DetourRequest(Guid Id, DateTimeOffset ExpiresAt, DetourOption[] Options, TravelContext? Context = null)
 {
     public string? Select(DetourReply? reply, DateTimeOffset now) =>
         now < ExpiresAt && reply?.Id == Id && Options.Any(option => option.Choice == reply.Choice)

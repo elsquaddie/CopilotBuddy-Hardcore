@@ -74,6 +74,15 @@ internal static class TravelStep
             : destination;
     }
 
+    public static Vector3? BeforeBoundary(Vector3 start, Vector3 end, Vector3 hit)
+    {
+        var delta = end - start;
+        float length = delta.Length();
+        if (!float.IsFinite(length) || length < .8f || !(Vector3.Distance(end, hit) <= .8f)) return null;
+        float fromStart = Vector3.Dot(hit - start, delta) / length - .55f;
+        return fromStart >= .2f ? start + delta * (fromStart / length) : null;
+    }
+
     public static Vector3? First(Vector3 start, IEnumerable<Vector3> corners)
     {
         const float minimumProgress = .2f;
@@ -154,6 +163,13 @@ internal static class CombatCastWindow
         castMs <= 0 || health - Math.Max(0, lossPerSecond) * ((castMs + 2 * latencyMs) / 1000 + .25) > 45;
 }
 
+internal static class ExperienceTarget
+{
+    public static bool Eligible(int playerLevel, int playerHealth, int enemyLevel, int enemyHealth) =>
+        enemyLevel >= Math.Max(1, playerLevel - 2) && enemyLevel <= playerLevel &&
+        enemyHealth > 0 && enemyHealth <= playerHealth;
+}
+
 internal sealed class CastingPositionHold
 {
     private ulong _target;
@@ -179,12 +195,12 @@ internal sealed class CastingPositionHold
     }
 }
 
-internal enum CombatAction { YieldToQuest, RepositionOrReselect, Attack, Heal, Root, Finish, Retreat, Stop, Recover }
+internal enum CombatAction { YieldToQuest, RepositionOrReselect, AwaitContact, Attack, Heal, Root, Finish, Retreat, Stop, Recover }
 internal record Threat(ulong Guid, bool CanRoot, double RootLeft, bool Unsafe, double Health = 100,
-    bool FinishingRange = false, bool MeleeRange = false);
+    bool FinishingRange = false, bool MeleeRange = false, bool Aggressive = false);
 internal record FightFrame(bool Alive, int Level, bool InCombat, double Health, double Mana,
     IReadOnlyList<Threat> Engaged, ulong? Candidate = null, bool PullClear = false, double Now = 0,
-    bool RootsKnown = true, bool CanHeal = false, bool DamageCastAvailable = false);
+    bool RootsKnown = true, bool CanHeal = false, bool DamageCastAvailable = false, bool ExpectedContact = false);
 internal record FightDecision(CombatAction Action, ulong? Target, string Reason);
 
 internal sealed class FightPolicy(int stopLevel = 30)
@@ -194,6 +210,7 @@ internal sealed class FightPolicy(int stopLevel = 30)
     private ulong? _finishTarget;
     private double _finishUntil;
     private double _healUntil;
+    private double? _contactSince;
     private string? _retreatReason;
     private bool _dead;
 
@@ -209,6 +226,7 @@ internal sealed class FightPolicy(int stopLevel = 30)
             _retreatReason = null;
             _kill = _control = _finishTarget = null;
             _healUntil = 0;
+            _contactSince = null;
             if (frame.Health < 90 || frame.Mana < 65) return new(CombatAction.Recover, null, "recover before moving/pulling");
             if (frame.Candidate is not { } candidate) return new(CombatAction.YieldToQuest, null, "quest task");
             if (!frame.PullClear) return new(CombatAction.RepositionOrReselect, candidate, "pull not cleared");
@@ -216,10 +234,19 @@ internal sealed class FightPolicy(int stopLevel = 30)
             return new(CombatAction.Attack, _kill, "isolated single pull");
         }
         if (_retreatReason != null) return new(CombatAction.Retreat, null, _retreatReason);
-        if (frame.Engaged.Count is 0 or > 2) return Retreat($"unexpected enemy count ({frame.Engaged.Count})");
+        if (frame.Engaged.Count == 0)
+        {
+            _contactSince ??= frame.Now;
+            if (frame.ExpectedContact && frame.Health >= 80 && frame.Now - _contactSince.Value < .9)
+                return new(CombatAction.AwaitContact, null, "waiting for the expected enemy after the opening cast");
+            return Retreat("combat flag without a confirmed enemy");
+        }
+        _contactSince = null;
+        if (frame.Engaged.Count > 2) return Retreat($"unexpected enemy count ({frame.Engaged.Count})");
         if (frame.Engaged.Any(e => e.Unsafe)) return Retreat("unsafe enemy in combat");
         if (frame.Engaged.Count == 1) return FightSingle(frame, frame.Engaged[0]);
         _healUntil = 0;
+        if (frame.Engaged.All(enemy => enemy.Aggressive)) return Retreat("two aggressive enemies engaged");
         if (frame.Health <= 55) return Retreat($"two enemies with health {frame.Health:0}%");
         if (frame.Mana <= 25) return Retreat($"two enemies with mana {frame.Mana:0}%");
         var add = frame.Level >= 8 && frame.RootsKnown ? frame.Engaged.Where(x => x.CanRoot)
