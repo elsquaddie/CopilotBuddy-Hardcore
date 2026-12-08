@@ -49,7 +49,9 @@ public partial class HardcoreQuestBot
             free = bagState.Free, freeNormal = bagState.Normal, grey = bagState.Grey, level = bagState.Level,
             trainingDue = bagState.Training, vendorYards = bagState.VendorYards, map = me.MapId, zone = me.ZoneId,
             inTown = TravelStep.IsCapital(me.ZoneId) || me.IsResting, mode = _mode.Current.ToString(),
-            task = _bagVendor != null || _capitalVendor != 0 ? "Sell" : BotPoi.Current.Type.ToString(),
+            task = _bagVendor != null || _capitalVendor != 0 ? "Sell" :
+                BotPoi.Current.Type == PoiType.None && _travelGoal != null ? "Travel" : BotPoi.Current.Type.ToString(),
+            goalYards = _travelGoal is { } goal ? Math.Round(me.Location.Distance(goal), 1) : (double?)null,
             missingVendor = _lastMissingMerchant, radius = Math.Round(me.BoundingRadius, 2), height = Math.Round(me.BoundingHeight, 2),
             actors = NearbyServiceNpcs().Select(unit => new { id = unit.Entry, distance = Math.Round(unit.Distance, 1),
                 kind = unit.IsVendor ? "vendor" : unit.IsClassTrainer ? "trainer" : "quest_giver", visible = unit.InLineOfSight }).ToArray()

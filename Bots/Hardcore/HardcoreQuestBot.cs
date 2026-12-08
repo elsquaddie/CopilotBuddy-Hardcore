@@ -105,6 +105,8 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         _combat = new FightPolicy(_options.StopLevel);
         _scene = new();
         _jumpTrial = null;
+        _slopeTrial = null;
+        _nextSlopeTrial = 0;
         _lastBodyCheck = null;
         TrackCombatHealth(false);
         _hotspotArea = null;
@@ -206,7 +208,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (!_scene.Read()) return RecheckAfterGameError("game state unreadable");
         var me = _scene.Me;
         _fresh = true;
-        if (_scene.ChangedMap) { ResetTravel(); ResetCapitalSale(); _unavailableDatabaseMerchants.Clear(); _merchantRouteBackoff.Clear(); _breadcrumbs.Clear(); _pullBackoff.Clear(); _recentLoot.Clear(); _hotspotArea = null; _jumpTrial = null; _lastBodyCheck = null; _pendingPull = _repositionTarget = _openerTarget = _prioritizedLoot = 0; }
+        if (_scene.ChangedMap) { ResetTravel(); ResetCapitalSale(); _unavailableDatabaseMerchants.Clear(); _merchantRouteBackoff.Clear(); _breadcrumbs.Clear(); _pullBackoff.Clear(); _recentLoot.Clear(); _hotspotArea = null; _jumpTrial = null; _slopeTrial = null; _lastBodyCheck = null; _pendingPull = _repositionTarget = _openerTarget = _prioritizedLoot = 0; }
         if (me.Dead || me.IsGhost) return Halt("death: no release or resurrection");
         if (me.IsInInstance || me.IsSwimming || me.Transport != null || me.IsFlying)
             return Halt("unsupported terrain/transport");
@@ -224,6 +226,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         bool busy = _scene.Busy;
         if (ApplyQueuedMode(busy)) return RunStatus.Success;
         ObserveJumpLanding();
+        ObserveSlopeStep();
         if (!busy) ConfirmTownTraining();
         LogInventory();
         TrackCombatHealth(busy);
@@ -344,6 +347,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         BotPoi.Clear("Hardcore: changing active mode");
         ResetTravel();
         _questRouteRetry = null;
+        _slopeTrial = null;
         ResetReadyTurnIn();
         _experienceGoal = null;
         _repositionTarget = _openerTarget = 0;
@@ -863,7 +867,10 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         var me = _scene.Me;
         var start = me.Location;
         var path = Navigator.GeneratePath(start, destination);
-        if (path.Length == 0 || path[^1].Distance(destination) > 4 || path[0].Distance(start) > 4)
+        bool ReachesGoal() => path.Length > 0 && path[^1].Distance(destination) <= 4 && path[0].Distance(start) <= 4;
+        if (!ReachesGoal() && GroundedMeshAnchor(start) is { } anchor)
+            path = Navigator.GeneratePath(anchor, destination);
+        if (!ReachesGoal())
             return RejectTravel(trace, $"path {start} -> {destination}: {path.Length} points, endpoints {path.FirstOrDefault()} -> {path.LastOrDefault()}");
         var candidates = TravelStep.CandidateSteps(new(start.X, start.Y, start.Z),
             path.Skip(1).Where(HardcoreTelemetry.Valid).Select(point => new Vector3(point.X, point.Y, point.Z))).Take(3).ToArray();
@@ -882,6 +889,9 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             return RejectTravel(trace, $"step geometry rejected: {start} -> {next}", "geometry");
         if (!Navigator.TryRaycast(start, next, out var hit, out bool blocked))
             return RejectTravel(trace, $"navmesh could not verify step {start} -> {next}", "navmesh");
+        if (blocked && hit.Distance2D(start) <= .12 && GroundedMeshAnchor(start) is { } anchor &&
+            Navigator.TryRaycast(anchor, next, out _, out bool anchorBlocked) && !anchorBlocked)
+            blocked = false;
         if (blocked)
         {
             var origin = new Vector3(start.X, start.Y, start.Z);
@@ -920,6 +930,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (_scene.Me.IsCasting || _scene.Me.IsFalling) return RejectTravel(trace, "waiting for cast or landing");
         _directApproved = true;
         try { WoWMovement.ClickToMove(next); } finally { _directApproved = false; }
+        WatchSlopeStep(next);
         if (allowJump) TryTravelJump(next);
         return true;
     }
@@ -955,21 +966,23 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             _pendingDetour = null;
             return MoveResult.Moved;
         }
-        if (!RecoverTravel(destination, out var exhausted))
+        string task = merchantEntry != null ? "Sell" : hotspotArea != null ? "QuestObjective" :
+            ExperienceOnly && _experienceGoal == destination ? "NeutralExperience" : BotPoi.Current.Type.ToString();
+        if (!RecoverTravel(destination, task, out var exhausted))
         {
             if (StepTo(_travelDetour ?? destination, NoTarget, trace: true))
             {
                 _blockedSince = 0;
                 return MoveResult.Moved;
             }
-            RecoverTravel(destination, out exhausted, blockedStep: true);
+            RecoverTravel(destination, task, out exhausted, blockedStep: true);
         }
-        if (exhausted != null && merchantEntry == null) ReportQuestRouteBlock(destination, exhausted);
+        if (exhausted != null) ReportQuestRouteBlock(destination, task, exhausted);
         if (exhausted != null && (hotspotArea == null || !TryAlternateHotspot(hotspotArea, destination, exhausted)) &&
             !TryDeferExperienceHotspot(destination, exhausted) && !TryBacktrack(exhausted))
         {
             if (merchantEntry is { } entry) DeferMerchantApproach(entry, exhausted);
-            else Wait(exhausted);
+            else Wait(exhausted, preserveQuest: IsQuestTravel(task));
         }
         return MoveResult.Moved;
     }
@@ -1001,14 +1014,14 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
     internal bool AllowInteract(WoWObject obj) => _fresh && !_paused && !_scene.Busy && !_scene.Me.IsCasting &&
         _scene.Me.Level < _options.StopLevel && obj.IsValid && obj.WithinInteractRange;
 
-    private RunStatus Wait(string reason)
+    private RunStatus Wait(string reason, bool preserveQuest = false)
     {
         WoWMovement.MoveStop();
         if (_blockedSince == 0 || _scene.Now - _lastReport >= 10) Status(reason);
         if (_blockedSince == 0) _blockedSince = _scene.Now;
         if (_scene.Now - _blockedSince > 25)
         {
-            if (BotPoi.Current.Type is (PoiType.QuestPickUp or PoiType.QuestTurnIn) && _travelGoal is { } goal)
+            if ((preserveQuest || BotPoi.Current.Type is (PoiType.QuestPickUp or PoiType.QuestTurnIn)) && _travelGoal is { } goal)
             {
                 _questRouteRetry = (goal, _scene.Now + 5);
                 ResetTravel();

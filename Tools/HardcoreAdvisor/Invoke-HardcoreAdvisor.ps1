@@ -19,6 +19,8 @@ if (-not $DryRun -and [string]::IsNullOrWhiteSpace($env:OPENAI_API_KEY)) {
 if ($ChooseDetours -and -not $Watch) { throw '-ChooseDetours requires -Watch.' }
 if ($Continuous -and -not $Watch) { throw '-Continuous requires -Watch.' }
 $detourFolder = Join-Path $directory.Parent.FullName 'Hardcore'
+$detourDirections = @('forward','front_left','left','back_left','back','back_right','right','front_right')
+$questRouteTasks = @('QuestPickUp','QuestTurnIn','QuestObjective')
 
 $choices = @(
     @{ value = 'inspect_travel_progress'; description = 'The character is travelling and appears stalled. Compare actual position changes against the intended move.' }
@@ -35,13 +37,14 @@ $choices = @(
     @{ value = 'rescan_neutral_xp'; description = 'Recheck the nearby live neutral targets and reachable profile hotspots for experience. Keep existing combat and route safety checks.' }
     @{ value = 'probe_shallow_route'; description = 'Keep the quest destination and check shorter candidate steps with smaller changes in elevation.' }
     @{ value = 'probe_contour_route'; description = 'Keep the quest destination and check lateral candidate steps along the terrain before regaining forward progress.' }
+    @{ value = 'probe_surroundings'; description = 'Keep the quest destination and survey all local directions for a verified approach, including behind the current position.' }
     @{ value = 'observe_existing_action'; description = 'Evidence shows normal progress or is too limited. Continue observation without assuming a cause.' }
 )
 $recoveryChoices = @{
     vendor_unseen = @('scan_local_vendors','check_vendor_database')
     quest_scan_idle = @('scan_ready_turnin')
     experience_route_idle = @('rescan_neutral_xp')
-    quest_route_blocked = @('probe_shallow_route','probe_contour_route')
+    quest_route_blocked = @('probe_shallow_route','probe_contour_route','probe_surroundings')
 }
 $incidentOnlyChoices = @($recoveryChoices.Values | ForEach-Object { $_ })
 
@@ -144,7 +147,8 @@ function Get-RunState([IO.FileInfo]$Log) {
                         zone_id = Read-CombatNumber $bags.zone 10000
                         in_town = $bags.inTown -eq $true
                         mode = if ($bags.mode -cin @('Questing','NeutralExperience')) { $bags.mode } else { 'unknown' }
-                        task = if ($bags.task -cin @('Quest','QuestTurnIn','QuestPickUp','Sell','Train','Loot','Kill','None')) { $bags.task } else { 'unknown' }
+                        task = if ($bags.task -cin ($questRouteTasks + @('Quest','Sell','Train','Loot','Kill','Travel','None'))) { $bags.task } else { 'unknown' }
+                        goal_yards = if ($null -ne $bags.goalYards) { Read-CombatNumber $bags.goalYards 2500 } else { $null }
                         missing_vendor = Read-CombatNumber ($bags.missingVendor ?? 0) 1000000
                         body_radius_yards = Read-CombatNumber ($bags.radius ?? 0) 20
                         body_height_yards = Read-CombatNumber ($bags.height ?? 0) 20
@@ -384,7 +388,7 @@ function Read-TravelLocation($Point) {
 function Read-QuestRoute([string]$Payload) {
     try {
         $record = ConvertFrom-Json -InputObject $Payload -Depth 4
-        if ($record.task -cnotin @('QuestPickUp','QuestTurnIn') -or
+        if ($record.task -cnotin $questRouteTasks -or
             $record.blocker -cnotin @('path','navmesh','geometry','body','aggro','no_displacement')) { return }
         $map = Read-CombatNumber $record.map 10000
         $zone = Read-CombatNumber $record.zone 10000
@@ -414,15 +418,17 @@ function Get-DetourOffer {
         $expires = [DateTimeOffset]$offer.ExpiresAt
         $now = [DateTimeOffset]::UtcNow
         if ($id -eq [Guid]::Empty -or $expires -le $now -or ($expires - $now).TotalSeconds -gt 5) { return }
-        if (@($offer.Options).Count -ne 2) { return }
-        $options = @{}
+        if (@($offer.Options).Count -notin @(2,3)) { return }
+        $options = [ordered]@{}
         foreach ($option in $offer.Options) {
-            if ($option.Choice -cnotin @('left', 'right') -or $options.ContainsKey($option.Choice)) { return }
-            $length = [double]$option.StepYards
-            $forward = [double]$option.ForwardYards
-            $rise = [double]$option.RiseYards
-            if (-not [double]::IsFinite($length) -or -not [double]::IsFinite($forward) -or -not [double]::IsFinite($rise) -or
-                $length -lt 2 -or $length -gt 9.1 -or [Math]::Abs($forward) -gt 9.1 -or [Math]::Abs($rise) -gt 3.1) { return }
+            if ($option.Choice -cnotin $detourDirections -or $options.Contains($option.Choice)) { return }
+            $length = $option.StepYards
+            $forward = $option.ForwardYards
+            $rise = $option.RiseYards ?? 0
+            foreach ($measurement in @($length,$forward,$rise)) {
+                if ($measurement -isnot [ValueType] -or $measurement -is [bool] -or -not [double]::IsFinite($measurement)) { return }
+            }
+            if ($length -lt 2 -or $length -gt 9.1 -or [Math]::Abs([double]$forward) -gt 9.1 -or [Math]::Abs([double]$rise) -gt 3.1) { return }
             $options[$option.Choice] = @{ step_yards = $length; forward_yards = $forward; rise_yards = $rise }
         }
         $context = $null
@@ -435,7 +441,7 @@ function Get-DetourOffer {
                 origin = Read-TravelLocation $travel.Origin
                 goal = Read-TravelLocation $travel.Goal
                 goal_yards = Read-CombatNumber $travel.GoalYards 100000
-                task = if ($travel.Task -cin @('QuestPickUp','QuestTurnIn','Loot','Kill','Sell','NeutralExperience')) { $travel.Task } else { 'Travel' }
+                task = if ($travel.Task -cin ($questRouteTasks + @('Loot','Kill','Sell','NeutralExperience'))) { $travel.Task } else { 'Travel' }
                 blocker = $travel.Blocker
                 blocker_npc = Read-CombatNumber $travel.BlockerEntry 1000000
                 attempt = Read-CombatNumber $travel.Attempt 8
@@ -448,15 +454,17 @@ function Get-DetourOffer {
 }
 
 function Invoke-DetourChoice($Offer) {
+    $available = @($Offer.Options.Keys | ForEach-Object {
+        @{ value = $_; description = "Use the verified $($_ -replace '_',' ') sector relative to the original destination." }
+    })
     $request = @{
         model = 'gpt-6-luna'
         input = (@{ options = $Offer.Options; travel = $Offer.Context } | ConvertTo-Json -Compress -Depth 6)
         questions = @(@{
             name = 'detour'
             type = 'choice'
-            instructions = 'Both first steps passed local terrain and threat checks. Compare progress and elevation for the current goal and blocker. Only select a listed side.'
-            choices = @(@{value='left';description='Use the verified left side step.'},
-                        @{value='right';description='Use the verified right side step.'})
+            instructions = 'Every listed first step passed terrain and threat checks. Compare the goal, blocker and measured progress and elevation. Prefer a shallower step among similarly useful routes. A lateral or rear step may be useful if it leads around the blocker. Only select a listed direction.'
+            choices = $available
         })
     }
     $body = $request | ConvertTo-Json -Depth 8
@@ -464,7 +472,10 @@ function Invoke-DetourChoice($Offer) {
     $response = Invoke-Decision $body 4
     $answer = @($response.answers | Where-Object name -eq 'detour')
     if ($answer.Count -ne 1 -or $answer[0].type -ne 'choice' -or
-        $answer[0].choice -cnotin @('left', 'right') -or [DateTimeOffset]::UtcNow -ge $Offer.Expires) { return }
+        $answer[0].choice -cnotin $Offer.Options.Keys -or [DateTimeOffset]::UtcNow -ge $Offer.Expires) { return }
+    $current = Get-DetourOffer
+    if (-not $current -or $current.Id -ne $Offer.Id -or $current.Expires -ne $Offer.Expires -or
+        $answer[0].choice -cnotin $current.Options.Keys) { return }
 
     $reply = @{ Id = $Offer.Id; Choice = $answer[0].choice }
     $path = Join-Path $detourFolder 'detour-response.json'

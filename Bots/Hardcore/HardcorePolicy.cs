@@ -100,9 +100,32 @@ internal static class TravelStep
         var lateral = new Vector2(-direction.Y, direction.X) * side;
         var shortDiagonal = direction * 3 + lateral * 4;
         var contour = lateral * 7;
+        if (!contourFirst) yield return direction * 5 + lateral * 2;
         yield return contourFirst ? contour : shortDiagonal;
         yield return contourFirst ? shortDiagonal : contour;
         yield return direction * 4 + lateral * 10;
+    }
+
+    public static bool DetourAdvanced(double distanceAtStart, double distanceNow) => distanceAtStart - distanceNow >= 2;
+
+    public static IEnumerable<(string Sector, Vector2 Offset)> SurroundingProbes(Vector2 forward)
+    {
+        string[] sectors = ["forward", "front_left", "left", "back_left", "back", "back_right", "right", "front_right"];
+        for (int i = 0; i < sectors.Length; i++)
+            yield return (sectors[i], Vector2.Transform(forward, Matrix3x2.CreateRotation(i * MathF.PI / 4)) * 4);
+    }
+
+    public static double SlopeDegrees(Vector3 origin, Vector3 end)
+    {
+        var delta = end - origin;
+        return Math.Atan2(delta.Z, new Vector2(delta.X, delta.Y).Length()) * 180 / Math.PI;
+    }
+
+    public static bool IsLocalMeshAnchor(Vector3 origin, Vector3 candidate)
+    {
+        var delta = candidate - origin;
+        float horizontalSquared = delta.X * delta.X + delta.Y * delta.Y;
+        return horizontalSquared is >= .0004f and <= .4225f && Math.Abs(delta.Z) <= .35f;
     }
 
     public static IEnumerable<BodyRay> BodyRays(Vector3 start, Vector3 end, float radius, float height)

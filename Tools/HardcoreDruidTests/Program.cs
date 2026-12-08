@@ -60,10 +60,25 @@ Check(TravelStep.BeforeBoundary(Vector3.Zero, new(6, 0, 0), new(6, 0, 0)) is { X
 Check(TravelStep.ShortApproach(Vector3.Zero, new(8.47f, .54f, 2.98f), new(5.39f, .34f, 1.89f)) is { X: > 3 and < 5 } &&
     TravelStep.ShortApproach(Vector3.Zero, new(8, 0, 2.8f), new(1.2f, 0, .4f)) == null,
     "try a shorter uphill approach before the observed navmesh boundary without crossing it");
-Check(TravelStep.DetourProbes(Vector2.UnitX, 1).SequenceEqual([new(3, 4), new(0, 7), new(4, 10)]) &&
+Check(TravelStep.DetourProbes(Vector2.UnitX, 1).SequenceEqual([new(5, 2), new(3, 4), new(0, 7), new(4, 10)]) &&
     TravelStep.DetourProbes(Vector2.UnitX, -1).All(point => point.Y < 0) &&
     TravelStep.DetourProbes(Vector2.UnitX, 1, contourFirst: true).First() == new Vector2(0, 7),
     "sample both a narrow and a wide approach on each side of a blocked slope");
+Check(TravelStep.DetourAdvanced(695.5, 689.9) &&
+    !TravelStep.DetourAdvanced(689.9, 689.7) && !TravelStep.DetourAdvanced(689.9, 691.5),
+    "continue a verified detour on the same side only after measurable progress towards the goal");
+Check(Math.Round(TravelStep.SlopeDegrees(Vector3.Zero, new(8.47f, .54f, 2.98f)), 1) == 19.3 &&
+    Math.Round(TravelStep.SlopeDegrees(Vector3.Zero, new(6.32f, .39f, -2.5f)), 1) == -21.5,
+    "measure grade from horizontal distance and signed elevation change");
+Check(TravelStep.IsLocalMeshAnchor(Vector3.Zero, new(.4f, .2f, .25f)) &&
+    !TravelStep.IsLocalMeshAnchor(Vector3.Zero, new(.8f, 0, .1f)) &&
+    !TravelStep.IsLocalMeshAnchor(Vector3.Zero, new(.1f, 0, 1.2f)),
+    "repair an edge ray origin only with a nearby mesh anchor on the same floor");
+var survey = TravelStep.SurroundingProbes(Vector2.UnitX).ToArray();
+Check(survey.Length == 8 && survey[0] == ("forward", new Vector2(4, 0)) &&
+    survey.Any(sample => sample.Sector == "back" && sample.Offset.X < -3.9f) &&
+    survey.Any(sample => sample.Sector == "right" && sample.Offset.Y < -3.9f),
+    "survey both sides and the rear when a forward path is blocked");
 var bodyRays = TravelStep.BodyRays(Vector3.Zero, new(5, 0, 0), .5f, 3).ToArray();
 Check(bodyRays.Length == 9 && bodyRays.Max(ray => ray.End.X) == 5.5f &&
     bodyRays.Any(ray => ray.Start.Y == .5f) && bodyRays.Any(ray => ray.Start.Y == -.5f) &&
