@@ -389,7 +389,7 @@ function Read-QuestRoute([string]$Payload) {
     try {
         $record = ConvertFrom-Json -InputObject $Payload -Depth 4
         if ($record.task -cnotin $questRouteTasks -or
-            $record.blocker -cnotin @('path','navmesh','geometry','body','aggro','no_displacement')) { return }
+            $record.blocker -cnotin @('path','navmesh','navmesh_origin','geometry','body','aggro','no_displacement')) { return }
         $map = Read-CombatNumber $record.map 10000
         $zone = Read-CombatNumber $record.zone 10000
         $level = Read-CombatNumber $record.level 80
@@ -434,7 +434,7 @@ function Get-DetourOffer {
         $context = $null
         if ($offer.Context) {
             $travel = $offer.Context
-            if ($travel.Blocker -cnotin @('path','navmesh','geometry','body','aggro','no_displacement')) { return }
+            if ($travel.Blocker -cnotin @('path','navmesh','navmesh_origin','geometry','body','aggro','no_displacement')) { return }
             $context = @{
                 map_id = Read-CombatNumber $travel.Map 10000
                 zone_id = Read-CombatNumber $travel.Zone 10000

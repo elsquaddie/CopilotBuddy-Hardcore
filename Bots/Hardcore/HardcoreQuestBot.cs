@@ -871,7 +871,10 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (!ReachesGoal() && GroundedMeshAnchor(start) is { } anchor)
             path = Navigator.GeneratePath(anchor, destination);
         if (!ReachesGoal())
-            return RejectTravel(trace, $"path {start} -> {destination}: {path.Length} points, endpoints {path.FirstOrDefault()} -> {path.LastOrDefault()}");
+        {
+            string kind = path.Length > 0 && path[^1].Distance2D(start) < 1.2 ? "navmesh_origin" : "path";
+            return RejectTravel(trace, $"path {start} -> {destination}: {path.Length} points, endpoints {path.FirstOrDefault()} -> {path.LastOrDefault()}", kind);
+        }
         var candidates = TravelStep.CandidateSteps(new(start.X, start.Y, start.Z),
             path.Skip(1).Where(HardcoreTelemetry.Valid).Select(point => new Vector3(point.X, point.Y, point.Z))).Take(3).ToArray();
         if (candidates.Length == 0) return RejectTravel(trace, $"no usable step from {start} to {destination}");
@@ -889,7 +892,8 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             return RejectTravel(trace, $"step geometry rejected: {start} -> {next}", "geometry");
         if (!Navigator.TryRaycast(start, next, out var hit, out bool blocked))
             return RejectTravel(trace, $"navmesh could not verify step {start} -> {next}", "navmesh");
-        if (blocked && hit.Distance2D(start) <= .12 && GroundedMeshAnchor(start) is { } anchor &&
+        bool originBlocked = blocked && hit.Distance2D(start) <= .12;
+        if (originBlocked && GroundedMeshAnchor(start) is { } anchor &&
             Navigator.TryRaycast(anchor, next, out _, out bool anchorBlocked) && !anchorBlocked)
             blocked = false;
         if (blocked)
@@ -898,7 +902,8 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             var boundary = new Vector3(hit.X, hit.Y, hit.Z);
             var inset = TravelStep.BeforeBoundary(origin, step, boundary) ?? TravelStep.ShortApproach(origin, step, boundary);
             if (inset is not { } inside || !Navigator.TryRaycast(start, new(inside.X, inside.Y, inside.Z), out _, out bool stillBlocked) || stillBlocked)
-                return RejectTravel(trace, $"navmesh boundary at {hit}, step {start} -> {next}, goal {destination}", "navmesh");
+                return RejectTravel(trace, $"navmesh boundary at {hit}, step {start} -> {next}, goal {destination}",
+                    originBlocked ? "navmesh_origin" : "navmesh");
             next = new(inside.X, inside.Y, inside.Z);
         }
         var speed = Math.Clamp(me.MovementInfo.RunSpeed, 3, 12);

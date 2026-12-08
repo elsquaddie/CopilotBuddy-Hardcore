@@ -117,7 +117,8 @@ public partial class HardcoreQuestBot
         }
 
         string? failedSide = lastSideWorked ? null : _lastDetourSide;
-        var candidates = examineSurroundings || _recoveryAttempts >= 2
+        bool originBlocked = blockedStep && _movementBlockKind == "navmesh_origin";
+        var candidates = examineSurroundings || _recoveryAttempts >= 2 || (originBlocked && !_surveyTried)
             ? FindSurroundingSteps(start, goal, failedSide)
             : FindLocalDetours(start, goal, contourFirst, failedSide);
         if (candidates.Length == 0 && !_surveyTried)
@@ -135,7 +136,7 @@ public partial class HardcoreQuestBot
             return true;
         }
 
-        if (blockedStep && _movementBlockKind is "body" or "navmesh")
+        if (blockedStep && _movementBlockKind is "body" or "navmesh" or "navmesh_origin")
         {
             var direct = candidates.FirstOrDefault(candidate => candidate.Option.ForwardYards >= 3 &&
                 candidate.Option.ForwardYards >= candidate.Option.StepYards * .8);
