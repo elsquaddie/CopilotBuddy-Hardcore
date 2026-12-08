@@ -3,6 +3,8 @@ using System.Text.Json;
 using Styx;
 using Styx.Helpers;
 using Styx.Logic.BehaviorTree;
+using Styx.Logic.Inventory;
+using Styx.Logic.Inventory.Frames.Gossip;
 using Styx.Logic.Inventory.Frames.LootFrame;
 using Styx.Logic.Inventory.Frames.Quest;
 using Styx.Logic.Pathing;
@@ -19,7 +21,7 @@ public sealed class HardcoreObserver : BotBase
     private WoWPoint? _lastRoutePoint;
     private double _nextRouteSample;
     private double _nextQuestSample;
-    private string? _lastRouteState, _lastQuestState;
+    private string? _lastRouteState, _lastQuestState, _lastInventoryState;
     private readonly Composite _root = new TreeSharp.Action(_ => RunStatus.Success);
     public override string Name => "Hardcore - Observe Aggro";
     public override Composite Root => _root;
@@ -34,8 +36,8 @@ public sealed class HardcoreObserver : BotBase
         _telemetry = new();
         _lastRoutePoint = null;
         _nextRouteSample = _nextQuestSample = 0;
-        _lastRouteState = _lastQuestState = null;
-        Logging.Write("[Hardcore] Passive route, combat and quest recording started");
+        _lastRouteState = _lastQuestState = _lastInventoryState = null;
+        Logging.Write("[Hardcore] Passive route, combat, quest and equipment recording started");
         Logging.Write("[Hardcore] Observer: walk towards a single stationary hostile without attacking; keep walking until it notices you.");
     }
 
@@ -69,7 +71,7 @@ public sealed class HardcoreObserver : BotBase
             target = target == null ? null : new { id = target.Entry, yards = Math.Round(target.Distance, 1),
                 hp = Math.Round(target.HealthPercent, 1), target.Dead, inSight = target.InLineOfSpellSight },
             questFrame = QuestFrame.Instance.IsVisible ? QuestFrame.Instance.CurrentShownQuestId : 0,
-            loot = LootFrame.Instance.IsVisible, freeSlots = me.FreeNormalBagSlots
+            gossip = GossipFrame.Instance.IsVisible, loot = LootFrame.Instance.IsVisible, freeSlots = me.FreeNormalBagSlots
         };
         string serializedState = JsonSerializer.Serialize(state);
         if (previous is { } last && last.Distance(point) < .15 && serializedState == _lastRouteState) return;
@@ -90,11 +92,25 @@ public sealed class HardcoreObserver : BotBase
     {
         if (_telemetry.Now < _nextQuestSample) return;
         _nextQuestSample = _telemetry.Now + 1;
-        var quests = _telemetry.Me.QuestLog.GetAllQuests().OrderBy(quest => quest.Id)
+        var me = _telemetry.Me;
+        var quests = me.QuestLog.GetAllQuests().OrderBy(quest => quest.Id)
             .Select(quest => new { id = quest.Id, complete = quest.IsCompleted, failed = quest.IsFailed });
         string state = JsonSerializer.Serialize(quests);
-        if (state == _lastQuestState) return;
-        _lastQuestState = state;
-        Logging.WriteDebug("[HardcoreManualQuests] " + state);
+        if (state != _lastQuestState)
+        {
+            _lastQuestState = state;
+            Logging.WriteDebug("[HardcoreManualQuests] " + state);
+        }
+        if (me.Inventory?.Equipped is not { } equipped) return;
+        var gear = Enumerable.Range((int)InventorySlot.HeadSlot, (int)InventorySlot.TabardSlot)
+            .Select(slot => new { slot = ((InventorySlot)slot).ToString(), id = equipped.GetItemBySlot((uint)slot - 1)?.Entry ?? 0 })
+            .Where(item => item.id != 0);
+        var bags = me.BagItems.Where(item => item.IsValid && item.Entry != 0)
+            .GroupBy(item => item.Entry).OrderBy(group => group.Key)
+            .Select(group => new { id = group.Key, count = group.Sum(item => (long)item.StackCount) });
+        string inventory = JsonSerializer.Serialize(new { gear, bags });
+        if (inventory == _lastInventoryState) return;
+        _lastInventoryState = inventory;
+        Logging.WriteDebug("[HardcoreManualInventory] " + inventory);
     }
 }
