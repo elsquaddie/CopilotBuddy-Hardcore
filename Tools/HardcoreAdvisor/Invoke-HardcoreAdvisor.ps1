@@ -34,6 +34,7 @@ $choices = @(
     @{ value = 'scan_local_vendors'; description = 'The vendor was absent or its approach was blocked. Prefer another live, friendly vendor whose approach is verified.' }
     @{ value = 'check_vendor_database'; description = 'No suitable live merchant has a verified approach. Look for another reachable merchant in the zone database and verify it against the live world.' }
     @{ value = 'scan_ready_turnin'; description = 'Recheck completed quests and nearby live, friendly turn-in NPCs. Continue only when a reachable NPC and matching quest are confirmed.' }
+    @{ value = 'scan_catalog_quests'; description = 'Expand one search for friendly live quest givers offering a known catalog quest. Keep level, current objective and route safety checks.' }
     @{ value = 'rescan_neutral_xp'; description = 'Recheck the nearby live neutral targets and reachable profile hotspots for experience. Keep existing combat and route safety checks.' }
     @{ value = 'probe_shallow_route'; description = 'Keep the quest destination and check shorter candidate steps with smaller changes in elevation.' }
     @{ value = 'probe_contour_route'; description = 'Keep the quest destination and check lateral candidate steps along the terrain before regaining forward progress.' }
@@ -43,6 +44,7 @@ $choices = @(
 $recoveryChoices = @{
     vendor_unseen = @('scan_local_vendors','check_vendor_database')
     quest_scan_idle = @('scan_ready_turnin')
+    quest_catalog_idle = @('scan_catalog_quests','scan_ready_turnin')
     experience_route_idle = @('rescan_neutral_xp')
     quest_route_blocked = @('probe_shallow_route','probe_contour_route','probe_surroundings')
 }
@@ -219,14 +221,15 @@ function Get-RunState([IO.FileInfo]$Log) {
             '^\[[\d:.]+\] \[N\] \[Hardcore\] (navmesh boundary|navmesh could not verify|no usable step|path \(|step geometry rejected|body clearance blocked)' {
                 $state.last_block = 'navigation'
             }
-            '^\[[\d:.]+\] \[N\] \[Hardcore\] (quest profile complete; watching for verified quest turn-ins|no verified neutral experience target or hotspot|deferring blocked experience hotspot|bags full; (?:the database merchant is unavailable|merchant NPC [0-9]+ (?:unavailable|route blocked)|no nearby merchant with a verified approach))' {
+            '^\[[\d:.]+\] \[N\] \[Hardcore\] (quest profile complete; watching for verified quest turn-ins|waiting for a suitable active or offered catalog quest|no verified neutral experience target or hotspot|deferring blocked experience hotspot|bags full; (?:the database merchant is unavailable|merchant NPC [0-9]+ (?:unavailable|route blocked)|no nearby merchant with a verified approach))' {
                 $state.phase = switch -Wildcard ($Matches[1]) {
                     'quest profile complete*' { 'quest_scan_idle' }
+                    'waiting for a suitable active or offered catalog quest' { 'quest_catalog_idle' }
                     'bags full*' { 'vendor_unseen' }
                     default { 'experience_route_idle' }
                 }
                 $state.combat = $null
-                $state.last_block = if ($state.phase -eq 'quest_scan_idle') { 'none_reported' } else { $state.phase }
+                $state.last_block = if ($state.phase -in @('quest_scan_idle','quest_catalog_idle')) { 'none_reported' } else { $state.phase }
                 $state.progress_stalled = $false
             }
             '^\[[\d:.]+\] \[N\] \[Hardcore\] (vendor sold items|found live merchant NPC|routing to vendor NPC|switched to (?:Neutral Experience|Balance Questing))' {
@@ -271,7 +274,7 @@ function Get-IncidentKind($State) {
             return 'vendor_unseen'
         }
         if ($State.inventory.free_normal_slots -lt 2) { return 'inventory_pressure' }
-        if ($State.phase -in @('quest_scan_idle','experience_route_idle')) { return $State.phase }
+        if ($State.phase -in @('quest_scan_idle','quest_catalog_idle','experience_route_idle')) { return $State.phase }
         if ($State.inventory.training_due) { return 'class_training_due' }
         if ($State.inventory.in_town -and $State.inventory.grey_candidates -gt 0 -and $null -ne $State.inventory.nearby_vendor_yards) {
             return 'vendor_opportunity'

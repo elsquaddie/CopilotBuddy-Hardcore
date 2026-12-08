@@ -21,6 +21,7 @@ internal sealed class HardcoreTelemetry
     private ulong _player;
     public double Now => _clock.Elapsed.TotalSeconds;
     public LocalPlayer Me { get; private set; } = null!;
+    public IReadOnlyList<WoWUnit> ScannedUnits { get; private set; } = [];
     public WoWUnit[] Nearby { get; private set; } = [];
     public WoWUnit[] PotentialAssistants { get; private set; } = [];
     public SocialMob[] SocialMobs { get; private set; } = [];
@@ -42,6 +43,7 @@ internal sealed class HardcoreTelemetry
         double now = Now;
         var units = ObjectManager.GetObjectsOfType<WoWUnit>(true, false)
             .Where(u => u.IsValid && u.Guid != me.Guid && !u.Dead && Valid(u.Location)).ToArray();
+        ScannedUnits = units;
         Engaged = units.Where(u => !u.IsFriendly && u.Combat && (u.CurrentTargetGuid == me.Guid || (me.Combat && u.Aggro))).ToArray();
         PotentialAssistants = units.Where(u => u is not WoWPlayer && u.Attackable && !u.IsFriendly &&
             u.Distance2DSqr <= 190 * 190).ToArray();
@@ -108,6 +110,7 @@ internal sealed class HardcoreTelemetry
     }
 
     public static Vector2 XY(WoWPoint p) => new(p.X, p.Y);
+    public bool? ScannerSees(WoWUnit unit) => _recent.TryGetValue(unit.Guid, out var sample) ? sample.InSight : null;
     public bool WasHostile(WoWUnit unit) => _preCombatHostility.TryGetValue(unit.Guid, out bool hostile) ? hostile : unit.IsHostile;
     public static SocialMob ReadSocialMob(WoWUnit u) => new(u.Guid, u.Entry, u.FactionId, XY(u.Location), u.IsHostile);
     public static bool Valid(WoWPoint p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z) && p != WoWPoint.Zero;

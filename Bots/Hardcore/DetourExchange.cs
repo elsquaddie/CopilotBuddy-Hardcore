@@ -14,7 +14,7 @@ internal sealed record PriorityHint(Guid Id, DateTimeOffset ExpiresAt, string Ch
     public string? Select(DateTimeOffset now, uint map, uint zone, int level) =>
         Id != Guid.Empty && ExpiresAt > now && ExpiresAt <= now.AddSeconds(15) && Map == map && Zone == zone && Level == level &&
         Choice is "visit_vendor_now" or "defer_vendor_visit" or "check_class_training" or "scan_local_vendors" or
-            "check_vendor_database" or "scan_ready_turnin" or "rescan_neutral_xp" or "probe_shallow_route" or "probe_contour_route" or
+            "check_vendor_database" or "scan_ready_turnin" or "scan_catalog_quests" or "rescan_neutral_xp" or "probe_shallow_route" or "probe_contour_route" or
             "probe_surroundings" ? Choice : null;
 
     public bool MatchesGoal(TravelLocation current) => Goal is { } goal &&

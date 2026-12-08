@@ -46,6 +46,17 @@ Check(SocialAggro.Find(pulled, [yellow], 0, [new(1, 2961, 2956)]) == null &&
 Check(SocialAggro.Find(pulled, [red with { FactionTemplate = 0 }], 1, []) is { Additional: 1 },
     "keep the conservative assist estimate when an aggressive mob lacks faction data");
 
+CatalogQuestCandidate[] mulgore =
+[
+    new(743, false, true, 7, 12),
+    new(745, false, true, 7, 5),
+    new(771, false, true, 5, 30),
+    new(767, false, false, 5, 1)
+];
+Check(CatalogQuestSelection.Choose(5, mulgore) == 771 && CatalogQuestSelection.Choose(7, mulgore) == 745 &&
+    CatalogQuestSelection.Choose(5, [.. mulgore, new(746, true, false, 8, 100)]) == 746,
+    "prefer a ready turn-in and skip unfinished catalog entries that have no safe objective at this level");
+
 var corner = new Vector3(.284f, .3982f, .084f);
 var route = new[] { new Vector3(.01f, .01f, .08f), corner, new Vector3(25, 21, 2) };
 Check(TravelStep.First(Vector3.Zero, route) == corner,

@@ -11,6 +11,11 @@ STARTERS = {
     "Tauren": ("Horde/Starter Guides (1-12)_Mulgore (1-12) [Tauren Starter].xml", {747, 750, 752, 753, 755, 757, 763, 780}),
     "NightElf": ("Alliance/Starter Guides (1-11)_Night Elf Starter (1-11).xml", {456, 457, 458, 4495}),
 }
+MULGORE_CATALOG = {
+    761: 5, 767: 5, 771: 5,
+    743: 7, 745: 7, 749: 7, 766: 7,
+    746: 8,
+}
 
 
 def starter(data: bytes, race: str, quest_ids: set[int]) -> bytes:
@@ -29,6 +34,15 @@ def starter(data: bytes, race: str, quest_ids: set[int]) -> bytes:
         assert {"PickUp", "TurnIn"} <= {s.tag for s in order if s.get("QuestId") == str(quest_id)}, quest_id
     assert any(s.tag == "Objective" for s in order)
     ET.indent(profile, space="  ")
+    return ET.tostring(profile, encoding="utf-8", xml_declaration=True)
+
+
+def mulgore_catalog(data: bytes) -> bytes:
+    profile = ET.fromstring(starter(data, "Mulgore village", set(MULGORE_CATALOG)))
+    order = profile.find("QuestOrder")
+    order.set("HardcoreCatalog", "true")
+    for pickup in order.findall("PickUp"):
+        pickup.set("HardcoreMinLevel", str(MULGORE_CATALOG[int(pickup.get("QuestId"))]))
     return ET.tostring(profile, encoding="utf-8", xml_declaration=True)
 
 
@@ -56,6 +70,7 @@ def package(publish: Path, output: Path) -> None:
                 add(name, stock.read(info))
         for race, (source, ids) in STARTERS.items():
             add(f"Hardcore Profiles/{race}-starter.xml", starter(stock.read(SOURCE + source), race, ids))
+        add("Hardcore Profiles/Mulgore-catalog.xml", mulgore_catalog(stock.read(SOURCE + STARTERS["Tauren"][0])))
         add("START-HERE.ru.md", (ROOT / "HARDCORE-WINDOWS.md").read_bytes())
     with ZipFile(temporary) as z:
         assert z.testzip() is None

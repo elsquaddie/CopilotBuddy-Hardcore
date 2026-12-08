@@ -57,12 +57,24 @@ internal sealed class HardcoreSettings
         File.Move(pending, path, true);
     }
 
-    public static WoWPoint[] CheckProfile(string? path)
+    public static WoWPoint[] CheckProfile(string? path, out Dictionary<uint, int>? catalog)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             throw new InvalidDataException("Load a local Hardcore quest profile first.");
         using var reader = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
         var document = XDocument.Load(reader);
+        catalog = null;
+        if (document.Root?.Element("QuestOrder") is { } order && (bool?)order.Attribute("HardcoreCatalog") == true)
+        {
+            catalog = new();
+            foreach (var pickup in order.Elements("PickUp"))
+            {
+                if ((uint?)pickup.Attribute("QuestId") is not { } id || id == 0 ||
+                    (int?)pickup.Attribute("HardcoreMinLevel") is not { } level || level is < 1 or > 30 ||
+                    !catalog.TryAdd(id, level))
+                    throw new InvalidDataException("A Hardcore catalog requires a unique quest ID and a safe minimum level for each pickup.");
+            }
+        }
         var hotspots = new HashSet<WoWPoint>();
         foreach (var element in document.Descendants())
         {

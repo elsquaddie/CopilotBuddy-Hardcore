@@ -86,12 +86,13 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             throw new HonorbuddyUnableToStartException("Disable all other plugins before starting Hardcore mode.");
         _outerProfile = ProfileManager.CurrentOuterProfile;
         _mode.Reset(InitialMode);
-        _profileHotspots = HardcoreSettings.CheckProfile(_outerProfile?.FilePath);
+        _profileHotspots = HardcoreSettings.CheckProfile(_outerProfile?.FilePath, out var catalog);
         _experienceGoal = null;
         _visitedExperienceHotspots.Clear();
         _blockedExperienceHotspots.Clear();
         _nextExperienceWaypointScan = 0;
         _options = HardcoreSettings.Load();
+        LoadManualRoad();
         ResetTravel();
         _questRouteRetry = null;
         _nextRouteReport = 0;
@@ -125,6 +126,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         _recentLoot.Clear();
         _prioritizedLoot = 0;
         base.Start();
+        LoadQuestCatalog(catalog);
         WoWChat.Whisper += OnWhisper;
         Targeting.Instance.WeighTargetsFilter += RemoveUnavailableTargets;
         Active = this;
@@ -214,7 +216,11 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             return Halt("unsupported terrain/transport");
         if (!ReferenceEquals(_outerProfile, ProfileManager.CurrentOuterProfile))
         {
-            try { _profileHotspots = HardcoreSettings.CheckProfile(ProfileManager.CurrentOuterProfile?.FilePath); }
+            try
+            {
+                _profileHotspots = HardcoreSettings.CheckProfile(ProfileManager.CurrentOuterProfile?.FilePath, out var catalog);
+                LoadQuestCatalog(catalog);
+            }
             catch (Exception e) { return Halt(e.Message); }
             _outerProfile = ProfileManager.CurrentOuterProfile;
             _experienceGoal = null;
@@ -290,6 +296,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         switch (choice.Action)
         {
             case CombatAction.YieldToQuest:
+                if (!ExperienceOnly && TryDeferCatalogGoal()) return RunStatus.Success;
                 if (!ExperienceOnly && Quest.QuestState.Instance.Order.CurrentNode == null && TryPrepareReadyTurnIn()) return RunStatus.Success;
                 if (TryWearUpgrade()) return RunStatus.Success;
                 if (CurrentDecisionsPriority() == "check_class_training" && TryQueueTownTraining()) return RunStatus.Success;
@@ -297,7 +304,11 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
                 if (TryQueueTownTraining()) return RunStatus.Success;
                 if (ExperienceOnly && ContinueExperienceAfterProfile()) return RunStatus.Success;
                 if (!ExperienceOnly && Quest.QuestState.Instance.Order.CurrentNode == null && BotPoi.Current.Type == PoiType.None)
-                    Status("quest profile complete; watching for verified quest turn-ins");
+                {
+                    if (TryPrepareCatalogQuest()) return RunStatus.Success;
+                    Status(_catalog.Length > 0 ? "waiting for a suitable active or offered catalog quest" :
+                        "quest profile complete; watching for verified quest turn-ins");
+                }
                 _rootTries = 0;
                 if (!me.IsMoving && !me.IsCasting && (Buff() || TryHerb())) return RunStatus.Success;
                 return RunStatus.Failure;
@@ -975,6 +986,13 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             ExperienceOnly && _experienceGoal == destination ? "NeutralExperience" : BotPoi.Current.Type.ToString();
         if (!RecoverTravel(destination, task, out var exhausted))
         {
+            if (_travelDetour == null && TryManualRoadStep(destination, out var roadStep) &&
+                MoveVerifiedStep(roadStep, allowJump: false))
+            {
+                LogManualRoadStep(destination, roadStep);
+                _blockedSince = 0;
+                return MoveResult.Moved;
+            }
             if (StepTo(_travelDetour ?? destination, NoTarget, trace: true))
             {
                 _blockedSince = 0;
@@ -1026,6 +1044,11 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (_blockedSince == 0) _blockedSince = _scene.Now;
         if (_scene.Now - _blockedSince > 25)
         {
+            if (preserveQuest && _catalogGoal != 0)
+            {
+                _catalogStall ??= reason;
+                return RunStatus.Success;
+            }
             if ((preserveQuest || BotPoi.Current.Type is (PoiType.QuestPickUp or PoiType.QuestTurnIn)) && _travelGoal is { } goal)
             {
                 _questRouteRetry = (goal, _scene.Now + 5);

@@ -3,6 +3,19 @@ using System.Numerics;
 
 namespace Bots.Hardcore;
 
+internal readonly record struct CatalogQuestCandidate(uint Id, bool Ready, bool HasObjectives, int MinimumLevel, double Distance);
+
+internal static class CatalogQuestSelection
+{
+    public static uint? Choose(int level, IEnumerable<CatalogQuestCandidate> candidates) =>
+        candidates.Where(quest => quest.Ready || quest.HasObjectives && level >= quest.MinimumLevel)
+            .OrderByDescending(quest => quest.Ready)
+            .ThenBy(quest => quest.Distance)
+            .ThenBy(quest => quest.Id)
+            .Select(quest => (uint?)quest.Id)
+            .FirstOrDefault();
+}
+
 internal record RadiusSample(uint Map, uint Entry, int LevelDelta, double Clear, double Alert, double Speed, double Delay)
 {
     public bool IsValid => Entry > 0 && LevelDelta is >= -80 and <= 80 &&

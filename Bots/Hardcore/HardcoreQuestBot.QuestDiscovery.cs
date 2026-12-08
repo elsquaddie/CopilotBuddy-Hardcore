@@ -22,6 +22,7 @@ public partial class HardcoreQuestBot
         _readyQuests = [];
         _nextReadyQuestScan = _questInspectAt = 0;
         _questGiverBackoff.Clear();
+        ResetCatalogInspection();
     }
 
     private bool TryPrepareReadyTurnIn()
@@ -34,7 +35,8 @@ public partial class HardcoreQuestBot
         if (rescan || _scene.Now >= _nextReadyQuestScan)
         {
             _nextReadyQuestScan = _scene.Now + 2;
-            _readyQuests = me.QuestLog.GetAllQuests().Where(quest => !quest.IsFailed && quest.IsCompleted).ToArray();
+            _readyQuests = me.QuestLog.GetAllQuests().Where(quest => !quest.IsFailed && quest.IsCompleted &&
+                CatalogQuestAvailable(quest.Id)).ToArray();
         }
         if (_readyQuests.Length == 0) { _readyQuestNpc = 0; return false; }
 
@@ -78,6 +80,11 @@ public partial class HardcoreQuestBot
             {
                 Quest.QuestState.Instance.Order.Nodes.Add(new TurnInNode(npc.Location, npc.Entry, npc.Name,
                     QuestObjectType.Npc, ready.Id, ready.Name));
+                if (_catalog.Any(plan => plan.Pickup.QuestId == ready.Id))
+                {
+                    _catalogGoal = ready.Id;
+                    _catalogPickupDeadline = 0;
+                }
                 _readyQuestNpc = 0;
                 Status($"prioritizing completed quest {ready.Id} at NPC {npc.Entry}");
                 return true;
