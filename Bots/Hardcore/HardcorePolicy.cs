@@ -3,13 +3,73 @@ using System.Numerics;
 
 namespace Bots.Hardcore;
 
-internal readonly record struct CatalogQuestCandidate(uint Id, bool Ready, bool HasObjectives, int MinimumLevel, double Distance);
+internal readonly record struct CatalogQuestCandidate(uint Id, bool Ready, bool CanWork, int MinimumLevel, int QuestLevel, double Distance, int WorkOrder = int.MaxValue);
+internal readonly record struct CatalogRule(int MinimumLevel, int RequiredLevel, uint Zone, uint Previous, uint TurnInZone,
+    uint Map, uint TurnInMap, int PickupOrder = int.MaxValue, int WorkOrder = int.MaxValue)
+{
+    public bool IsLocal(uint map, uint zone, bool ready) =>
+        (map, zone) == (ready ? (TurnInMap, TurnInZone) : (Map, Zone));
+}
+internal readonly record struct CatalogGiver(uint Entry, bool Object, uint Zone = 0);
+internal readonly record struct CatalogVisit(CatalogGiver Giver, uint Zone, int RequiredLevel, double Distance,
+    int MinimumLevel = 1, int PickupOrder = int.MaxValue);
+
+internal sealed class CatalogSweep
+{
+    private readonly Dictionary<CatalogGiver, double> _checkedUntil = [];
+    private (int Level, int Completed) _epoch;
+
+    public void Refresh(int level, int completed)
+    {
+        if (_epoch == (level, completed)) return;
+        _epoch = (level, completed);
+        // A level-up or turn-in can unlock offers, but does not fix a blocked route.
+        foreach (var (giver, until) in _checkedUntil)
+            if (double.IsPositiveInfinity(until)) _checkedUntil.Remove(giver);
+    }
+
+    public void Checked(CatalogGiver giver, double until = double.PositiveInfinity) => _checkedUntil[giver] = until;
+
+    public CatalogGiver? Next(IEnumerable<CatalogVisit> visits, uint? zone, int level, int journalCount, double now,
+        CatalogGiver? current = null)
+    {
+        if (journalCount >= 25) return null;
+        return visits.Where(v => (zone.HasValue ? v.Zone == zone : v.Distance <= 1500) &&
+                v.RequiredLevel <= level && v.MinimumLevel <= level && _checkedUntil.GetValueOrDefault(v.Giver) <= now)
+            .OrderByDescending(v => v.Giver == current)
+            .ThenBy(v => v.Distance <= CatalogQuestSelection.LocalRange ? v.PickupOrder : int.MaxValue)
+            .ThenBy(v => v.Distance)
+            .Select(v => (CatalogGiver?)v.Giver).FirstOrDefault();
+    }
+}
 
 internal static class CatalogQuestSelection
 {
-    public static uint? Choose(int level, IEnumerable<CatalogQuestCandidate> candidates) =>
-        candidates.Where(quest => quest.Ready || quest.HasObjectives && level >= quest.MinimumLevel)
+    public const double LocalRange = 65;
+
+    public static CatalogQuestCandidate? TryExperienceBeforeGiver(int level, IEnumerable<CatalogQuestCandidate> candidates, bool localOffer, Func<bool> tryExperience)
+    {
+        var quests = candidates.ToArray();
+        if (localOffer || Choose(level, quests) != null) return null;
+        var deferred = quests.Where(q => !q.Ready && q.CanWork && q.WorkOrder != int.MaxValue &&
+                level >= q.MinimumLevel && q.QuestLevel > Math.Max(2, level))
+            .OrderBy(q => q.WorkOrder).ThenBy(q => q.Id).Select(q => (CatalogQuestCandidate?)q).FirstOrDefault();
+        return deferred.HasValue && tryExperience() ? deferred : null;
+    }
+
+    public static uint NextZone(uint map, uint zone, int level) => (map, zone, level) switch
+    {
+        (1, 215 or 1638, >= 12) => 17,
+        (1, 17, >= 25) => 400,
+        _ => 0
+    };
+
+    public static uint? Choose(int level, IEnumerable<CatalogQuestCandidate> candidates, bool localOffer = false) =>
+        candidates.Where(quest => quest.Ready || quest.CanWork && level >= quest.MinimumLevel && EasyContent.QuestAllowed(level, quest.QuestLevel))
+            .Where(quest => !localOffer || quest.Ready && quest.Distance <= LocalRange)
             .OrderByDescending(quest => quest.Ready)
+            .ThenBy(quest => quest.Ready ? 0 : Math.Max(0, quest.QuestLevel - Math.Max(2, level - 3)))
+            .ThenBy(quest => quest.Ready ? 0 : quest.WorkOrder)
             .ThenBy(quest => quest.Distance)
             .ThenBy(quest => quest.Id)
             .Select(quest => (uint?)quest.Id)
@@ -44,9 +104,16 @@ internal sealed class RadiusBook(IEnumerable<RadiusSample> samples, int minimum 
         if (!groups.Any(g => g.Count() >= minimum)) return null;
         return groups.Max(g => g.Max(s => s.Upper)) + margin;
     }
+
+    public (double Radius, string Source) ForTrack(ThreatTrack mob, uint map, int playerLevel, double unknownRadius)
+    {
+        if (Radius(map, mob.Entry, mob.Level - playerLevel) is { } measured) return (measured, "measured");
+        if (mob.EstimatedAggroRange is >= 5 and <= 45) return (mob.EstimatedAggroRange.Value + margin, "CopilotBuddy");
+        return (unknownRadius, "unknown");
+    }
 }
 
-internal record ThreatTrack(ulong Guid, uint Entry, int Level, Vector2 Position, Vector2? Velocity);
+internal record ThreatTrack(ulong Guid, uint Entry, int Level, Vector2 Position, Vector2? Velocity, double? EstimatedAggroRange = null);
 internal record TravelPoint(Vector2 Position, double Seconds);
 internal readonly record struct BodyRay(Vector3 Start, Vector3 End);
 
@@ -57,20 +124,25 @@ internal static class TravelStep
 
     public static bool CanJumpInZone(uint zone) => zone != 0 && !IsCapital(zone);
 
-    public static bool GainsDistance(Vector2 start, Vector2 step, IReadOnlyList<Vector2> threats) =>
-        threats.Count > 0 && threats.Min(threat => Vector2.Distance(step, threat)) >=
-        threats.Min(threat => Vector2.Distance(start, threat)) + .5f;
+    private static float Clearance(Vector2 point, IReadOnlyList<Vector2> threats) =>
+        threats.Min(threat => Vector2.Distance(point, threat));
 
-    public static Vector3? PlanEscape(Vector3 start, Vector3 threat, Func<Vector3, Vector3?> verify)
+    public static bool GainsDistance(Vector2 start, Vector2 step, IReadOnlyList<Vector2> threats) =>
+        threats.Count > 0 && Clearance(step, threats) >= Clearance(start, threats) + .5f;
+
+    public static Vector3? PlanEscape(Vector3 start, Vector3 threat, Func<Vector3, Vector3?> verify,
+        IReadOnlyList<Vector2>? pursuers = null)
     {
         var away = new Vector2(start.X - threat.X, start.Y - threat.Y);
         float distance = away.Length();
         if (distance < .1f) return null;
         away /= distance;
-        foreach (float angle in new[] { 0f, .65f, -.65f, 1.05f, -1.05f })
+        var candidates = new[] { 0f, .65f, -.65f, 1.05f, -1.05f }
+            .Select(angle => start + new Vector3(Vector2.Transform(away, Matrix3x2.CreateRotation(angle)) * 8, 0));
+        if (pursuers is { Count: > 1 })
+            candidates = candidates.OrderByDescending(point => Clearance(new(point.X, point.Y), pursuers));
+        foreach (var candidate in candidates)
         {
-            var offset = Vector2.Transform(away, Matrix3x2.CreateRotation(angle)) * 8;
-            var candidate = start + new Vector3(offset, 0);
             if (verify(candidate) is not { } step) continue;
             var horizontalStep = new Vector2(step.X - start.X, step.Y - start.Y);
             var distanceFromThreat = new Vector2(step.X - threat.X, step.Y - threat.Y).Length();
@@ -183,6 +255,9 @@ internal sealed class PullBackoff
     public void Defer(ulong guid, double now) => _until.AddOrUpdate(guid, now + 25, (_, until) => until > now ? until : now + 25);
     public void Clear() => _until.Clear();
 
+    public bool CanHunt(ulong guid, double now, int playerLevel, int playerHealth, int enemyLevel, int enemyHealth) =>
+        EasyContent.WeakEnemy(playerLevel, playerHealth, enemyLevel, enemyHealth) && !Contains(guid, now);
+
     public bool Contains(ulong guid, double now)
     {
         if (!_until.TryGetValue(guid, out double until)) return false;
@@ -200,7 +275,7 @@ internal static class Corridor
         foreach (var mob in tracks)
         {
             if (allowed.Contains(mob.Guid)) continue;
-            double radius = book.Radius(map, mob.Entry, mob.Level - level) ?? unknownRadius;
+            double radius = book.ForTrack(mob, map, level, unknownRadius).Radius;
             var speed = mob.Velocity ?? Vector2.Zero;
             double drift = mob.Velocity.HasValue ? 3 : 8;
             for (int i = 0; i < points.Count; i++)
@@ -221,10 +296,40 @@ internal static class Corridor
 
 internal static class BalanceRotation
 {
+    public static bool CanSpendOnDamage(int mana, int damageCost, int healReserve, bool melee) =>
+        mana - damageCost >= (melee ? healReserve : 0);
+
     public static bool UseDamageOverTime(double enemyHealth, double mana) => enemyHealth > 45 && mana >= 35;
 
-    public static bool UseStarfire(bool engaged, double distance, double mana) =>
-        mana >= 35 && (!engaged || distance >= 13);
+    public static bool UseStarfire(bool engaged, double distance, double mana, bool freshTarget = true) =>
+        mana >= 35 && distance >= 13 && (engaged || freshTarget);
+}
+
+internal static class SoloFeralRotation
+{
+    public const int BearForm = 5487, CatForm = 768;
+
+    public static int Form(int level, bool bear, bool cat)
+    {
+        if (level >= 20 && cat) return CatForm;
+        return level >= 10 && bear ? BearForm : 0;
+    }
+
+    public static bool CanShift(double health, int mana, int formCost, int healCost) =>
+        health >= 80 && mana >= formCost + healCost;
+
+    public static IEnumerable<int> CatSkills(int comboPoints, double enemyHealth,
+        bool canBleed, bool hasRake, bool hasRip)
+    {
+        if (comboPoints >= 4)
+        {
+            if (canBleed && !hasRip && enemyHealth >= 50) yield return 1079; // Rip
+            yield return 22568; // Ferocious Bite
+        }
+        if (comboPoints < 5 && canBleed && !hasRake && enemyHealth >= 35) yield return 1822; // Rake
+        yield return 33876; // Mangle (Cat)
+        yield return 1082; // Claw
+    }
 }
 
 internal static class CastReadiness
@@ -237,8 +342,19 @@ internal static class CastReadiness
 
 internal static class CombatCastWindow
 {
-    public static bool CanComplete(double health, double lossPerSecond, double castMs, double latencyMs) =>
-        castMs <= 0 || health - Math.Max(0, lossPerSecond) * ((castMs + 2 * latencyMs) / 1000 + .25) > 45;
+    public static bool CanComplete(double health, double lossPerSecond, double castMs, double latencyMs, double reserve = 45) =>
+        castMs <= 0 || health - Math.Max(0, lossPerSecond) * ((castMs + 2 * latencyMs) / 1000 + .25) > reserve;
+}
+
+internal static class EasyContent
+{
+    // Starter quests begin at level two, and there are no mobs below level one.
+    public static bool QuestAllowed(int playerLevel, int questLevel) =>
+        playerLevel > 0 && questLevel > 0 && questLevel <= Math.Max(2, playerLevel);
+
+    public static bool WeakEnemy(int playerLevel, int playerHealth, int enemyLevel, int enemyHealth) =>
+        playerLevel > 0 && enemyLevel > 0 && enemyLevel <= playerLevel &&
+        enemyHealth > 0 && enemyHealth * 10L <= playerHealth * 9L;
 }
 
 internal static class ExperienceTarget
@@ -247,7 +363,7 @@ internal static class ExperienceTarget
     {
         // The Hardcore leveling cap is 30. The WotLK grey-level rule here covers that range.
         int greyLevel = playerLevel <= 5 ? 0 : playerLevel - 5 - playerLevel / 10;
-        return enemyLevel > greyLevel && enemyLevel <= playerLevel && enemyHealth > 0 && enemyHealth <= playerHealth;
+        return enemyLevel > greyLevel && EasyContent.WeakEnemy(playerLevel, playerHealth, enemyLevel, enemyHealth);
     }
 }
 
@@ -276,7 +392,7 @@ internal sealed class CastingPositionHold
     }
 }
 
-internal enum CombatAction { YieldToQuest, RepositionOrReselect, AwaitContact, Attack, Heal, Root, Finish, Retreat, Stop, Recover }
+internal enum CombatAction { YieldToQuest, RepositionOrReselect, AwaitContact, Attack, Heal, Root, Finish, Retreat, Stop, Recover, Defend }
 internal enum HardcoreMode { Questing, NeutralExperience }
 
 internal sealed class HardcoreModeSwitch
@@ -306,8 +422,94 @@ internal record Threat(ulong Guid, bool CanRoot, double RootLeft, bool Unsafe, d
     bool FinishingRange = false, bool MeleeRange = false, bool Aggressive = false);
 internal record FightFrame(bool Alive, int Level, bool InCombat, double Health, double Mana,
     IReadOnlyList<Threat> Engaged, ulong? Candidate = null, bool PullClear = false, double Now = 0,
-    bool RootsKnown = true, bool CanHeal = false, bool DamageCastAvailable = false, bool ExpectedContact = false);
+    bool RootsKnown = true, bool CanHeal = false, bool ExpectedContact = false,
+    double HealthLossPerSecond = 0, double HealCastMs = 0, double LatencyMs = 0, double? NearestEnemyYards = null, bool ExitVerified = false);
 internal record FightDecision(CombatAction Action, ulong? Target, string Reason);
+
+// Seconds are null when fewer than 1.5 s of samples show a measurable change.
+internal readonly record struct FightOutlook(double? SecondsToKill, double? SecondsToDanger)
+{
+    public const double DangerHealth = 35;
+    public bool Losing => SecondsToDanger is { } danger && (SecondsToKill is not { } kill || danger < kill);
+
+    public static FightOutlook Estimate(double health, double healthLossPerSecond, double enemyHealth, double enemyLossPerSecond) =>
+        new(enemyLossPerSecond >= .5 ? enemyHealth / enemyLossPerSecond : null,
+            healthLossPerSecond >= .5 ? Math.Max(0, health - DangerHealth) / healthLossPerSecond : null);
+
+    public override string ToString() =>
+        $"kill {(SecondsToKill is { } kill ? $"{kill:0.0}s" : "unknown")}, danger {(SecondsToDanger is { } danger ? $"{danger:0.0}s" : "unknown")}";
+}
+
+// Percent per second over the last six seconds; null until 1.5 s of samples exist.
+internal sealed class DeclineRate
+{
+    private readonly Queue<(double Time, double Value)> _samples = new();
+
+    public void Clear() => _samples.Clear();
+
+    public double? Add(double now, double value)
+    {
+        if (_samples.TryPeek(out var newest) && now < newest.Time) _samples.Clear();
+        _samples.Enqueue((now, value));
+        while (_samples.Count > 1 && now - _samples.Peek().Time > 6) _samples.Dequeue();
+        var first = _samples.Peek();
+        return now - first.Time >= 1.5 ? Math.Max(0, (first.Value - value) / (now - first.Time)) : null;
+    }
+}
+
+// Hold a retreat while there is measurable separation, or while the pursuer is already at a distance.
+internal sealed class RetreatProgress
+{
+    public const double TrialSeconds = 3;
+    private const double ProgressYards = 2, SeparatedYards = 12;
+    private double? _startedAt;
+    private double? _progressDistance;
+    private double _lastProgressAt;
+    private double _closestSinceProgress;
+    private bool _recoveredGap;
+    public bool Futile { get; private set; }
+
+    public void Clear()
+    {
+        _startedAt = _progressDistance = null;
+        Futile = false;
+    }
+
+    public bool Stalled(double now, double? nearest, bool allowRecoveryWindow)
+    {
+        if (nearest is not { } gap)
+        {
+            _startedAt = _progressDistance = null;
+            return false;
+        }
+        _startedAt ??= now;
+        if (_progressDistance is not { } previous || gap >= previous + ProgressYards || gap > SeparatedYards)
+        {
+            _progressDistance = gap;
+            _lastProgressAt = now;
+            _closestSinceProgress = gap;
+            _recoveredGap = false;
+        }
+        if (allowRecoveryWindow && !_recoveredGap && gap >= _progressDistance &&
+            gap - _closestSinceProgress >= ProgressYards)
+        {
+            _lastProgressAt = now;
+            _recoveredGap = true;
+        }
+        _closestSinceProgress = Math.Min(_closestSinceProgress, gap);
+        if (now - _lastProgressAt < TrialSeconds) return false;
+        _progressDistance = null;
+        Futile = true;
+        return true;
+    }
+
+    public bool TrialElapsed(double now) => _startedAt is { } start && now - start >= TrialSeconds;
+
+    public void Observe(double? nearest)
+    {
+        if (Futile && nearest is > SeparatedYards) Futile = false;
+    }
+}
 
 internal sealed class FightPolicy(int stopLevel = 30)
 {
@@ -315,10 +517,13 @@ internal sealed class FightPolicy(int stopLevel = 30)
     private ulong? _control;
     private ulong? _finishTarget;
     private double _finishUntil;
-    private double _healUntil;
     private double? _contactSince;
     private string? _retreatReason;
     private bool _dead;
+    private readonly RetreatProgress _retreat = new();
+    private readonly DeclineRate _health = new(), _enemyHealth = new();
+    private ulong? _rated;
+    public FightOutlook Outlook { get; private set; }
 
     public FightDecision Decide(FightFrame frame)
     {
@@ -330,8 +535,12 @@ internal sealed class FightPolicy(int stopLevel = 30)
         if (!busy)
         {
             _retreatReason = null;
+            _retreat.Clear();
+            _health.Clear();
+            _enemyHealth.Clear();
+            _rated = null;
+            Outlook = default;
             _kill = _control = _finishTarget = null;
-            _healUntil = 0;
             _contactSince = null;
             if (frame.Health < 90 || frame.Mana < 65) return new(CombatAction.Recover, null, "recover before moving/pulling");
             if (frame.Candidate is not { } candidate) return new(CombatAction.YieldToQuest, null, "quest task");
@@ -339,19 +548,30 @@ internal sealed class FightPolicy(int stopLevel = 30)
             _kill = candidate;
             return new(CombatAction.Attack, _kill, "isolated single pull");
         }
-        if (_retreatReason != null) return new(CombatAction.Retreat, null, _retreatReason);
+        UpdateOutlook(frame);
+        _retreat.Observe(frame.NearestEnemyYards);
+        if (_retreatReason != null)
+        {
+            bool canRecoverGap = frame.Health > 80 && frame.Engaged is [{ Unsafe: false, MeleeRange: false }];
+            if (!_retreat.Stalled(frame.Now, frame.NearestEnemyYards, canRecoverGap))
+                return ContinueRetreat(frame, _retreatReason);
+            var abandoned = _retreatReason;
+            _retreatReason = null;
+            if (frame.Engaged is [{ Unsafe: false } enemy])
+                return FightSingle(frame, enemy, $"retreat did not gain distance ({abandoned}); fighting the single enemy");
+            return new(CombatAction.Defend, null, $"retreat did not gain distance ({abandoned}); defending in place");
+        }
         if (frame.Engaged.Count == 0)
         {
             _contactSince ??= frame.Now;
             if (frame.ExpectedContact && frame.Health >= 80 && frame.Now - _contactSince.Value < .9)
                 return new(CombatAction.AwaitContact, null, "waiting for the expected enemy after the opening cast");
-            return Retreat("combat flag without a confirmed enemy");
+            return new(CombatAction.Retreat, null, "combat flag without a confirmed enemy");
         }
         _contactSince = null;
         if (frame.Engaged.Count > 2) return Retreat($"unexpected enemy count ({frame.Engaged.Count})");
         if (frame.Engaged.Any(e => e.Unsafe)) return Retreat("unsafe enemy in combat");
         if (frame.Engaged.Count == 1) return FightSingle(frame, frame.Engaged[0]);
-        _healUntil = 0;
         if (frame.Engaged.All(enemy => enemy.Aggressive)) return Retreat("two aggressive enemies engaged");
         if (frame.Health <= 55) return Retreat($"two enemies with health {frame.Health:0}%");
         if (frame.Mana <= 25) return Retreat($"two enemies with mana {frame.Mana:0}%");
@@ -367,21 +587,39 @@ internal sealed class FightPolicy(int stopLevel = 30)
             new(CombatAction.Attack, _kill, "damage only the unrooted target");
     }
 
-    private FightDecision FightSingle(FightFrame frame, Threat enemy)
+    private FightDecision ContinueRetreat(FightFrame frame, string reason)
     {
-        if (_kill != enemy.Guid || frame.Health > 65) _healUntil = 0;
+        if (_retreat.TrialElapsed(frame.Now) && frame.CanHeal && frame.Engaged is [{ Unsafe: false, MeleeRange: true } enemy] &&
+            Outlook.SecondsToDanger is { } danger &&
+            danger <= RetreatProgress.TrialSeconds + (frame.HealCastMs + 2 * frame.LatencyMs) / 1000)
+            return new(CombatAction.Heal, enemy.Guid, "pursuer still in melee; heal before continuing retreat");
+        return new(CombatAction.Retreat, null, reason);
+    }
+
+    private void UpdateOutlook(FightFrame frame)
+    {
+        var focus = frame.Engaged.FirstOrDefault(enemy => enemy.Guid == _kill) ?? frame.Engaged.FirstOrDefault();
+        if (focus?.Guid != _rated) { _enemyHealth.Clear(); _rated = focus?.Guid; }
+        double? own = _health.Add(frame.Now, frame.Health);
+        double? enemy = focus == null ? null : _enemyHealth.Add(frame.Now, focus.Health);
+        Outlook = FightOutlook.Estimate(frame.Health, Math.Max(own ?? 0, frame.HealthLossPerSecond),
+            focus?.Health ?? 0, enemy ?? 0);
+    }
+
+    private FightDecision FightSingle(FightFrame frame, Threat enemy, string reason = "continue single combat")
+    {
         _kill = enemy.Guid;
         _control = _finishTarget = null;
-        if (frame.Health <= 45) return Retreat($"critical health {frame.Health:0}%");
-        if (frame.Health <= 65 && frame.CanHeal)
-        {
-            if (_healUntil == 0) _healUntil = frame.Now + 4.5;
-            if (frame.Now < _healUntil) return new(CombatAction.Heal, null, "self-heal during single combat");
-        }
-        if (frame.Health <= 55) return Retreat($"health {frame.Health:0}%; no viable self-heal");
-        if (frame.Mana <= 25 && !enemy.MeleeRange && !frame.DamageCastAvailable)
-            return Retreat($"mana {frame.Mana:0}%; no affordable attack in range");
-        return new(CombatAction.Attack, enemy.Guid, "continue single combat");
+        // Budget one more global cooldown and the heal itself before committing to damage.
+        if (frame.CanHeal && !CombatCastWindow.CanComplete(frame.Health, frame.HealthLossPerSecond,
+                1500 + frame.HealCastMs, frame.LatencyMs, reserve: 65))
+            return new(CombatAction.Heal, enemy.Guid, $"self-heal before another attack; {reason}");
+        // The sustained rate catches bursts that the two-second window misses between swings.
+        if (frame.CanHeal && frame.Health <= 80 && Outlook.Losing)
+            return new(CombatAction.Heal, enemy.Guid, $"self-heal: losing the damage race ({Outlook}); {reason}");
+        if (!frame.CanHeal && frame.ExitVerified && !_retreat.Futile && frame.Health <= FightOutlook.DangerHealth && Outlook.Losing)
+            return Retreat($"critical health without a usable heal ({Outlook}); verified escape step");
+        return new(CombatAction.Attack, enemy.Guid, reason);
     }
 
     private FightDecision FinishOrRetreat(FightFrame frame)
@@ -402,6 +640,8 @@ internal sealed class FightPolicy(int stopLevel = 30)
 
     public FightDecision Retreat(string reason)
     {
+        if (_retreat.Futile)
+            return new(CombatAction.Defend, null, $"{reason}; the last retreat did not gain distance, defending in place");
         _retreatReason = reason;
         return new(CombatAction.Retreat, null, reason);
     }

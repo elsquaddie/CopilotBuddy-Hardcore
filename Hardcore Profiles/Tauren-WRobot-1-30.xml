@@ -1,0 +1,2119 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HBProfile>
+  <Name>Tauren Hardcore - WRobot route (1-30)</Name>
+  <MinLevel>1</MinLevel>
+  <MaxLevel>31</MaxLevel>
+  <ContinentID>1</ContinentID>
+  <Quest Id="743" Name="Dangers of the Windfury" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4751" CollectCount="8">
+      <CollectFrom>
+        <Mob Name="Windfury Harpy" Id="2962" />
+        <Mob Name="Windfury Wind Witch" Id="2963" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2753.04" Y="-1122.08" Z="36.6" />
+        <Hotspot X="-2718.02" Y="-1159.3" Z="21.26" />
+        <Hotspot X="-2686.45" Y="-1201.36" Z="7.77" />
+        <Hotspot X="-2732.98" Y="-1220.84" Z="22.04" />
+        <Hotspot X="-1766.05" Y="285.02" Z="66.45" />
+        <Hotspot X="-2684.51" Y="-1247.17" Z="20.2" />
+        <Hotspot X="-2643.05" Y="-1294.53" Z="14.92" />
+        <Hotspot X="-2695.35" Y="-1303.14" Z="36.25" />
+        <Hotspot X="-2707.99" Y="-1128.498" Z="14.96097" />
+        <Hotspot X="-2614.794" Y="-1389.367" Z="26.00368" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="744" Name="Preparation for Ceremony" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4752" CollectCount="6">
+      <CollectFrom>
+        <Mob Name="Windfury Sorceress" Id="2964" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1118.53" Y="380.16" Z="11.79" />
+        <Hotspot X="-1243.97" Y="451.45" Z="20.33" />
+        <Hotspot X="-1073.11" Y="430.19" Z="14.88" />
+        <Hotspot X="-1150.43" Y="469.31" Z="13.3" />
+        <Hotspot X="-1181.9" Y="482.17" Z="10.59" />
+        <Hotspot X="-1195.43" Y="521.24" Z="29" />
+        <Hotspot X="-986.62" Y="415.19" Z="17.09" />
+        <Hotspot X="-1013.51" Y="452.7" Z="20.18" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="4753" CollectCount="6">
+      <CollectFrom>
+        <Mob Name="Windfury Matriarch" Id="2965" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1216.97" Y="383.01" Z="-1.79" />
+        <Hotspot X="-1130.78" Y="363.8" Z="16.84" />
+        <Hotspot X="-1231.88" Y="436.42" Z="8.66" />
+        <Hotspot X="-1182.07" Y="437.48" Z="2.06" />
+        <Hotspot X="-1081.01" Y="381.66" Z="22.12" />
+        <Hotspot X="-1116.55" Y="414.43" Z="8.41" />
+        <Hotspot X="-1014.41" Y="397.65" Z="21.53" />
+        <Hotspot X="-1117.23" Y="469.63" Z="17.23" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="745" Name="Sharing the Land" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="2951" KillCount="5">
+      <Hotspots>
+        <Hotspot X="-2757.4" Y="-680.9" Z="5.53" />
+        <Hotspot X="-2787.45" Y="-670.35" Z="15.74" />
+        <Hotspot X="-2753.45" Y="-705.91" Z="3.73" />
+        <Hotspot X="-2734.93" Y="-744.72" Z="-3.78" />
+        <Hotspot X="-2771.22" Y="-772.98" Z="1.84" />
+        <Hotspot X="-2743.875" Y="-703.1836" Z="1.809629" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="2950" KillCount="8">
+      <Hotspots>
+        <Hotspot X="-2773.84" Y="-690.26" Z="6.74" />
+        <Hotspot X="-2778.57" Y="-653.7" Z="18.6" />
+        <Hotspot X="-2811.93" Y="-686.67" Z="20.94" />
+        <Hotspot X="-2726.63" Y="-749.65" Z="-5.21" />
+        <Hotspot X="-2732.73" Y="-815.18" Z="1.15" />
+        <Hotspot X="-2743.875" Y="-703.1836" Z="1.809629" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="2949" KillCount="10">
+      <Hotspots>
+        <Hotspot X="-2745.59" Y="-486.32" Z="8.34" />
+        <Hotspot X="-2711.64" Y="-453.13" Z="-5.39" />
+        <Hotspot X="-2717.86" Y="-480.61" Z="0.46" />
+        <Hotspot X="-2784.29" Y="-681.88" Z="10.86" />
+        <Hotspot X="-2810.68" Y="-711.09" Z="14.61" />
+        <Hotspot X="-2743.875" Y="-703.1836" Z="1.809629" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="747" Name="The Hunt Begins" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4739" CollectCount="7">
+      <CollectFrom>
+        <Mob Name="Plainstrider" Id="2955" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2983.85" Y="-286.65" Z="50.99" />
+        <Hotspot X="-2994.89" Y="-205.62" Z="56.83" />
+        <Hotspot X="-2859.2" Y="-176.42" Z="60.52" />
+        <Hotspot X="-2810.97" Y="-243.62" Z="55.71" />
+        <Hotspot X="-2951.82" Y="-350.5" Z="55.86" />
+        <Hotspot X="-2894.14" Y="-154.51" Z="69.76" />
+        <Hotspot X="-2852.77" Y="-355.05" Z="52.91" />
+        <Hotspot X="-3028.44" Y="-309.71" Z="46.02" />
+        <Hotspot X="-2876.654" Y="-389.409" Z="51.44709" />
+        <Hotspot X="-2882.823" Y="-610.2604" Z="55.10719" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="4740" CollectCount="7">
+      <CollectFrom>
+        <Mob Name="Plainstrider" Id="2955" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2983.85" Y="-286.65" Z="50.99" />
+        <Hotspot X="-2994.89" Y="-205.62" Z="56.83" />
+        <Hotspot X="-2859.2" Y="-176.42" Z="60.52" />
+        <Hotspot X="-2810.97" Y="-243.62" Z="55.71" />
+        <Hotspot X="-2951.82" Y="-350.5" Z="55.86" />
+        <Hotspot X="-2894.14" Y="-154.51" Z="69.76" />
+        <Hotspot X="-2852.77" Y="-355.05" Z="52.91" />
+        <Hotspot X="-3028.44" Y="-309.71" Z="46.02" />
+        <Hotspot X="-2876.654" Y="-389.409" Z="51.44709" />
+        <Hotspot X="-2882.823" Y="-610.2604" Z="55.10719" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="748" Name="Poison Water" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4758" CollectCount="6">
+      <CollectFrom>
+        <Mob Name="Prairie Wolf" Id="2958" />
+        <Mob Name="Prairie Stalker" Id="2959" />
+        <Mob Name="Prairie Wolf Alpha" Id="2960" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2509.54" Y="-511.66" Z="-9.3" />
+        <Hotspot X="-2485.3" Y="-555.29" Z="-9.3" />
+        <Hotspot X="-2514.22" Y="-391.4" Z="-5.92" />
+        <Hotspot X="-2583.21" Y="-450.44" Z="-1.2" />
+        <Hotspot X="-2557.57" Y="-617.25" Z="-8.52" />
+        <Hotspot X="-2583.18" Y="-586.09" Z="-6.87" />
+        <Hotspot X="-2249.06" Y="-719.27" Z="-4.38" />
+        <Hotspot X="-2614.76" Y="-550.62" Z="-7.02" />
+        <Hotspot X="-2410.154" Y="-688.0973" Z="-4.498265" />
+        <Hotspot X="-2636.688" Y="-404.1588" Z="-9.609385" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="4759" CollectCount="4">
+      <CollectFrom>
+        <Mob Name="Plainstrider" Id="2955" />
+        <Mob Name="Adult Plainstrider" Id="2956" />
+        <Mob Name="Elder Plainstrider" Id="2957" />
+        <Mob Name="Mazzranache" Id="3068" />
+        <Mob Name="Greater Plainstrider" Id="3244" />
+        <Mob Name="Ornery Plainstrider" Id="3245" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2350" Y="-650" Z="-7.55" />
+        <Hotspot X="-2547.32" Y="-475.74" Z="-5.93" />
+        <Hotspot X="-2566.35" Y="-530.99" Z="-3.52" />
+        <Hotspot X="-2612.61" Y="-412.42" Z="-6.57" />
+        <Hotspot X="-2383.76" Y="-720.15" Z="-5.71" />
+        <Hotspot X="-2614.95" Y="-348.67" Z="-8.17" />
+        <Hotspot X="-2314.87" Y="-113.41" Z="-9.39" />
+        <Hotspot X="-2157.03" Y="-158.98" Z="-9.11" />
+        <Hotspot X="-2410.154" Y="-688.0973" Z="-4.498265" />
+        <Hotspot X="-2636.688" Y="-404.1588" Z="-9.609385" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="750" Name="The Hunt Continues" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4742" CollectCount="10">
+      <CollectFrom>
+        <Mob Name="Mountain Cougar" Id="2961" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-3137.25" Y="-151.01" Z="44.35" />
+        <Hotspot X="-3083.36" Y="-50.58" Z="65.57" />
+        <Hotspot X="-3157.23" Y="-85.11" Z="49.45" />
+        <Hotspot X="-3199.69" Y="-124.57" Z="45.75" />
+        <Hotspot X="-3125.71" Y="-13.78" Z="58.36" />
+        <Hotspot X="-3280.11" Y="-129.84" Z="56.4" />
+        <Hotspot X="-3304.78" Y="-268.72" Z="45.01" />
+        <Hotspot X="-3264.8" Y="-91.51" Z="76.31" />
+        <Hotspot X="-3381.89" Y="-207.8318" Z="60.16616" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="753" Name="A Humble Task" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4755" CollectCount="1">
+      <CollectFrom>
+        <GameObject Name="Water Pitcher" Id="2907" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-3062.39" Y="-535.04" Z="27.03" />
+        <Hotspot X="-3057.099" Y="-531.0267" Z="26.35911" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="756" Name="Thunderhorn Totem" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4801" CollectCount="6">
+      <CollectFrom>
+        <Mob Name="Prairie Stalker" Id="2959" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1984.44" Y="-385.43" Z="-3.79" />
+        <Hotspot X="-2254.45" Y="-817.81" Z="-4.7" />
+        <Hotspot X="-2086.56" Y="-152.73" Z="-8.66" />
+        <Hotspot X="-1950.9" Y="-482.57" Z="-7.89" />
+        <Hotspot X="-2312.58" Y="-848.86" Z="-3.83" />
+        <Hotspot X="-1931.18" Y="-344.68" Z="-4.05" />
+        <Hotspot X="-2184.68" Y="-828.67" Z="-6.31" />
+        <Hotspot X="-1953.47" Y="-264.02" Z="-5.19" />
+        <Hotspot X="-1719.551" Y="-180.2237" Z="-9.424609" />
+        <Hotspot X="-1812.411" Y="182.5688" Z="30.43643" />
+        <Hotspot X="-1720.784" Y="211.3755" Z="20.33377" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="4802" CollectCount="6">
+      <CollectFrom>
+        <Mob Name="Flatland Cougar" Id="3035" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2060.85" Y="-207.97" Z="-8.04" />
+        <Hotspot X="-2441.47" Y="-890.17" Z="-3.26" />
+        <Hotspot X="-1943.11" Y="-223.32" Z="-6.28" />
+        <Hotspot X="-1895.44" Y="-273.31" Z="-8.61" />
+        <Hotspot X="-1983.71" Y="-108.37" Z="-4.94" />
+        <Hotspot X="-2035" Y="-841.26" Z="-7.65" />
+        <Hotspot X="-1821.85" Y="-483.16" Z="-1.17" />
+        <Hotspot X="-2267.38" Y="-994.24" Z="-6.77" />
+        <Hotspot X="-1719.551" Y="-180.2237" Z="-9.424609" />
+        <Hotspot X="-1812.411" Y="182.5688" Z="30.43643" />
+        <Hotspot X="-1720.784" Y="211.3755" Z="20.33377" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="757" Name="Rite of Strength" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4770" CollectCount="8">
+      <CollectFrom>
+        <Mob Name="Bristleback Quilboar" Id="2952" />
+        <Mob Name="Bristleback Shaman" Id="2953" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-3072.1" Y="-936.33" Z="92.72" />
+        <Hotspot X="-2952.32" Y="-962.38" Z="55.06" />
+        <Hotspot X="-3005.55" Y="-958.69" Z="58.26" />
+        <Hotspot X="-2961.44" Y="-1005.93" Z="54.92" />
+        <Hotspot X="-2861.6" Y="-1027.31" Z="55.61" />
+        <Hotspot X="-2909.94" Y="-1016.85" Z="54.04" />
+        <Hotspot X="-3004.19" Y="-1020.06" Z="55.32" />
+        <Hotspot X="-2948.75" Y="-1038.97" Z="56.05" />
+        <Hotspot X="-2949.688" Y="-1245.237" Z="69.34715" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="759" Name="Wildmane Totem" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4803" CollectCount="8">
+      <CollectFrom>
+        <Mob Name="Prairie Wolf Alpha" Id="2960" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2382.13" Y="-1113.49" Z="-6.2" />
+        <Hotspot X="-2246.05" Y="-1110.6" Z="-3.58" />
+        <Hotspot X="-2261.7" Y="-1150.7" Z="-1.92" />
+        <Hotspot X="-2199.04" Y="-1141.05" Z="10.54" />
+        <Hotspot X="-2603.09" Y="-1117.19" Z="-8.53" />
+        <Hotspot X="-2527.83" Y="-1162.06" Z="-6.88" />
+        <Hotspot X="-2299.86" Y="-1189.92" Z="-2.81" />
+        <Hotspot X="-2386.86" Y="-1179.88" Z="-5.63" />
+        <Hotspot X="-1201.839" Y="-863.6865" Z="-8.505436" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="761" Name="Swoop Hunting" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4769" CollectCount="8">
+      <CollectFrom>
+        <Mob Name="Wiry Swoop" Id="2969" />
+        <Mob Name="Swoop" Id="2970" />
+        <Mob Name="Taloned Swoop" Id="2971" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2282.15" Y="-720.12" Z="-7.37" />
+        <Hotspot X="-2621.96" Y="-516.46" Z="-4.06" />
+        <Hotspot X="-1973.47" Y="-322.79" Z="-1.73" />
+        <Hotspot X="-1917.39" Y="-470.06" Z="-6.1" />
+        <Hotspot X="-2049.67" Y="-151.34" Z="-9.25" />
+        <Hotspot X="-2283.59" Y="-51.42" Z="-0.79" />
+        <Hotspot X="-2445.25" Y="-42.12" Z="-6.85" />
+        <Hotspot X="-1958.19" Y="-177.55" Z="-10.56" />
+        <Hotspot X="-2691.005" Y="57.05153" Z="24.92443" />
+        <Hotspot X="-2203.025" Y="81.76019" Z="37.81713" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="764" Name="The Venture Co." HardcoreMap="1">
+    <Objective Type="KillMob" MobId="2979" KillCount="6">
+      <Hotspots>
+        <Hotspot X="-1532.45" Y="-1084.52" Z="148.52" />
+        <Hotspot X="-1587.13" Y="-1196.3" Z="140.44" />
+        <Hotspot X="-1630.29" Y="-1286.17" Z="131.9" />
+        <Hotspot X="-1651.36" Y="-1214.61" Z="131.1" />
+        <Hotspot X="-1675.1" Y="-1216.17" Z="127.93" />
+        <Hotspot X="-1917.471" Y="-1008.565" Z="45.09827" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="2978" KillCount="14">
+      <Hotspots>
+        <Hotspot X="-739.48" Y="-143" Z="-27.59" />
+        <Hotspot X="-763.5" Y="-163.31" Z="-25.35" />
+        <Hotspot X="-757.99" Y="-130.57" Z="-28.18" />
+        <Hotspot X="-1579.31" Y="-1175.02" Z="145.59" />
+        <Hotspot X="-1530.1" Y="-1098.12" Z="146.7" />
+        <Hotspot X="-1917.471" Y="-1008.565" Z="45.09827" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="765" Name="Supervisor Fizsprocket" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4819" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Supervisor Fizsprocket" Id="3051" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1756.3" Y="-1286.41" Z="113.4" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="766" Name="Mazzranache" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4804" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Prairie Wolf" Id="2958" />
+        <Mob Name="Prairie Stalker" Id="2959" />
+        <Mob Name="Prairie Wolf Alpha" Id="2960" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1984.44" Y="-385.43" Z="-3.79" />
+        <Hotspot X="-2168.43" Y="-119.32" Z="-6.31" />
+        <Hotspot X="-2086.56" Y="-152.73" Z="-8.66" />
+        <Hotspot X="-1931.18" Y="-344.68" Z="-4.05" />
+        <Hotspot X="-2514.22" Y="-391.4" Z="-5.92" />
+        <Hotspot X="-1953.47" Y="-264.02" Z="-5.19" />
+        <Hotspot X="-2386.63" Y="-120.23" Z="-5.81" />
+        <Hotspot X="-1950.9" Y="-482.57" Z="-7.89" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="4805" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Flatland Cougar" Id="3035" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2060.85" Y="-207.97" Z="-8.04" />
+        <Hotspot X="-1943.11" Y="-223.32" Z="-6.28" />
+        <Hotspot X="-1895.44" Y="-273.31" Z="-8.61" />
+        <Hotspot X="-1983.71" Y="-108.37" Z="-4.94" />
+        <Hotspot X="-1821.85" Y="-483.16" Z="-1.17" />
+        <Hotspot X="-1796.4" Y="-450.14" Z="-2.66" />
+        <Hotspot X="-1826.49" Y="-177.47" Z="-9.3" />
+        <Hotspot X="-1749.68" Y="-420.64" Z="-12.66" />
+        <Hotspot X="-2446.366" Y="-945.4329" Z="-3.501939" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="4806" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Plainstrider" Id="2955" />
+        <Mob Name="Adult Plainstrider" Id="2956" />
+        <Mob Name="Elder Plainstrider" Id="2957" />
+        <Mob Name="Mazzranache" Id="3068" />
+        <Mob Name="Greater Plainstrider" Id="3244" />
+        <Mob Name="Ornery Plainstrider" Id="3245" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2157.03" Y="-158.98" Z="-9.11" />
+        <Hotspot X="-2033.25" Y="-196.54" Z="-9.34" />
+        <Hotspot X="-2314.87" Y="-113.41" Z="-9.39" />
+        <Hotspot X="-2350" Y="-650" Z="-7.55" />
+        <Hotspot X="-2317.54" Y="-47.73" Z="-2.92" />
+        <Hotspot X="-2547.32" Y="-475.74" Z="-5.93" />
+        <Hotspot X="-2445.21" Y="-88" Z="-3.24" />
+        <Hotspot X="-2221.05" Y="-5.52" Z="13.75" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="4807" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Wiry Swoop" Id="2969" />
+        <Mob Name="Swoop" Id="2970" />
+        <Mob Name="Taloned Swoop" Id="2971" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1973.47" Y="-322.79" Z="-1.73" />
+        <Hotspot X="-2049.67" Y="-151.34" Z="-9.25" />
+        <Hotspot X="-2283.59" Y="-51.42" Z="-0.79" />
+        <Hotspot X="-1917.39" Y="-470.06" Z="-6.1" />
+        <Hotspot X="-1958.19" Y="-177.55" Z="-10.56" />
+        <Hotspot X="-2131.77" Y="-35.84" Z="9.75" />
+        <Hotspot X="-2282.15" Y="-720.12" Z="-7.37" />
+        <Hotspot X="-2445.25" Y="-42.12" Z="-6.85" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="771" Name="Rite of Vision" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4809" CollectCount="2">
+      <CollectFrom>
+        <GameObject Name="Ambercorn" Id="2912" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2775.89" Y="-866.91" Z="7.9" />
+        <Hotspot X="-2719.34" Y="53.18" Z="25.84" />
+        <Hotspot X="-2708.53" Y="-578.23" Z="9.41" />
+        <Hotspot X="-2694.1" Y="-1241.25" Z="21.46" />
+        <Hotspot X="-2684.85" Y="269.42" Z="101.18" />
+        <Hotspot X="-2677.69" Y="-256.28" Z="2.87" />
+        <Hotspot X="-2676.96" Y="-147.74" Z="-2.79" />
+        <Hotspot X="-2670.2" Y="-888.89" Z="-5.6" />
+        <Hotspot X="-2608.503" Y="-405.4473" Z="-7.136917" />
+        <Hotspot X="-2551.012" Y="-528.9966" Z="-4.441987" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="4808" CollectCount="2">
+      <CollectFrom>
+        <GameObject Name="Well Stone" Id="2910" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2572.6" Y="-711.51" Z="-6.49" />
+        <Hotspot X="-2556.37" Y="-687.15" Z="-8.24" />
+        <Hotspot X="-2547.99" Y="-729.17" Z="-8.35" />
+        <Hotspot X="-2545.35" Y="-701.78" Z="-8.74" />
+        <Hotspot X="-2537.87" Y="-720.35" Z="-9.28" />
+        <Hotspot X="-2525.65" Y="-692.9" Z="-5.75" />
+        <Hotspot X="-1857.12" Y="-234.51" Z="-9.45" />
+        <Hotspot X="-1844.85" Y="-233.2" Z="-9.42" />
+        <Hotspot X="-2536.492" Y="-696.444" Z="-7.542346" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="776" Name="Rites of the Earthmother" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4841" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Arra'chea" Id="3058" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-751.42" Y="-674.71" Z="-19.18" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="780" Name="The Battleboars" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4848" CollectCount="8">
+      <CollectFrom>
+        <Mob Name="Bristleback Battleboar" Id="2954" />
+        <Mob Name="Battleboar" Id="2966" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2916.47" Y="-616.52" Z="50.92" />
+        <Hotspot X="-2842.88" Y="-643.35" Z="54.28" />
+        <Hotspot X="-2998.17" Y="-666.6" Z="37.42" />
+        <Hotspot X="-2932.65" Y="-678.77" Z="41.72" />
+        <Hotspot X="-2884.32" Y="-683.85" Z="46.79" />
+        <Hotspot X="-2897.3" Y="-735.71" Z="49.86" />
+        <Hotspot X="-3078.51" Y="-728.42" Z="36.55" />
+        <Hotspot X="-3016.33" Y="-770.89" Z="50.5" />
+        <Hotspot X="-2987.922" Y="-736.8624" Z="43.30637" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="4849" CollectCount="8">
+      <CollectFrom>
+        <Mob Name="Bristleback Battleboar" Id="2954" />
+        <Mob Name="Battleboar" Id="2966" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2916.47" Y="-616.52" Z="50.92" />
+        <Hotspot X="-2842.88" Y="-643.35" Z="54.28" />
+        <Hotspot X="-2998.17" Y="-666.6" Z="37.42" />
+        <Hotspot X="-2932.65" Y="-678.77" Z="41.72" />
+        <Hotspot X="-2884.32" Y="-683.85" Z="46.79" />
+        <Hotspot X="-2897.3" Y="-735.71" Z="49.86" />
+        <Hotspot X="-3078.51" Y="-728.42" Z="36.55" />
+        <Hotspot X="-3016.33" Y="-770.89" Z="50.5" />
+        <Hotspot X="-2987.922" Y="-736.8624" Z="43.30637" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="833" Name="A Sacred Burial" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="3232" KillCount="8">
+      <Hotspots>
+        <Hotspot X="-1027.53" Y="-1126.56" Z="44.49" />
+        <Hotspot X="-1003.67" Y="-1122.38" Z="44.49" />
+        <Hotspot X="-985.96" Y="-1103.23" Z="44.54" />
+        <Hotspot X="-1013.84" Y="-1118.25" Z="44.49" />
+        <Hotspot X="-1054.6" Y="-1094.35" Z="30.58" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="843" Name="Gann's Reclamation" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="3375" KillCount="5">
+      <Hotspots>
+        <Hotspot X="-4082.65" Y="-2174.6" Z="50.46" />
+        <Hotspot X="-4138.31" Y="-2190.96" Z="50.41" />
+        <Hotspot X="-4164.1" Y="-2184.44" Z="50.88" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="5006" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Prospector Khazgorm" Id="3392" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-4212.91" Y="-2274.4" Z="50.31" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="844" Name="Plainstrider Menace" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5087" CollectCount="7">
+      <CollectFrom>
+        <Mob Name="Greater Plainstrider" Id="3244" />
+        <Mob Name="Ornery Plainstrider" Id="3245" />
+        <Mob Name="Fleeting Plainstrider" Id="3246" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-513.48" Y="-2753.05" Z="92.63" />
+        <Hotspot X="-448.5" Y="-2769.93" Z="92.05" />
+        <Hotspot X="-579.14" Y="-2771.92" Z="91.93" />
+        <Hotspot X="-538.09" Y="-2547.04" Z="92.04" />
+        <Hotspot X="-448.89" Y="-2808.63" Z="92.46" />
+        <Hotspot X="-637.69" Y="-2747.36" Z="93.71" />
+        <Hotspot X="-354.58" Y="-2774.03" Z="91.8" />
+        <Hotspot X="-609.21" Y="-2560.76" Z="92.09" />
+        <Hotspot X="-438.7081" Y="-2796.785" Z="92.68707" />
+        <Hotspot X="-562.9486" Y="-2770.617" Z="93.40302" />
+        <Hotspot X="-785.9273" Y="-2880.967" Z="91.89101" />
+        <Hotspot X="-713.9526" Y="-3134.106" Z="94.68001" />
+        <Hotspot X="-555.634" Y="-2903.009" Z="91.66814" />
+        <Hotspot X="-452.4065" Y="-2808.783" Z="91.98311" />
+        <Hotspot X="-382.253" Y="-2811.59" Z="93.1771" />
+        <Hotspot X="-327.2073" Y="-2833.273" Z="92.44231" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="845" Name="The Zhevra" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5086" CollectCount="4">
+      <CollectFrom>
+        <Mob Name="Zhevra Runner" Id="3242" />
+        <Mob Name="Zhevra Charger" Id="3426" />
+        <Mob Name="Zhevra Courser" Id="3466" />
+        <Mob Name="Swiftmane" Id="5831" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-619.53" Y="-2847.89" Z="92.21" />
+        <Hotspot X="-693.87" Y="-2523.85" Z="93.92" />
+        <Hotspot X="-743" Y="-2656.82" Z="91.79" />
+        <Hotspot X="-754.18" Y="-2706.04" Z="92.29" />
+        <Hotspot X="-790.8" Y="-2628.3" Z="92.54" />
+        <Hotspot X="-804.23" Y="-2779.77" Z="93.74" />
+        <Hotspot X="-692.26" Y="-2923.54" Z="98.28" />
+        <Hotspot X="-758.95" Y="-2880.45" Z="91.81" />
+        <Hotspot X="-275.6839" Y="-2015.758" Z="95.59319" />
+        <Hotspot X="-217.4392" Y="-2115.872" Z="91.79398" />
+        <Hotspot X="-120.89" Y="-2079.875" Z="92.82838" />
+        <Hotspot X="-149.0495" Y="-2180.638" Z="92.00284" />
+        <Hotspot X="-53.51846" Y="-2103.148" Z="91.67598" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="846" Name="Revenge of Gann" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5017" CollectCount="6">
+      <CollectFrom>
+        <Mob Name="Bael'dun Soldier" Id="3376" />
+        <Mob Name="Bael'dun Rifleman" Id="3377" />
+        <Mob Name="Bael'dun Officer" Id="3378" />
+        <Mob Name="Lord Cyrik Blackforge" Id="6668" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-4064.79" Y="-2294.91" Z="124.12" />
+        <Hotspot X="-4074.72" Y="-2352.82" Z="120.6" />
+        <Hotspot X="-4055.49" Y="-2392.29" Z="126.77" />
+        <Hotspot X="-4111.86" Y="-2303.19" Z="127.07" />
+        <Hotspot X="-4182.04" Y="-2146.93" Z="69.51" />
+        <Hotspot X="-4076.54" Y="-2404.13" Z="128.13" />
+        <Hotspot X="-4103" Y="-2365.05" Z="128.59" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="5018" CollectCount="6">
+      <CollectFrom>
+        <Mob Name="Bael'dun Soldier" Id="3376" />
+        <Mob Name="Bael'dun Rifleman" Id="3377" />
+        <Mob Name="Bael'dun Officer" Id="3378" />
+        <Mob Name="Lord Cyrik Blackforge" Id="6668" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-4064.79" Y="-2294.91" Z="124.12" />
+        <Hotspot X="-4074.72" Y="-2352.82" Z="120.6" />
+        <Hotspot X="-4055.49" Y="-2392.29" Z="126.77" />
+        <Hotspot X="-4111.86" Y="-2303.19" Z="127.07" />
+        <Hotspot X="-4182.04" Y="-2146.93" Z="69.51" />
+        <Hotspot X="-4076.54" Y="-2404.13" Z="128.13" />
+        <Hotspot X="-4103" Y="-2365.05" Z="128.59" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="5019" CollectCount="6">
+      <CollectFrom>
+        <Mob Name="Bael'dun Soldier" Id="3376" />
+        <Mob Name="Bael'dun Rifleman" Id="3377" />
+        <Mob Name="Bael'dun Officer" Id="3378" />
+        <Mob Name="Lord Cyrik Blackforge" Id="6668" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-4064.79" Y="-2294.91" Z="124.12" />
+        <Hotspot X="-4074.72" Y="-2352.82" Z="120.6" />
+        <Hotspot X="-4055.49" Y="-2392.29" Z="126.77" />
+        <Hotspot X="-4111.86" Y="-2303.19" Z="127.07" />
+        <Hotspot X="-4182.04" Y="-2146.93" Z="69.51" />
+        <Hotspot X="-4076.54" Y="-2404.13" Z="128.13" />
+        <Hotspot X="-4103" Y="-2365.05" Z="128.59" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="848" Name="Fungal Spores" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5012" CollectCount="4">
+      <CollectFrom>
+        <GameObject Name="Laden Mushroom" Id="3640" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1381.16" Y="-2983.04" Z="93.05" />
+        <Hotspot X="-1322.77" Y="-3026.72" Z="87.51" />
+        <Hotspot X="-1320.96" Y="-2790.33" Z="92.85" />
+        <Hotspot X="-1303.2" Y="-2977.65" Z="86.99" />
+        <Hotspot X="-1300.76" Y="-3066.81" Z="87.32" />
+        <Hotspot X="-1219.84" Y="-2115.2" Z="92.54" />
+        <Hotspot X="-1208.5" Y="-3000.19" Z="87.49" />
+        <Hotspot X="-1150.61" Y="-2022.81" Z="92.36" />
+        <Hotspot X="-1025.769" Y="-2014.37" Z="75.40054" />
+        <Hotspot X="-970.3834" Y="-2083.656" Z="81.05458" />
+        <Hotspot X="-1116.003" Y="-2170.166" Z="80.74375" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="849" Name="Revenge of Gann" HardcoreMap="1">
+    <Objective Type="UseObject" ObjectId="3644" UseCount="1">
+      <Hotspots>
+        <Hotspot X="-4173" Y="-2137.15" Z="84.56" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="850" Name="Kolkar Leaders" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5022" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Barak Kodobane" Id="3394" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="23.49" Y="-1714.62" Z="101.47" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="855" Name="Centaur Bracers" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5030" CollectCount="15">
+      <CollectFrom>
+        <Mob Name="Kolkar Wrangler" Id="3272" />
+        <Mob Name="Kolkar Stormer" Id="3273" />
+        <Mob Name="Kolkar Pack Runner" Id="3274" />
+        <Mob Name="Kolkar Marauder" Id="3275" />
+        <Mob Name="Barak Kodobane" Id="3394" />
+        <Mob Name="Hezrul Bloodmark" Id="3396" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-128.42" Y="-2008.23" Z="91.79" />
+        <Hotspot X="-102.52" Y="-2007.51" Z="91.92" />
+        <Hotspot X="-177.93" Y="-1782.57" Z="92.05" />
+        <Hotspot X="-155.83" Y="-1798.37" Z="91.79" />
+        <Hotspot X="-29.27" Y="-1910.06" Z="93.72" />
+        <Hotspot X="-20.2" Y="-1985.3" Z="93.75" />
+        <Hotspot X="-216.69" Y="-1657.72" Z="91.79" />
+        <Hotspot X="-183.57" Y="-1652.11" Z="92.43" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="858" Name="Ignition" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5050" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Supervisor Lugwizzle" Id="3445" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="1032.8" Y="-3078.84" Z="105.1" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="861" Name="The Hunter's Way" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5203" CollectCount="4">
+      <CollectFrom>
+        <Mob Name="Flatland Prowler" Id="3566" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1417.44" Y="-263.69" Z="-7.53" />
+        <Hotspot X="-1166.57" Y="-223.6" Z="33.14" />
+        <Hotspot X="-1219.37" Y="-326.23" Z="-13.12" />
+        <Hotspot X="-1107.22" Y="-153.45" Z="57.49" />
+        <Hotspot X="-1259.92" Y="-407.12" Z="-39.76" />
+        <Hotspot X="-1134.02" Y="-383.78" Z="-16.49" />
+        <Hotspot X="-1152.27" Y="-434.48" Z="-32.61" />
+        <Hotspot X="-940.7" Y="-131.23" Z="14.82" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="865" Name="Raptor Horns" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5055" CollectCount="5">
+      <CollectFrom>
+        <Mob Name="Sunscale Scytheclaw" Id="3256" />
+        <Mob Name="Takk the Leaper" Id="5842" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-687.58" Y="-3581.92" Z="92.09" />
+        <Hotspot X="-641.95" Y="-3533.28" Z="92.38" />
+        <Hotspot X="-552.58" Y="-3555.74" Z="92.41" />
+        <Hotspot X="-557.78" Y="-3470.92" Z="93.01" />
+        <Hotspot X="-483.26" Y="-3587.02" Z="93.28" />
+        <Hotspot X="-446.16" Y="-3486.61" Z="94.83" />
+        <Hotspot X="-1589.08" Y="-3122.09" Z="91.79" />
+        <Hotspot X="-1792.62" Y="-3491.54" Z="92.41" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="867" Name="Harpy Raiders" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5064" CollectCount="8">
+      <CollectFrom>
+        <Mob Name="Witchwing Harpy" Id="3276" />
+        <Mob Name="Witchwing Roguefeather" Id="3277" />
+        <Mob Name="Witchwing Slayer" Id="3278" />
+        <Mob Name="Witchwing Ambusher" Id="3279" />
+        <Mob Name="Witchwing Windcaller" Id="3280" />
+        <Mob Name="Serena Bloodfeather" Id="3452" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="324.74" Y="-1611.91" Z="91.92" />
+        <Hotspot X="357.54" Y="-1615.02" Z="92.67" />
+        <Hotspot X="341.9" Y="-1568.48" Z="92.08" />
+        <Hotspot X="281.9" Y="-1545.01" Z="91.79" />
+        <Hotspot X="293.89" Y="-1460.44" Z="91.79" />
+        <Hotspot X="384.33" Y="-1518.23" Z="91.79" />
+        <Hotspot X="356.65" Y="-1461.35" Z="91.98" />
+        <Hotspot X="323.63" Y="-1434.83" Z="91.79" />
+        <Hotspot X="347.8009" Y="-1551.103" Z="92.00584" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="868" Name="Egg Hunt" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5058" CollectCount="12">
+      <CollectFrom>
+        <GameObject Name="Silithid Mound" Id="3685" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-3124.32" Y="-2295.95" Z="94.25" />
+        <Hotspot X="-3076.52" Y="-1931.35" Z="95.55" />
+        <Hotspot X="-3141.13" Y="-2169.82" Z="93.79" />
+        <Hotspot X="-3180" Y="-2250.84" Z="94.78" />
+        <Hotspot X="-3128.74" Y="-1789.37" Z="95.99" />
+        <Hotspot X="-3109.19" Y="-1722.2" Z="95.67" />
+        <Hotspot X="-3108.38" Y="-1696.72" Z="94.98" />
+        <Hotspot X="-3219.58" Y="-1856.5" Z="94.4" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="869" Name="Raptor Thieves" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5062" CollectCount="12">
+      <CollectFrom>
+        <Mob Name="Sunscale Lashtail" Id="3254" />
+        <Mob Name="Sunscale Screecher" Id="3255" />
+        <Mob Name="Sunscale Scytheclaw" Id="3256" />
+        <Mob Name="Takk the Leaper" Id="5842" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-619.68" Y="-2740.68" Z="92.48" />
+        <Hotspot X="-711.66" Y="-2782.88" Z="91.98" />
+        <Hotspot X="-813.28" Y="-2661.67" Z="94.06" />
+        <Hotspot X="-815.87" Y="-2820.78" Z="93.03" />
+        <Hotspot X="-809.7" Y="-2908.24" Z="92.23" />
+        <Hotspot X="-654.99" Y="-3051.04" Z="91.92" />
+        <Hotspot X="-752.52" Y="-3093.05" Z="92.04" />
+        <Hotspot X="-1034.88" Y="-2427.46" Z="93.61" />
+        <Hotspot X="66.13612" Y="-2594.43" Z="92.02794" />
+        <Hotspot X="10.3997" Y="-2316.44" Z="91.9344" />
+        <Hotspot X="-144.6481" Y="-2224.603" Z="91.7253" />
+        <Hotspot X="-434.6674" Y="-2002.301" Z="92.37484" />
+        <Hotspot X="-646.5063" Y="-1911.329" Z="92.80239" />
+        <Hotspot X="-729.0497" Y="-1851.194" Z="93.51096" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="871" Name="Disrupt the Attacks" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="3267" KillCount="8">
+      <Hotspots>
+        <Hotspot X="-43.21" Y="-2813.28" Z="92.99" />
+        <Hotspot X="-148.08" Y="-2846.17" Z="95.06" />
+        <Hotspot X="-120.77" Y="-2820.86" Z="91.79" />
+        <Hotspot X="-189.59" Y="-3033.26" Z="91.79" />
+        <Hotspot X="-188.73" Y="-3027.56" Z="91.79" />
+        <Hotspot X="-112.6152" Y="-2851.318" Z="92.14021" />
+        <Hotspot X="-205.4837" Y="-2966.49" Z="91.66678" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="3268" KillCount="8">
+      <Hotspots>
+        <Hotspot X="-111.91" Y="-2855.58" Z="92.42" />
+        <Hotspot X="-186.69" Y="-3022.39" Z="91.79" />
+        <Hotspot X="-207.32" Y="-3030.23" Z="91.79" />
+        <Hotspot X="-183.96" Y="-2961.07" Z="91.92" />
+        <Hotspot X="-218.7" Y="-2922.1" Z="91.79" />
+        <Hotspot X="-112.6152" Y="-2851.318" Z="92.14021" />
+        <Hotspot X="-205.4837" Y="-2966.49" Z="91.66678" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="3265" KillCount="3">
+      <Hotspots>
+        <Hotspot X="-174.85" Y="-3375.98" Z="93.17" />
+        <Hotspot X="-96.41" Y="-2824.85" Z="91.99" />
+        <Hotspot X="-23.09" Y="-3266.17" Z="92.18" />
+        <Hotspot X="16.35" Y="-3237.44" Z="94.29" />
+        <Hotspot X="-116.46" Y="-2960.58" Z="91.79" />
+        <Hotspot X="-112.6152" Y="-2851.318" Z="92.14021" />
+        <Hotspot X="-205.4837" Y="-2966.49" Z="91.66678" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="872" Name="The Disruption Ends" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="3269" KillCount="8">
+      <Hotspots>
+        <Hotspot X="-94.91" Y="-3139.13" Z="91.97" />
+        <Hotspot X="-37.57" Y="-3162.48" Z="92.87" />
+        <Hotspot X="-115.32" Y="-3200.88" Z="93.61" />
+        <Hotspot X="-27.43" Y="-3345.31" Z="92.99" />
+        <Hotspot X="-67.34" Y="-3377.96" Z="92.68" />
+        <Hotspot X="-8.21" Y="-3385.27" Z="89.91" />
+        <Hotspot X="-46.9" Y="-3400.8" Z="91.75" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="3266" KillCount="8">
+      <Hotspots>
+        <Hotspot X="-47.43" Y="-3122.76" Z="91.79" />
+        <Hotspot X="-96.62" Y="-3172.88" Z="92.35" />
+        <Hotspot X="-85.02" Y="-3210.49" Z="92.17" />
+        <Hotspot X="-185.81" Y="-3284.44" Z="91.79" />
+        <Hotspot X="-55.6" Y="-3256.06" Z="91.71" />
+        <Hotspot X="-210.93" Y="-3343.08" Z="92.42" />
+        <Hotspot X="-159.56" Y="-3325.61" Z="92.92" />
+        <Hotspot X="-233.24" Y="-3384.55" Z="94.29" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="5063" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Kreenig Snarlsnout" Id="3438" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-214.25" Y="-3307.53" Z="91.79" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="875" Name="Harpy Lieutenants" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5065" CollectCount="6">
+      <CollectFrom>
+        <Mob Name="Witchwing Slayer" Id="3278" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="477.77" Y="-1396.47" Z="92.54" />
+        <Hotspot X="544.62" Y="-1438.61" Z="92.15" />
+        <Hotspot X="451.58" Y="-1347.85" Z="96.05" />
+        <Hotspot X="513.14" Y="-1389.34" Z="91.79" />
+        <Hotspot X="424.44" Y="-1294.37" Z="92.48" />
+        <Hotspot X="569.27" Y="-1420.7" Z="93.1" />
+        <Hotspot X="457.03" Y="-1290.02" Z="93.17" />
+        <Hotspot X="601.93" Y="-1377.9" Z="94.23" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="876" Name="Serena Bloodfeather" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5067" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Serena Bloodfeather" Id="3452" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="790.37" Y="-1345.77" Z="90.62" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="877" Name="The Stagnant Oasis" HardcoreMap="1">
+    <Objective Type="UseObject" ObjectId="3737" UseCount="1">
+      <Hotspots>
+        <Hotspot X="-1275.51" Y="-3012.4" Z="71.24" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="878" Name="Tribes at War" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="3260" KillCount="6">
+      <Hotspots>
+        <Hotspot X="-2263.41" Y="-2550.52" Z="92.42" />
+        <Hotspot X="-2277.2" Y="-2589.69" Z="91.79" />
+        <Hotspot X="-2296.29" Y="-2569.55" Z="93.67" />
+        <Hotspot X="-1954.31" Y="-2212.75" Z="96.34" />
+        <Hotspot X="-2049.5" Y="-1916.53" Z="93.58" />
+        <Hotspot X="-2077.226" Y="-1920.682" Z="95.04123" />
+        <Hotspot X="-1908.294" Y="-1790.624" Z="93.19952" />
+        <Hotspot X="-1661.47" Y="-1761.42" Z="91.66635" />
+        <Hotspot X="-2247.084" Y="-2579.224" Z="93.45771" />
+        <Hotspot X="-1973.211" Y="-2747.784" Z="91.67559" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="3261" KillCount="12">
+      <Hotspots>
+        <Hotspot X="-2227.25" Y="-2517.27" Z="92.73" />
+        <Hotspot X="-2212.22" Y="-2586.17" Z="95.32" />
+        <Hotspot X="-2284.99" Y="-2618.69" Z="92.04" />
+        <Hotspot X="-2252.24" Y="-2613.91" Z="92.3" />
+        <Hotspot X="-2289.02" Y="-2487.29" Z="99.17" />
+        <Hotspot X="-2077.226" Y="-1920.682" Z="95.04123" />
+        <Hotspot X="-1908.294" Y="-1790.624" Z="93.19952" />
+        <Hotspot X="-1661.47" Y="-1761.42" Z="91.66635" />
+        <Hotspot X="-2247.084" Y="-2579.224" Z="93.45771" />
+        <Hotspot X="-1973.211" Y="-2747.784" Z="91.67559" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="3263" KillCount="12">
+      <Hotspots>
+        <Hotspot X="-2247.12" Y="-2520.8" Z="94.29" />
+        <Hotspot X="-2214.03" Y="-2549.75" Z="92.04" />
+        <Hotspot X="-2284.89" Y="-2643.75" Z="99.67" />
+        <Hotspot X="-2301.18" Y="-2597.37" Z="93.55" />
+        <Hotspot X="-2270.38" Y="-2529.26" Z="91.87" />
+        <Hotspot X="-2077.226" Y="-1920.682" Z="95.04123" />
+        <Hotspot X="-1908.294" Y="-1790.624" Z="93.19952" />
+        <Hotspot X="-1661.47" Y="-1761.42" Z="91.66635" />
+        <Hotspot X="-2247.084" Y="-2579.224" Z="93.45771" />
+        <Hotspot X="-1973.211" Y="-2747.784" Z="91.67559" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="879" Name="Betrayal from Within" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5072" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Lok Orcbane" Id="3435" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-3829.2" Y="-1445.56" Z="134.16" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="5073" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Nak" Id="3434" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-4001.8" Y="-1816.72" Z="92.51" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="5074" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Kuz" Id="3436" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-3814.72" Y="-1955.13" Z="94.03" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="880" Name="Altered Beings" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5098" CollectCount="8">
+      <CollectFrom>
+        <Mob Name="Oasis Snapjaw" Id="3461" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1094.28" Y="-2234.03" Z="74.7" />
+        <Hotspot X="-1052.88" Y="-2203.54" Z="82.32" />
+        <Hotspot X="-1130.84" Y="-2252.62" Z="80.46" />
+        <Hotspot X="-1190.59" Y="-3013.13" Z="93.86" />
+        <Hotspot X="-1087.14" Y="-2167.77" Z="65.69" />
+        <Hotspot X="-1237.62" Y="-2972.83" Z="84.93" />
+        <Hotspot X="-1067.21" Y="-2123.78" Z="63.79" />
+        <Hotspot X="-995.06" Y="-2055.07" Z="71.88" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="887" Name="Southsea Freebooters" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="3381" KillCount="12">
+      <Hotspots>
+        <Hotspot X="-1387.12" Y="-3820.48" Z="23.61" />
+        <Hotspot X="-1316.59" Y="-3819.8" Z="18.28" />
+        <Hotspot X="-1779.11" Y="-3746.11" Z="6.99" />
+        <Hotspot X="-1719.14" Y="-3822.49" Z="12.24" />
+        <Hotspot X="-1742.9" Y="-3730.12" Z="13.76" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="3382" KillCount="6">
+      <Hotspots>
+        <Hotspot X="-1348.52" Y="-3848.37" Z="17.94" />
+        <Hotspot X="-1778.44" Y="-3724.77" Z="10.15" />
+        <Hotspot X="-1731.59" Y="-3715.31" Z="16.97" />
+        <Hotspot X="-1745.06" Y="-3755.27" Z="10.45" />
+        <Hotspot X="-1751.15" Y="-3732.45" Z="12.89" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="888" Name="Stolen Booty" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5077" CollectCount="1">
+      <CollectFrom>
+        <GameObject Name="Fragile - Do Not Drop" Id="3768" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1714.98" Y="-3819.97" Z="12.56" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="5076" CollectCount="1">
+      <CollectFrom>
+        <GameObject Name="Drizzlik's Emporium" Id="3767" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1740.47" Y="-3723.79" Z="14.55" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="891" Name="The Guns of Northwatch" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="3393" KillCount="1">
+      <Hotspots>
+        <Hotspot X="-2079.88" Y="-3644.3" Z="96.27" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="3455" KillCount="1">
+      <Hotspots>
+        <Hotspot X="-2093.53" Y="-3496.47" Z="130.08" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="3454" KillCount="1">
+      <Hotspots>
+        <Hotspot X="-2210" Y="-3778" Z="130.86" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="5078" CollectCount="10">
+      <CollectFrom>
+        <Mob Name="Theramore Marine" Id="3385" />
+        <Mob Name="Theramore Preserver" Id="3386" />
+        <Mob Name="Captain Fairmount" Id="3393" />
+        <Mob Name="Cannoneer Smythe" Id="3454" />
+        <Mob Name="Cannoneer Whessan" Id="3455" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1877.66" Y="-3660.91" Z="10.44" />
+        <Hotspot X="-1906.74" Y="-3597.09" Z="15.61" />
+        <Hotspot X="-1926.49" Y="-3685.22" Z="10.57" />
+        <Hotspot X="-1914.41" Y="-3498.09" Z="35.7" />
+        <Hotspot X="-1940.88" Y="-3538.09" Z="26.28" />
+        <Hotspot X="-1996.08" Y="-3678.35" Z="20.16" />
+        <Hotspot X="-1996.5" Y="-3597.42" Z="22.53" />
+        <Hotspot X="-2013.93" Y="-3628.09" Z="22.46" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="895" Name="WANTED: Baron Longshore" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5084" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Baron Longshore" Id="3467" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1571.79" Y="-3884.28" Z="16.22" />
+        <Hotspot X="-1723.34" Y="-3811.04" Z="11.9" />
+        <Hotspot X="-1751.48" Y="-3720.43" Z="14" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="896" Name="Miner's Fortune" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5097" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Venture Co. Enforcer" Id="3283" />
+        <Mob Name="Venture Co. Overseer" Id="3286" />
+        <Mob Name="Boss Copperplug" Id="9336" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="1239.84" Y="-3658.73" Z="92.74" />
+        <Hotspot X="1243.78" Y="-3593.05" Z="98.39" />
+        <Hotspot X="1270.37" Y="-3572.76" Z="91.78" />
+        <Hotspot X="1289.74" Y="-3659.55" Z="92.87" />
+        <Hotspot X="1293.51" Y="-3613.6" Z="91.78" />
+        <Hotspot X="1344.99" Y="-3647.98" Z="92.52" />
+        <Hotspot X="1352.71" Y="-3594.16" Z="92.14" />
+        <Hotspot X="1349.69" Y="-3487.39" Z="93.64" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="899" Name="Consumed by Hatred" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5085" CollectCount="60">
+      <CollectFrom>
+        <Mob Name="Bristleback Hunter" Id="3258" />
+        <Mob Name="Bristleback Water Seeker" Id="3260" />
+        <Mob Name="Bristleback Thornweaver" Id="3261" />
+        <Mob Name="Bristleback Geomancer" Id="3263" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-1593.29" Y="-1774.3" Z="93.26" />
+        <Hotspot X="-1902.65" Y="-2740.31" Z="93.18" />
+        <Hotspot X="-1554.33" Y="-1744.6" Z="93.42" />
+        <Hotspot X="-1410.76" Y="-1576.42" Z="94.53" />
+        <Hotspot X="-1636.45" Y="-1797.11" Z="92.1" />
+        <Hotspot X="-1929.43" Y="-2706.98" Z="92.96" />
+        <Hotspot X="-1621.42" Y="-1752.71" Z="92.49" />
+        <Hotspot X="-1541.19" Y="-1679.28" Z="91.79" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="900" Name="Samophlange" HardcoreMap="1">
+    <Objective Type="UseObject" ObjectId="4072" UseCount="1">
+      <Hotspots>
+        <Hotspot X="831.22" Y="-2679.75" Z="91.67" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="UseObject" ObjectId="61936" UseCount="1">
+      <Hotspots>
+        <Hotspot X="841.28" Y="-2686.75" Z="93.06" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="UseObject" ObjectId="61935" UseCount="1">
+      <Hotspots>
+        <Hotspot X="841.21" Y="-2676.38" Z="92.61" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="901" Name="Samophlange" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5089" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Tinkerer Sniggles" Id="3471" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="910.3" Y="-2731.76" Z="99.9" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="903" Name="Prowlers of the Barrens" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5096" CollectCount="7">
+      <CollectFrom>
+        <Mob Name="Savannah Prowler" Id="3425" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-851.94" Y="-3356.92" Z="91.79" />
+        <Hotspot X="-539.66" Y="-1890.55" Z="93.04" />
+        <Hotspot X="-712.65" Y="-3424.57" Z="91.79" />
+        <Hotspot X="-1042.86" Y="-3227.71" Z="91.79" />
+        <Hotspot X="-509.33" Y="-1855.78" Z="91.79" />
+        <Hotspot X="-601.5" Y="-1834.05" Z="91.96" />
+        <Hotspot X="-775.09" Y="-1792.61" Z="91.79" />
+        <Hotspot X="-1142.66" Y="-3314.15" Z="91.92" />
+        <Hotspot X="-950.8229" Y="-1808.868" Z="91.66806" />
+        <Hotspot X="-627.7587" Y="-1702.992" Z="91.68762" />
+        <Hotspot X="-330.2502" Y="-1668.665" Z="94.15674" />
+        <Hotspot X="-196.8676" Y="-1536.936" Z="91.69933" />
+        <Hotspot X="67.9893" Y="-1508.81" Z="91.68586" />
+        <Hotspot X="191.573" Y="-1535.1" Z="91.66592" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="905" Name="The Angry Scytheclaws" HardcoreMap="1">
+    <Objective Type="UseObject" ObjectId="6907" UseCount="1">
+      <Hotspots>
+        <Hotspot X="-1502.47" Y="-2707.26" Z="92.81" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="UseObject" ObjectId="6908" UseCount="1">
+      <Hotspots>
+        <Hotspot X="-1527.43" Y="-2648.48" Z="92.11" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="UseObject" ObjectId="6906" UseCount="1">
+      <Hotspots>
+        <Hotspot X="-1533.44" Y="-2692.78" Z="91.29" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="907" Name="Enraged Thunder Lizards" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5143" CollectCount="3">
+      <CollectFrom>
+        <Mob Name="Stormhide" Id="3238" />
+        <Mob Name="Thunderhead" Id="3239" />
+        <Mob Name="Stormsnout" Id="3240" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2484.63" Y="-1816.18" Z="93.79" />
+        <Hotspot X="-2523.04" Y="-1850.07" Z="92.31" />
+        <Hotspot X="-2243.73" Y="-2015.75" Z="92.6" />
+        <Hotspot X="-2189.77" Y="-1969.87" Z="92.38" />
+        <Hotspot X="-2474.78" Y="-1738.54" Z="92.06" />
+        <Hotspot X="-2590.95" Y="-1802.97" Z="93.42" />
+        <Hotspot X="-2150.91" Y="-1988.58" Z="92.67" />
+        <Hotspot X="-2568.47" Y="-2083.56" Z="91.79" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="913" Name="Cry of the Thunderhawk" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5164" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Thunderhawk Hatchling" Id="3247" />
+        <Mob Name="Greater Thunderhawk" Id="3249" />
+        <Mob Name="Thunderhawk Cloudscraper" Id="3424" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2542.13" Y="-2108.51" Z="91.79" />
+        <Hotspot X="-2647.46" Y="-1913.86" Z="97.3" />
+        <Hotspot X="-2444.34" Y="-2254.62" Z="95.15" />
+        <Hotspot X="-2217.3" Y="-2296.27" Z="95.28" />
+        <Hotspot X="-1978.49" Y="-1849.23" Z="91.79" />
+        <Hotspot X="-1951.76" Y="-1987" Z="92.02" />
+        <Hotspot X="-2597.64" Y="-2323.55" Z="92.17" />
+        <Hotspot X="-2912.17" Y="-1990.71" Z="92.89" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="1062" Name="Goblin Invaders" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="3989" KillCount="15">
+      <Hotspots>
+        <Hotspot X="1349.5" Y="80.67" Z="11.89" />
+        <Hotspot X="1115.52" Y="119.32" Z="0.03" />
+        <Hotspot X="1117.85" Y="147.47" Z="1.72" />
+        <Hotspot X="1146.53" Y="139.36" Z="-2.11" />
+        <Hotspot X="1045.58" Y="112.17" Z="16" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="1068" Name="Shredding Machines" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="4074" KillCount="1">
+      <Hotspots>
+        <Hotspot X="1222.28" Y="199.11" Z="5.53" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="4073" KillCount="1">
+      <Hotspots>
+        <Hotspot X="1406.56" Y="113.61" Z="16.26" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="1069" Name="Deepmoss Spider Eggs" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5570" CollectCount="15">
+      <CollectFrom>
+        <GameObject Name="Deepmoss Eggs" Id="19541" />
+        <GameObject Name="Deepmoss Eggs" Id="19542" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="1139.26" Y="-545.7" Z="7.49" />
+        <Hotspot X="1257.89" Y="-615.09" Z="24.67" />
+        <Hotspot X="1205.69" Y="-536.3" Z="7.69" />
+        <Hotspot X="1241.14" Y="-480.33" Z="12.39" />
+        <Hotspot X="1444.76" Y="-551.36" Z="47.72" />
+        <Hotspot X="1498.51" Y="-566.27" Z="61.44" />
+        <Hotspot X="1495.26" Y="-482.56" Z="38.56" />
+        <Hotspot X="1525.06" Y="-389.07" Z="32.09" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="1104" Name="Salt Flat Venom" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5794" CollectCount="6">
+      <CollectFrom>
+        <Mob Name="Scorpid Terror" Id="4139" />
+        <Mob Name="Scorpid Reaver" Id="4140" />
+        <Mob Name="Vile Sting" Id="5937" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-6305.4" Y="-4074.59" Z="-58.62" />
+        <Hotspot X="-6115.87" Y="-4088.83" Z="-58.62" />
+        <Hotspot X="-6346.55" Y="-3647.94" Z="-58.62" />
+        <Hotspot X="-5981.6" Y="-3949.51" Z="-58.62" />
+        <Hotspot X="-5945.38" Y="-3880.24" Z="-58.77" />
+        <Hotspot X="-5952.62" Y="-3819.6" Z="-59.67" />
+        <Hotspot X="-6023.57" Y="-3675.63" Z="-58.65" />
+        <Hotspot X="-6113.07" Y="-3590.84" Z="-58.62" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="1105" Name="Hardened Shells" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5795" CollectCount="9">
+      <CollectFrom>
+        <Mob Name="Sparkleshell Tortoise" Id="4142" />
+        <Mob Name="Sparkleshell Snapper" Id="4143" />
+        <Mob Name="Sparkleshell Borer" Id="4144" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-6082.45" Y="-3875.72" Z="-59.84" />
+        <Hotspot X="-6045.45" Y="-3829.71" Z="-58.63" />
+        <Hotspot X="-6153.82" Y="-4115.98" Z="-58.62" />
+        <Hotspot X="-5973.26" Y="-3818.85" Z="-58.64" />
+        <Hotspot X="-6481.04" Y="-3948.41" Z="-58.62" />
+        <Hotspot X="-6278.25" Y="-3605.53" Z="-58.62" />
+        <Hotspot X="-6461.9" Y="-4048.86" Z="-58.75" />
+        <Hotspot X="-6020.12" Y="-4082.64" Z="-58.62" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="1110" Name="Rocket Car Parts" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5798" CollectCount="30">
+      <CollectFrom>
+        <GameObject Name="Rocket Car Rubble" Id="19868" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-6179.37" Y="-4264.89" Z="-58.75" />
+        <Hotspot X="-6165.32" Y="-4317.76" Z="-58.75" />
+        <Hotspot X="-6151" Y="-4225" Z="-58.75" />
+        <Hotspot X="-6055.15" Y="-4286.29" Z="-58.75" />
+        <Hotspot X="-5917.3" Y="-4343.04" Z="-58.75" />
+        <Hotspot X="-5761.22" Y="-3496.09" Z="-57.79" />
+        <Hotspot X="-5700.76" Y="-3933.39" Z="-60.15" />
+        <Hotspot X="-5640.92" Y="-3576.67" Z="-58.75" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="1131" Name="Steelsnap" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5837" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Steelsnap" Id="4548" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-4547.17" Y="-1216.3" Z="-56.18" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="1176" Name="Load Lightening" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5848" CollectCount="10">
+      <CollectFrom>
+        <Mob Name="Salt Flats Scavenger" Id="4154" />
+        <Mob Name="Salt Flats Vulture" Id="4158" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-6041.31" Y="-4138.35" Z="-58.62" />
+        <Hotspot X="-6602.18" Y="-3865.56" Z="-58.75" />
+        <Hotspot X="-5876.89" Y="-4290.93" Z="-58.62" />
+        <Hotspot X="-5905.13" Y="-4315.64" Z="-58.62" />
+        <Hotspot X="-5711.22" Y="-3984.47" Z="-58.69" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="1197" Name="The Sacred Flame" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5869" CollectCount="1">
+      <CollectFrom>
+        <GameObject Name="Ancient Brazier" Id="20807" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-4889.76" Y="-2281.96" Z="-70.51" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="3281" Name="Stolen Silver" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5061" CollectCount="1">
+      <CollectFrom>
+        <GameObject Name="Stolen Silver" Id="147557" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2027.09" Y="-3258" Z="92.09" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="3376" Name="Break Sharptusk!" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="10459" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Chief Sharptusk Thornmantle" Id="8554" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2932.87" Y="-1276.25" Z="72.29" />
+        <Hotspot X="-2932.87" Y="-1276.25" Z="72.20458" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="4767" Name="Wind Rider" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="12356" CollectCount="10">
+      <CollectFrom>
+        <GameObject Name="Highperch Wyvern Egg" Id="175384" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-5206.03" Y="-1206.55" Z="46.63" />
+        <Hotspot X="-5189.21" Y="-1226.36" Z="48.37" />
+        <Hotspot X="-5163.12" Y="-1188.2" Z="49.34" />
+        <Hotspot X="-5062.78" Y="-985.97" Z="-5.02" />
+        <Hotspot X="-5046.78" Y="-899.41" Z="-3.27" />
+        <Hotspot X="-5026.37" Y="-969.51" Z="-5.53" />
+        <Hotspot X="-4979.82" Y="-922.37" Z="-5.07" />
+        <Hotspot X="-4941.67" Y="-932.74" Z="-5.71" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="4821" Name="Alien Egg" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="12467" CollectCount="1">
+      <CollectFrom>
+        <GameObject Name="Alien Egg" Id="175565" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-5587.25" Y="-2736.15" Z="-46.61" />
+        <Hotspot X="-5444.84" Y="-2912.98" Z="-52.01" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="4841" Name="Pacify the Centaur" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="4094" KillCount="12">
+      <Hotspots>
+        <Hotspot X="-5153.6" Y="-2350.5" Z="-43.13" />
+        <Hotspot X="-5224.01" Y="-2453.87" Z="-47.27" />
+        <Hotspot X="-5251.34" Y="-2438.9" Z="-40.9" />
+        <Hotspot X="-5195.38" Y="-2512.04" Z="-49.31" />
+        <Hotspot X="-5148.56" Y="-2454.34" Z="-52.46" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="4093" KillCount="10">
+      <Hotspots>
+        <Hotspot X="-5077.25" Y="-2188.16" Z="-54.64" />
+        <Hotspot X="-5083.17" Y="-2147.17" Z="-45.58" />
+        <Hotspot X="-5159.4" Y="-2373.53" Z="-42.29" />
+        <Hotspot X="-5160.67" Y="-2415.56" Z="-49.79" />
+        <Hotspot X="-5245.87" Y="-2569.35" Z="-39.55" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="4096" KillCount="6">
+      <Hotspots>
+        <Hotspot X="-5114.85" Y="-2318.79" Z="-55.26" />
+        <Hotspot X="-5166.09" Y="-2411.54" Z="-49.29" />
+        <Hotspot X="-5181.13" Y="-2389.29" Z="-40.05" />
+        <Hotspot X="-5198.83" Y="-2419.43" Z="-37.91" />
+        <Hotspot X="-5147.26" Y="-2385.28" Z="-51.02" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="5041" Name="Supplies for the Crossroads" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="12708" CollectCount="1">
+      <CollectFrom>
+        <GameObject Name="Crossroads' Supply Crates" Id="175708" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-221.53" Y="-3299.94" Z="91.67" />
+        <Hotspot X="-64.9" Y="-3394.91" Z="92.03" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="5052" Name="Blood Shards of Agamaggan" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="5075" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Bristleback Hunter" Id="3258" />
+        <Mob Name="Bristleback Water Seeker" Id="3260" />
+        <Mob Name="Bristleback Thornweaver" Id="3261" />
+        <Mob Name="Bristleback Geomancer" Id="3263" />
+        <Mob Name="Razormane Defender" Id="3266" />
+        <Mob Name="Witchwing Windcaller" Id="3280" />
+        <GameObject Name="Copper Vein" Id="3763" />
+        <GameObject Name="Tin Vein" Id="3764" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2102.62" Y="-1944.51" Z="94.64" />
+        <Hotspot X="-2139.92" Y="-1740.89" Z="91.79" />
+        <Hotspot X="-2101.28" Y="-1787.87" Z="91.83" />
+        <Hotspot X="-2078.47" Y="-1988.51" Z="92.38" />
+        <Hotspot X="-2104.32" Y="-1730.08" Z="91.83" />
+        <Hotspot X="-2037.87" Y="-1929.13" Z="93.18" />
+        <Hotspot X="-2030.54" Y="-1969.05" Z="91.9" />
+        <Hotspot X="-2045.77" Y="-2010.94" Z="93.04" />
+        <Hotspot X="-2636.49" Y="-1761.06" Z="105.16" />
+        <Hotspot X="-2215.77" Y="-1631.75" Z="105.66" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="5062" Name="Sacred Fire" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="12732" CollectCount="10">
+      <CollectFrom>
+        <GameObject Name="Incendia Agave" Id="175928" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-5103.84" Y="-2043.13" Z="-42.64" />
+        <Hotspot X="-5086.39" Y="-2095.23" Z="-41.66" />
+        <Hotspot X="-5063.93" Y="-2019.54" Z="-48.03" />
+        <Hotspot X="-4940.91" Y="-1971.22" Z="-45.15" />
+        <Hotspot X="-4930.69" Y="-1901.59" Z="-43.54" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="5064" Name="Grimtotem Spying" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="12765" CollectCount="1">
+      <CollectFrom>
+        <GameObject Name="Document Chest #1" Id="176344" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-4922.24" Y="-1831.89" Z="80.82" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="12766" CollectCount="1">
+      <CollectFrom>
+        <GameObject Name="Document Chest #2" Id="190483" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-5139.71" Y="-1918.91" Z="89.19" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="12768" CollectCount="1">
+      <CollectFrom>
+        <GameObject Name="Document Chest #3" Id="190484" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-5184.79" Y="-2164.45" Z="94.63" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="5147" Name="Wanted - Arnak Grimtotem" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="12884" CollectCount="1">
+      <CollectFrom>
+        <Mob Name="Arnak Grimtotem" Id="10896" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-4754.08" Y="-2108.98" Z="83.34" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="6548" Name="Avenge My Village" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="11910" KillCount="8">
+      <Hotspots>
+        <Hotspot X="-36.54" Y="-475.94" Z="-43.29" />
+        <Hotspot X="-35.02" Y="-571.4" Z="-42.6" />
+        <Hotspot X="-6.88" Y="-703.12" Z="-19.01" />
+        <Hotspot X="72.88" Y="-735.99" Z="-20.67" />
+        <Hotspot X="58.57" Y="-730.39" Z="-20.78" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="11911" KillCount="6">
+      <Hotspots>
+        <Hotspot X="32.75" Y="-641.27" Z="-27.63" />
+        <Hotspot X="15.74" Y="-687.73" Z="-19.01" />
+        <Hotspot X="5.32" Y="-697.77" Z="-19.05" />
+        <Hotspot X="1.77" Y="-685.15" Z="-19.07" />
+        <Hotspot X="-170.82" Y="-664.65" Z="1.26" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <Quest Id="6629" Name="Kill Grundig Darkcloud" HardcoreMap="1">
+    <Objective Type="KillMob" MobId="11858" KillCount="1">
+      <Hotspots>
+        <Hotspot X="112.52" Y="-350.56" Z="4.5" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="KillMob" MobId="11912" KillCount="6">
+      <Hotspots>
+        <Hotspot X="90.7" Y="-261.47" Z="5.22" />
+        <Hotspot X="106.82" Y="-329.65" Z="3.2" />
+        <Hotspot X="106.61" Y="-254.9" Z="6.02" />
+        <Hotspot X="114.14" Y="-272.45" Z="5.29" />
+        <Hotspot X="101.95" Y="-241.2" Z="6.65" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <QuestOrder HardcoreCatalog="true">
+    <PickUp QuestId="743" QuestName="Dangers of the Windfury" GiverId="2985" GiverType="Npc" X="-2397.07" Y="-384.831" Z="-2.277695" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="5" HardcoreMinLevel="6" HardcorePickupOrder="30" HardcoreWorkOrder="69" />
+    <Objective QuestId="743" QuestName="Dangers of the Windfury" Type="CollectItem" ItemId="4751" CollectCount="8" />
+    <TurnIn QuestId="743" QuestName="Dangers of the Windfury" TurnInId="2985" TurnInType="Npc" X="-2397.07" Y="-384.831" Z="-2.277695" />
+    <PickUp QuestId="744" QuestName="Preparation for Ceremony" GiverId="2987" GiverType="Npc" X="-1264.42" Y="123.301" Z="131.731" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="7" HardcoreMinLevel="9" />
+    <Objective QuestId="744" QuestName="Preparation for Ceremony" Type="CollectItem" ItemId="4752" CollectCount="6" />
+    <Objective QuestId="744" QuestName="Preparation for Ceremony" Type="CollectItem" ItemId="4753" CollectCount="6" />
+    <TurnIn QuestId="744" QuestName="Preparation for Ceremony" TurnInId="2987" TurnInType="Npc" X="-1264.42" Y="123.301" Z="131.731" />
+    <PickUp QuestId="745" QuestName="Sharing the Land" GiverId="2993" GiverType="Npc" X="-2333.54" Y="-393.073" Z="-8.012512" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcoreMinLevel="4" HardcorePickupOrder="32" HardcoreWorkOrder="44" />
+    <Objective QuestId="745" QuestName="Sharing the Land" Type="KillMob" MobId="2949" KillCount="10" />
+    <Objective QuestId="745" QuestName="Sharing the Land" Type="KillMob" MobId="2950" KillCount="8" />
+    <Objective QuestId="745" QuestName="Sharing the Land" Type="KillMob" MobId="2951" KillCount="5" />
+    <TurnIn QuestId="745" QuestName="Sharing the Land" TurnInId="2993" TurnInType="Npc" X="-2333.54" Y="-393.073" Z="-8.012512" />
+    <PickUp QuestId="746" QuestName="Dwarven Digging" GiverId="2993" GiverType="Npc" X="-2333.54" Y="-393.073" Z="-7.92932" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="6" HardcoreMinLevel="6" />
+    <Objective QuestId="746" QuestName="Dwarven Digging" Type="CollectItem" ItemId="4703" CollectCount="5" />
+    <TurnIn QuestId="746" QuestName="Dwarven Digging" TurnInId="2993" TurnInType="Npc" X="-2333.54" Y="-393.073" Z="-7.92932" />
+    <PickUp QuestId="747" QuestName="The Hunt Begins" GiverId="2980" GiverType="Npc" X="-2912.7" Y="-257.54" Z="52.94093" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcoreMinLevel="1" HardcorePickupOrder="2" HardcoreWorkOrder="4" />
+    <Objective QuestId="747" QuestName="The Hunt Begins" Type="CollectItem" ItemId="4739" CollectCount="7" />
+    <Objective QuestId="747" QuestName="The Hunt Begins" Type="CollectItem" ItemId="4740" CollectCount="7" />
+    <TurnIn QuestId="747" QuestName="The Hunt Begins" TurnInId="2980" TurnInType="Npc" X="-2912.7" Y="-257.54" Z="52.94093" />
+    <PickUp QuestId="748" QuestName="Poison Water" GiverId="2948" GiverType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="4" HardcoreMinLevel="4" HardcorePickupOrder="34" HardcoreWorkOrder="40" />
+    <Objective QuestId="748" QuestName="Poison Water" Type="CollectItem" ItemId="4758" CollectCount="6" />
+    <Objective QuestId="748" QuestName="Poison Water" Type="CollectItem" ItemId="4759" CollectCount="4" />
+    <TurnIn QuestId="748" QuestName="Poison Water" TurnInId="2948" TurnInType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" />
+    <PickUp QuestId="749" QuestName="The Ravaged Caravan" GiverId="2988" GiverType="Npc" X="-2369.55" Y="-890.678" Z="-9.423621" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="5" HardcoreMinLevel="6" HardcorePickupOrder="64" />
+    <TurnIn QuestId="749" QuestName="The Ravaged Caravan" TurnInId="2908" TurnInType="Object" X="-1922.88" Y="-712.922" Z="3.69172" />
+    <PickUp QuestId="750" QuestName="The Hunt Continues" GiverId="2980" GiverType="Npc" X="-2912.7" Y="-257.54" Z="52.94093" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcorePrevious="747" HardcoreMinLevel="1" HardcorePickupOrder="7" HardcoreWorkOrder="13" />
+    <Objective QuestId="750" QuestName="The Hunt Continues" Type="CollectItem" ItemId="4742" CollectCount="10" />
+    <TurnIn QuestId="750" QuestName="The Hunt Continues" TurnInId="2980" TurnInType="Npc" X="-2912.7" Y="-257.54" Z="52.94093" />
+    <PickUp QuestId="751" QuestName="The Ravaged Caravan" GiverId="2908" GiverType="Object" X="-1922.88" Y="-712.922" Z="3.69172" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="5" HardcorePrevious="749" HardcoreMinLevel="6" HardcorePickupOrder="66" />
+    <Objective QuestId="751" QuestName="The Ravaged Caravan" Type="CollectItem" ItemId="4834" CollectCount="1" />
+    <TurnIn QuestId="751" QuestName="The Ravaged Caravan" TurnInId="2988" TurnInType="Npc" X="-2369.55" Y="-890.678" Z="-9.423621" />
+    <PickUp QuestId="752" QuestName="A Humble Task" GiverId="2981" GiverType="Npc" X="-2877.95" Y="-221.83" Z="54.82067" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcoreMinLevel="1" HardcorePickupOrder="3" />
+    <TurnIn QuestId="752" QuestName="A Humble Task" TurnInId="2991" TurnInType="Npc" X="-3052.54" Y="-522.498" Z="26.93138" />
+    <PickUp QuestId="753" QuestName="A Humble Task" GiverId="2991" GiverType="Npc" X="-3052.54" Y="-522.498" Z="26.93138" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcorePrevious="752" HardcoreMinLevel="1" HardcorePickupOrder="10" HardcoreWorkOrder="11" />
+    <Objective QuestId="753" QuestName="A Humble Task" Type="CollectItem" ItemId="4755" CollectCount="1" />
+    <TurnIn QuestId="753" QuestName="A Humble Task" TurnInId="2981" TurnInType="Npc" X="-2877.95" Y="-221.83" Z="54.82067" />
+    <PickUp QuestId="754" QuestName="Winterhoof Cleansing" GiverId="2948" GiverType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="4" HardcorePrevious="748" HardcoreMinLevel="4" HardcorePickupOrder="48" />
+    <TurnIn QuestId="754" QuestName="Winterhoof Cleansing" TurnInId="2948" TurnInType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" />
+    <PickUp QuestId="755" QuestName="Rites of the Earthmother" GiverId="2981" GiverType="Npc" X="-2877.95" Y="-221.83" Z="54.9039" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcorePrevious="753" HardcoreMinLevel="1" />
+    <TurnIn QuestId="755" QuestName="Rites of the Earthmother" TurnInId="2982" TurnInType="Npc" X="-3430.31" Y="-139.28" Z="103.0775" />
+    <PickUp QuestId="756" QuestName="Thunderhorn Totem" GiverId="2948" GiverType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="4" HardcorePrevious="754" HardcoreMinLevel="5" HardcorePickupOrder="56" HardcoreWorkOrder="58" />
+    <Objective QuestId="756" QuestName="Thunderhorn Totem" Type="CollectItem" ItemId="4801" CollectCount="6" />
+    <Objective QuestId="756" QuestName="Thunderhorn Totem" Type="CollectItem" ItemId="4802" CollectCount="6" />
+    <TurnIn QuestId="756" QuestName="Thunderhorn Totem" TurnInId="2948" TurnInType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" />
+    <PickUp QuestId="757" QuestName="Rite of Strength" GiverId="2982" GiverType="Npc" X="-3430.31" Y="-139.28" Z="103.0775" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcorePrevious="755" HardcoreMinLevel="2" HardcorePickupOrder="15" HardcoreWorkOrder="20" />
+    <Objective QuestId="757" QuestName="Rite of Strength" Type="CollectItem" ItemId="4770" CollectCount="8" />
+    <TurnIn QuestId="757" QuestName="Rite of Strength" TurnInId="2981" TurnInType="Npc" X="-2877.95" Y="-221.83" Z="54.82067" />
+    <PickUp QuestId="758" QuestName="Thunderhorn Cleansing" GiverId="2948" GiverType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="4" HardcorePrevious="756" HardcoreMinLevel="6" HardcorePickupOrder="60" />
+    <TurnIn QuestId="758" QuestName="Thunderhorn Cleansing" TurnInId="2948" TurnInType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" />
+    <PickUp QuestId="759" QuestName="Wildmane Totem" GiverId="2948" GiverType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="4" HardcorePrevious="758" HardcoreMinLevel="8" HardcorePickupOrder="63" HardcoreWorkOrder="74" />
+    <Objective QuestId="759" QuestName="Wildmane Totem" Type="CollectItem" ItemId="4803" CollectCount="8" />
+    <TurnIn QuestId="759" QuestName="Wildmane Totem" TurnInId="2948" TurnInType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" />
+    <PickUp QuestId="760" QuestName="Wildmane Cleansing" GiverId="2948" GiverType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="4" HardcorePrevious="759" HardcoreMinLevel="8" HardcorePickupOrder="75" />
+    <TurnIn QuestId="760" QuestName="Wildmane Cleansing" TurnInId="2948" TurnInType="Npc" X="-2341.4" Y="-445.449" Z="-6.500488" />
+    <PickUp QuestId="761" QuestName="Swoop Hunting" GiverId="2947" GiverType="Npc" X="-2304.79" Y="-454.809" Z="-5.438257" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="4" HardcoreMinLevel="4" HardcorePickupOrder="35" HardcoreWorkOrder="46" />
+    <Objective QuestId="761" QuestName="Swoop Hunting" Type="CollectItem" ItemId="4769" CollectCount="8" />
+    <TurnIn QuestId="761" QuestName="Swoop Hunting" TurnInId="2947" TurnInType="Npc" X="-2304.79" Y="-454.809" Z="-5.438257" />
+    <PickUp QuestId="763" QuestName="Rites of the Earthmother" GiverId="2981" GiverType="Npc" X="-2877.95" Y="-221.83" Z="54.82067" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcorePrevious="757" HardcoreMinLevel="3" HardcorePickupOrder="27" />
+    <Objective QuestId="763" QuestName="Rites of the Earthmother" Type="CollectItem" ItemId="4783" CollectCount="1" />
+    <TurnIn QuestId="763" QuestName="Rites of the Earthmother" TurnInId="2993" TurnInType="Npc" X="-2333.54" Y="-393.073" Z="-8.012512" />
+    <PickUp QuestId="764" QuestName="The Venture Co." GiverId="2988" GiverType="Npc" X="-2369.55" Y="-890.678" Z="-9.423621" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="5" HardcorePrevious="751" HardcoreMinLevel="8" HardcorePickupOrder="68" HardcoreWorkOrder="71" />
+    <Objective QuestId="764" QuestName="The Venture Co." Type="KillMob" MobId="2978" KillCount="14" />
+    <Objective QuestId="764" QuestName="The Venture Co." Type="KillMob" MobId="2979" KillCount="6" />
+    <TurnIn QuestId="764" QuestName="The Venture Co." TurnInId="2988" TurnInType="Npc" X="-2369.55" Y="-890.678" Z="-9.423621" />
+    <PickUp QuestId="765" QuestName="Supervisor Fizsprocket" GiverId="2988" GiverType="Npc" X="-2369.16" Y="-876.936" Z="-9.42208" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="5" HardcorePrevious="751" HardcoreMinLevel="10" />
+    <Objective QuestId="765" QuestName="Supervisor Fizsprocket" Type="CollectItem" ItemId="4819" CollectCount="1" />
+    <TurnIn QuestId="765" QuestName="Supervisor Fizsprocket" TurnInId="2988" TurnInType="Npc" X="-2369.16" Y="-876.936" Z="-9.42208" />
+    <PickUp QuestId="766" QuestName="Mazzranache" GiverId="3055" GiverType="Npc" X="-2227.54" Y="-365.72" Z="-9.362668" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="5" HardcoreMinLevel="6" HardcorePickupOrder="38" HardcoreWorkOrder="45" />
+    <Objective QuestId="766" QuestName="Mazzranache" Type="CollectItem" ItemId="4804" CollectCount="1" />
+    <Objective QuestId="766" QuestName="Mazzranache" Type="CollectItem" ItemId="4805" CollectCount="1" />
+    <Objective QuestId="766" QuestName="Mazzranache" Type="CollectItem" ItemId="4806" CollectCount="1" />
+    <Objective QuestId="766" QuestName="Mazzranache" Type="CollectItem" ItemId="4807" CollectCount="1" />
+    <TurnIn QuestId="766" QuestName="Mazzranache" TurnInId="3055" TurnInType="Npc" X="-2227.54" Y="-365.72" Z="-9.362668" />
+    <PickUp QuestId="767" QuestName="Rite of Vision" GiverId="2993" GiverType="Npc" X="-2333.54" Y="-393.073" Z="-8.012512" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="3" HardcorePrevious="763" HardcoreMinLevel="4" HardcorePickupOrder="33" />
+    <TurnIn QuestId="767" QuestName="Rite of Vision" TurnInId="3054" TurnInType="Npc" X="-2243.48" Y="-405.843" Z="-9.424807" />
+    <PickUp QuestId="768" QuestName="Gathering Leather" GiverId="3050" GiverType="Npc" X="-1161.03" Y="53.3542" Z="145.878" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="4" HardcoreMinLevel="6" />
+    <Objective QuestId="768" QuestName="Gathering Leather" Type="CollectItem" ItemId="2318" CollectCount="12" />
+    <TurnIn QuestId="768" QuestName="Gathering Leather" TurnInId="3050" TurnInType="Npc" X="-1161.03" Y="53.3542" Z="145.878" />
+    <PickUp QuestId="769" QuestName="Kodo Hide Bag" GiverId="3050" GiverType="Npc" X="-1161.03" Y="53.3542" Z="145.878" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="4" HardcorePrevious="768" HardcoreMinLevel="8" />
+    <Objective QuestId="769" QuestName="Kodo Hide Bag" Type="CollectItem" ItemId="2318" CollectCount="4" />
+    <Objective QuestId="769" QuestName="Kodo Hide Bag" Type="CollectItem" ItemId="2320" CollectCount="4" />
+    <TurnIn QuestId="769" QuestName="Kodo Hide Bag" TurnInId="3050" TurnInType="Npc" X="-1161.03" Y="53.3542" Z="145.878" />
+    <PickUp QuestId="771" QuestName="Rite of Vision" GiverId="3054" GiverType="Npc" X="-2243.48" Y="-405.843" Z="-9.424807" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="3" HardcorePrevious="767" HardcoreMinLevel="5" HardcorePickupOrder="37" HardcoreWorkOrder="41" />
+    <Objective QuestId="771" QuestName="Rite of Vision" Type="CollectItem" ItemId="4808" CollectCount="2" />
+    <Objective QuestId="771" QuestName="Rite of Vision" Type="CollectItem" ItemId="4809" CollectCount="2" />
+    <TurnIn QuestId="771" QuestName="Rite of Vision" TurnInId="3054" TurnInType="Npc" X="-2243.48" Y="-405.843" Z="-9.424807" />
+    <PickUp QuestId="772" QuestName="Rite of Vision" GiverId="3054" GiverType="Npc" X="-2243.48" Y="-405.843" Z="-9.424807" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="3" HardcorePrevious="771" HardcoreMinLevel="5" HardcorePickupOrder="52" />
+    <TurnIn QuestId="772" QuestName="Rite of Vision" TurnInId="2984" TurnInType="Npc" X="-1508.91" Y="367.215" Z="62.74109" />
+    <PickUp QuestId="773" QuestName="Rite of Wisdom" GiverId="2984" GiverType="Npc" X="-1508.91" Y="367.215" Z="62.8244" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="3" HardcorePrevious="772" HardcoreMinLevel="8" />
+    <TurnIn QuestId="773" QuestName="Rite of Wisdom" TurnInId="2994" TurnInType="Npc" X="-992.732" Y="-1109.12" Z="44.4989" />
+    <PickUp QuestId="775" QuestName="Journey into Thunder Bluff" GiverId="2994" GiverType="Npc" X="-992.732" Y="-1109.12" Z="44.4989" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="3" HardcorePrevious="773" HardcoreMinLevel="8" />
+    <TurnIn QuestId="775" QuestName="Journey into Thunder Bluff" TurnInId="3057" TurnInType="Npc" X="-1209.64" Y="-112.698" Z="163.882" />
+    <PickUp QuestId="776" QuestName="Rites of the Earthmother" GiverId="3057" GiverType="Npc" X="-1209.64" Y="-112.698" Z="163.882" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="3" HardcorePrevious="775" HardcoreMinLevel="12" />
+    <Objective QuestId="776" QuestName="Rites of the Earthmother" Type="CollectItem" ItemId="4841" CollectCount="1" />
+    <TurnIn QuestId="776" QuestName="Rites of the Earthmother" TurnInId="3057" TurnInType="Npc" X="-1209.64" Y="-112.698" Z="163.882" />
+    <PickUp QuestId="780" QuestName="The Battleboars" GiverId="2980" GiverType="Npc" X="-2912.7" Y="-257.54" Z="52.94093" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcorePrevious="750" HardcoreMinLevel="2" HardcorePickupOrder="17" HardcoreWorkOrder="19" />
+    <Objective QuestId="780" QuestName="The Battleboars" Type="CollectItem" ItemId="4848" CollectCount="8" />
+    <Objective QuestId="780" QuestName="The Battleboars" Type="CollectItem" ItemId="4849" CollectCount="8" />
+    <TurnIn QuestId="780" QuestName="The Battleboars" TurnInId="2980" TurnInType="Npc" X="-2912.7" Y="-257.54" Z="52.94093" />
+    <PickUp QuestId="833" QuestName="A Sacred Burial" GiverId="3233" GiverType="Npc" X="-1150.41" Y="-1027.37" Z="3.57968" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="7" HardcoreMinLevel="8" />
+    <Objective QuestId="833" QuestName="A Sacred Burial" Type="KillMob" MobId="3232" KillCount="8" />
+    <TurnIn QuestId="833" QuestName="A Sacred Burial" TurnInId="3233" TurnInType="Npc" X="-1150.41" Y="-1027.37" Z="3.57968" />
+    <PickUp QuestId="843" QuestName="Gann's Reclamation" GiverId="3341" GiverType="Npc" X="-3589.96" Y="-2027.71" Z="91.7917" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="17" HardcoreMinLevel="21" />
+    <Objective QuestId="843" QuestName="Gann's Reclamation" Type="KillMob" MobId="3374" KillCount="15" />
+    <Objective QuestId="843" QuestName="Gann's Reclamation" Type="KillMob" MobId="3375" KillCount="5" />
+    <Objective QuestId="843" QuestName="Gann's Reclamation" Type="CollectItem" ItemId="5006" CollectCount="1" />
+    <TurnIn QuestId="843" QuestName="Gann's Reclamation" TurnInId="3341" TurnInType="Npc" X="-3589.96" Y="-2027.71" Z="91.7917" />
+    <PickUp QuestId="844" QuestName="Plainstrider Menace" GiverId="3338" GiverType="Npc" X="-482.475" Y="-2670.19" Z="97.3497" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="10" HardcorePickupOrder="93" HardcoreWorkOrder="94" />
+    <Objective QuestId="844" QuestName="Plainstrider Menace" Type="CollectItem" ItemId="5087" CollectCount="7" />
+    <TurnIn QuestId="844" QuestName="Plainstrider Menace" TurnInId="3338" TurnInType="Npc" X="-482.475" Y="-2670.19" Z="97.3497" />
+    <PickUp QuestId="845" QuestName="The Zhevra" GiverId="3338" GiverType="Npc" X="-482.475" Y="-2670.19" Z="97.3497" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="844" HardcoreMinLevel="11" HardcorePickupOrder="100" HardcoreWorkOrder="102" />
+    <Objective QuestId="845" QuestName="The Zhevra" Type="CollectItem" ItemId="5086" CollectCount="4" />
+    <TurnIn QuestId="845" QuestName="The Zhevra" TurnInId="3338" TurnInType="Npc" X="-482.475" Y="-2670.19" Z="97.3497" />
+    <PickUp QuestId="846" QuestName="Revenge of Gann" GiverId="3341" GiverType="Npc" X="-3589.96" Y="-2027.71" Z="91.7917" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="17" HardcorePrevious="843" HardcoreMinLevel="24" />
+    <Objective QuestId="846" QuestName="Revenge of Gann" Type="CollectItem" ItemId="5017" CollectCount="6" />
+    <Objective QuestId="846" QuestName="Revenge of Gann" Type="CollectItem" ItemId="5018" CollectCount="6" />
+    <Objective QuestId="846" QuestName="Revenge of Gann" Type="CollectItem" ItemId="5019" CollectCount="6" />
+    <TurnIn QuestId="846" QuestName="Revenge of Gann" TurnInId="3341" TurnInType="Npc" X="-3589.96" Y="-2027.71" Z="91.7917" />
+    <PickUp QuestId="848" QuestName="Fungal Spores" GiverId="3390" GiverType="Npc" X="-424.542" Y="-2589.88" Z="95.81668" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="13" HardcorePickupOrder="89" HardcoreWorkOrder="103" />
+    <Objective QuestId="848" QuestName="Fungal Spores" Type="CollectItem" ItemId="5012" CollectCount="4" />
+    <TurnIn QuestId="848" QuestName="Fungal Spores" TurnInId="3390" TurnInType="Npc" X="-424.542" Y="-2589.88" Z="95.81668" />
+    <PickUp QuestId="849" QuestName="Revenge of Gann" GiverId="3341" GiverType="Npc" X="-3589.96" Y="-2027.71" Z="91.7917" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="17" HardcorePrevious="846" HardcoreMinLevel="24" />
+    <TurnIn QuestId="849" QuestName="Revenge of Gann" TurnInId="3341" TurnInType="Npc" X="-3589.96" Y="-2027.71" Z="91.7917" />
+    <PickUp QuestId="850" QuestName="Kolkar Leaders" GiverId="3389" GiverType="Npc" X="-307.136" Y="-1971.95" Z="96.48" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="14" />
+    <Objective QuestId="850" QuestName="Kolkar Leaders" Type="CollectItem" ItemId="5022" CollectCount="1" />
+    <TurnIn QuestId="850" QuestName="Kolkar Leaders" TurnInId="3389" TurnInType="Npc" X="-307.136" Y="-1971.95" Z="96.48" />
+    <PickUp QuestId="851" QuestName="Verog the Dervish" GiverId="3389" GiverType="Npc" X="-307.136" Y="-1971.95" Z="96.48" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="850" HardcoreMinLevel="16" />
+    <Objective QuestId="851" QuestName="Verog the Dervish" Type="CollectItem" ItemId="5023" CollectCount="1" />
+    <TurnIn QuestId="851" QuestName="Verog the Dervish" TurnInId="3389" TurnInType="Npc" X="-307.136" Y="-1971.95" Z="96.48" />
+    <PickUp QuestId="852" QuestName="Hezrul Bloodmark" GiverId="3389" GiverType="Npc" X="-307.136" Y="-1971.95" Z="96.48" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="851" HardcoreMinLevel="17" />
+    <Objective QuestId="852" QuestName="Hezrul Bloodmark" Type="CollectItem" ItemId="5025" CollectCount="1" />
+    <TurnIn QuestId="852" QuestName="Hezrul Bloodmark" TurnInId="3389" TurnInType="Npc" X="-307.136" Y="-1971.95" Z="96.48" />
+    <PickUp QuestId="853" QuestName="Apothecary Zamah" GiverId="3390" GiverType="Npc" X="-424.542" Y="-2589.88" Z="95.9052" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="13" HardcorePrevious="848" HardcoreMinLevel="13" />
+    <Objective QuestId="853" QuestName="Apothecary Zamah" Type="CollectItem" ItemId="5027" CollectCount="1" />
+    <TurnIn QuestId="853" QuestName="Apothecary Zamah" TurnInId="3419" TurnInType="Npc" X="-995.383" Y="278.552" Z="111.994" />
+    <PickUp QuestId="854" QuestName="Journey to the Crossroads" GiverId="3418" GiverType="Npc" X="-2347.39" Y="-1925.27" Z="95.8728" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="10" />
+    <TurnIn QuestId="854" QuestName="Journey to the Crossroads" TurnInId="3429" TurnInType="Npc" X="-473.202" Y="-2595.7" Z="103.806" />
+    <PickUp QuestId="855" QuestName="Centaur Bracers" GiverId="3389" GiverType="Npc" X="-307.136" Y="-1971.95" Z="96.48" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="12" />
+    <Objective QuestId="855" QuestName="Centaur Bracers" Type="CollectItem" ItemId="5030" CollectCount="15" />
+    <TurnIn QuestId="855" QuestName="Centaur Bracers" TurnInId="3389" TurnInType="Npc" X="-307.136" Y="-1971.95" Z="96.48" />
+    <PickUp QuestId="857" QuestName="The Tear of the Moons" GiverId="3421" GiverType="Npc" X="-4217.54" Y="-2341.56" Z="91.8504" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="22" HardcoreMinLevel="28" />
+    <Objective QuestId="857" QuestName="The Tear of the Moons" Type="CollectItem" ItemId="5038" CollectCount="1" />
+    <TurnIn QuestId="857" QuestName="The Tear of the Moons" TurnInId="3421" TurnInType="Npc" X="-4217.54" Y="-2341.56" Z="91.8504" />
+    <PickUp QuestId="858" QuestName="Ignition" GiverId="3439" GiverType="Npc" X="1109.15" Y="-3104.11" Z="82.4108" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="16" />
+    <Objective QuestId="858" QuestName="Ignition" Type="CollectItem" ItemId="5050" CollectCount="1" />
+    <TurnIn QuestId="858" QuestName="Ignition" TurnInId="3439" TurnInType="Npc" X="1109.15" Y="-3104.11" Z="82.4108" />
+    <PickUp QuestId="860" QuestName="Sergra Darkthorn" GiverId="3441" GiverType="Npc" X="-1413.06" Y="-125.633" Z="159.018" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="861" HardcoreMinLevel="10" />
+    <TurnIn QuestId="860" QuestName="Sergra Darkthorn" TurnInId="3338" TurnInType="Npc" X="-482.475" Y="-2670.19" Z="97.522" />
+    <PickUp QuestId="861" QuestName="The Hunter's Way" GiverId="3052" GiverType="Npc" X="-2335.79" Y="-354.018" Z="-8.70432" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="10" HardcoreMinLevel="10" />
+    <Objective QuestId="861" QuestName="The Hunter's Way" Type="CollectItem" ItemId="5203" CollectCount="4" />
+    <TurnIn QuestId="861" QuestName="The Hunter's Way" TurnInId="3441" TurnInType="Npc" X="-1413.06" Y="-125.633" Z="159.018" />
+    <PickUp QuestId="862" QuestName="Dig Rat Stew" GiverId="3443" GiverType="Npc" X="-534.982" Y="-2982.22" Z="93.0775" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="15" HardcoreMinLevel="21" />
+    <Objective QuestId="862" QuestName="Dig Rat Stew" Type="CollectItem" ItemId="5051" CollectCount="8" />
+    <TurnIn QuestId="862" QuestName="Dig Rat Stew" TurnInId="3443" TurnInType="Npc" X="-534.982" Y="-2982.22" Z="93.0775" />
+    <PickUp QuestId="863" QuestName="The Escape" GiverId="3439" GiverType="Npc" X="1109.15" Y="-3104.11" Z="82.4108" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="858" HardcoreMinLevel="16" />
+    <TurnIn QuestId="863" QuestName="The Escape" TurnInId="3442" TurnInType="Npc" X="-902.036" Y="-3759.4" Z="11.6138" />
+    <PickUp QuestId="865" QuestName="Raptor Horns" GiverId="3446" GiverType="Npc" X="-928.982" Y="-3697.23" Z="8.06642" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="16" />
+    <Objective QuestId="865" QuestName="Raptor Horns" Type="CollectItem" ItemId="5055" CollectCount="5" />
+    <TurnIn QuestId="865" QuestName="Raptor Horns" TurnInId="3446" TurnInType="Npc" X="-928.982" Y="-3697.23" Z="8.06642" />
+    <PickUp QuestId="866" QuestName="Root Samples" GiverId="3446" GiverType="Npc" X="-928.982" Y="-3697.23" Z="8.06642" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="14" />
+    <Objective QuestId="866" QuestName="Root Samples" Type="CollectItem" ItemId="5056" CollectCount="8" />
+    <TurnIn QuestId="866" QuestName="Root Samples" TurnInId="3446" TurnInType="Npc" X="-928.982" Y="-3697.23" Z="8.06642" />
+    <PickUp QuestId="867" QuestName="Harpy Raiders" GiverId="3449" GiverType="Npc" X="-474.894" Y="-2607.74" Z="127.7992" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="13" HardcorePickupOrder="92" HardcoreWorkOrder="104" />
+    <Objective QuestId="867" QuestName="Harpy Raiders" Type="CollectItem" ItemId="5064" CollectCount="8" />
+    <TurnIn QuestId="867" QuestName="Harpy Raiders" TurnInId="3449" TurnInType="Npc" X="-474.894" Y="-2607.74" Z="127.7992" />
+    <PickUp QuestId="868" QuestName="Egg Hunt" GiverId="3428" GiverType="Npc" X="-389.282" Y="-2552.14" Z="98.9925" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="17" HardcoreMinLevel="20" />
+    <Objective QuestId="868" QuestName="Egg Hunt" Type="CollectItem" ItemId="5058" CollectCount="12" />
+    <Objective QuestId="868" QuestName="Egg Hunt" Type="CollectItem" ItemId="5059" CollectCount="1" />
+    <TurnIn QuestId="868" QuestName="Egg Hunt" TurnInId="3428" TurnInType="Npc" X="-389.282" Y="-2552.14" Z="98.9925" />
+    <PickUp QuestId="869" QuestName="Raptor Thieves" GiverId="3464" GiverType="Npc" X="-435.952" Y="-2639.21" Z="96.2757" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="11" HardcorePickupOrder="87" HardcoreWorkOrder="96" />
+    <Objective QuestId="869" QuestName="Raptor Thieves" Type="CollectItem" ItemId="5062" CollectCount="12" />
+    <TurnIn QuestId="869" QuestName="Raptor Thieves" TurnInId="3464" TurnInType="Npc" X="-435.952" Y="-2639.21" Z="96.2757" />
+    <PickUp QuestId="870" QuestName="The Forgotten Pools" GiverId="3448" GiverType="Npc" X="-544.992" Y="-2672.77" Z="95.8709" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="11" />
+    <TurnIn QuestId="870" QuestName="The Forgotten Pools" TurnInId="3448" TurnInType="Npc" X="-544.992" Y="-2672.77" Z="95.8709" />
+    <PickUp QuestId="871" QuestName="Disrupt the Attacks" GiverId="3429" GiverType="Npc" X="-473.202" Y="-2595.7" Z="103.7231" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="10" HardcorePickupOrder="91" HardcoreWorkOrder="95" />
+    <Objective QuestId="871" QuestName="Disrupt the Attacks" Type="KillMob" MobId="3267" KillCount="8" />
+    <Objective QuestId="871" QuestName="Disrupt the Attacks" Type="KillMob" MobId="3268" KillCount="8" />
+    <Objective QuestId="871" QuestName="Disrupt the Attacks" Type="KillMob" MobId="3265" KillCount="3" />
+    <TurnIn QuestId="871" QuestName="Disrupt the Attacks" TurnInId="3429" TurnInType="Npc" X="-473.202" Y="-2595.7" Z="103.7231" />
+    <PickUp QuestId="872" QuestName="The Disruption Ends" GiverId="3429" GiverType="Npc" X="-473.202" Y="-2595.7" Z="103.806" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="871" HardcoreMinLevel="13" />
+    <Objective QuestId="872" QuestName="The Disruption Ends" Type="KillMob" MobId="3269" KillCount="8" />
+    <Objective QuestId="872" QuestName="The Disruption Ends" Type="KillMob" MobId="3266" KillCount="8" />
+    <Objective QuestId="872" QuestName="The Disruption Ends" Type="CollectItem" ItemId="5063" CollectCount="1" />
+    <TurnIn QuestId="872" QuestName="The Disruption Ends" TurnInId="3429" TurnInType="Npc" X="-473.202" Y="-2595.7" Z="103.806" />
+    <PickUp QuestId="873" QuestName="Isha Awak" GiverId="3388" GiverType="Npc" X="-1350.74" Y="-4048.38" Z="6.23952" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="874" HardcoreMinLevel="25" />
+    <Objective QuestId="873" QuestName="Isha Awak" Type="CollectItem" ItemId="5104" CollectCount="1" />
+    <TurnIn QuestId="873" QuestName="Isha Awak" TurnInId="3388" TurnInType="Npc" X="-1350.74" Y="-4048.38" Z="6.23952" />
+    <PickUp QuestId="874" QuestName="Mahren Skyseer" GiverId="3387" GiverType="Npc" X="-2382.81" Y="-1922.69" Z="95.8663" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="913" HardcoreMinLevel="25" />
+    <TurnIn QuestId="874" QuestName="Mahren Skyseer" TurnInId="3388" TurnInType="Npc" X="-1350.74" Y="-4048.38" Z="6.23952" />
+    <PickUp QuestId="875" QuestName="Harpy Lieutenants" GiverId="3449" GiverType="Npc" X="-474.894" Y="-2607.74" Z="127.885" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="867" HardcoreMinLevel="14" />
+    <Objective QuestId="875" QuestName="Harpy Lieutenants" Type="CollectItem" ItemId="5065" CollectCount="6" />
+    <TurnIn QuestId="875" QuestName="Harpy Lieutenants" TurnInId="3449" TurnInType="Npc" X="-474.894" Y="-2607.74" Z="127.885" />
+    <PickUp QuestId="876" QuestName="Serena Bloodfeather" GiverId="3449" GiverType="Npc" X="-474.894" Y="-2607.74" Z="127.885" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="875" HardcoreMinLevel="18" />
+    <Objective QuestId="876" QuestName="Serena Bloodfeather" Type="CollectItem" ItemId="5067" CollectCount="1" />
+    <TurnIn QuestId="876" QuestName="Serena Bloodfeather" TurnInId="3449" TurnInType="Npc" X="-474.894" Y="-2607.74" Z="127.885" />
+    <PickUp QuestId="877" QuestName="The Stagnant Oasis" GiverId="3448" GiverType="Npc" X="-544.992" Y="-2672.77" Z="95.8709" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="870" HardcoreMinLevel="14" />
+    <TurnIn QuestId="877" QuestName="The Stagnant Oasis" TurnInId="3448" TurnInType="Npc" X="-544.992" Y="-2672.77" Z="95.8709" />
+    <PickUp QuestId="878" QuestName="Tribes at War" GiverId="3430" GiverType="Npc" X="-2391.57" Y="-1891.09" Z="95.7553" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcoreMinLevel="19" HardcorePickupOrder="139" HardcoreWorkOrder="140" />
+    <Objective QuestId="878" QuestName="Tribes at War" Type="KillMob" MobId="3260" KillCount="6" />
+    <Objective QuestId="878" QuestName="Tribes at War" Type="KillMob" MobId="3261" KillCount="12" />
+    <Objective QuestId="878" QuestName="Tribes at War" Type="KillMob" MobId="3263" KillCount="12" />
+    <TurnIn QuestId="878" QuestName="Tribes at War" TurnInId="3430" TurnInType="Npc" X="-2391.57" Y="-1891.09" Z="95.7553" />
+    <PickUp QuestId="879" QuestName="Betrayal from Within" GiverId="3430" GiverType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="17" HardcorePrevious="5052" HardcoreMinLevel="23" />
+    <Objective QuestId="879" QuestName="Betrayal from Within" Type="CollectItem" ItemId="5074" CollectCount="1" />
+    <Objective QuestId="879" QuestName="Betrayal from Within" Type="CollectItem" ItemId="5073" CollectCount="1" />
+    <Objective QuestId="879" QuestName="Betrayal from Within" Type="CollectItem" ItemId="5072" CollectCount="1" />
+    <TurnIn QuestId="879" QuestName="Betrayal from Within" TurnInId="3430" TurnInType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" />
+    <PickUp QuestId="880" QuestName="Altered Beings" GiverId="3448" GiverType="Npc" X="-544.992" Y="-2672.77" Z="95.8709" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="877" HardcoreMinLevel="14" />
+    <Objective QuestId="880" QuestName="Altered Beings" Type="CollectItem" ItemId="5098" CollectCount="8" />
+    <TurnIn QuestId="880" QuestName="Altered Beings" TurnInId="3448" TurnInType="Npc" X="-544.992" Y="-2672.77" Z="95.8709" />
+    <PickUp QuestId="881" QuestName="Echeyakee" GiverId="3338" GiverType="Npc" X="-482.475" Y="-2670.19" Z="97.522" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="903" HardcoreMinLevel="14" />
+    <Objective QuestId="881" QuestName="Echeyakee" Type="CollectItem" ItemId="5100" CollectCount="1" />
+    <TurnIn QuestId="881" QuestName="Echeyakee" TurnInId="3338" TurnInType="Npc" X="-482.475" Y="-2670.19" Z="97.522" />
+    <PickUp QuestId="882" QuestName="Ishamuhale" GiverId="3387" GiverType="Npc" X="-2382.81" Y="-1922.69" Z="95.8663" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="3261" HardcoreMinLevel="17" />
+    <Objective QuestId="882" QuestName="Ishamuhale" Type="CollectItem" ItemId="5101" CollectCount="1" />
+    <TurnIn QuestId="882" QuestName="Ishamuhale" TurnInId="3387" TurnInType="Npc" X="-2382.81" Y="-1922.69" Z="95.8663" />
+    <PickUp QuestId="886" QuestName="The Barrens Oases" GiverId="5769" GiverType="Npc" X="-1048.74" Y="-303.954" Z="159.114" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="10" />
+    <TurnIn QuestId="886" QuestName="The Barrens Oases" TurnInId="3448" TurnInType="Npc" X="-544.992" Y="-2672.77" Z="95.8709" />
+    <PickUp QuestId="887" QuestName="Southsea Freebooters" GiverId="3391" GiverType="Npc" X="-835.563" Y="-3728.66" Z="26.29151" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="12" HardcorePickupOrder="111" />
+    <Objective QuestId="887" QuestName="Southsea Freebooters" Type="KillMob" MobId="3381" KillCount="12" />
+    <Objective QuestId="887" QuestName="Southsea Freebooters" Type="KillMob" MobId="3382" KillCount="6" />
+    <TurnIn QuestId="887" QuestName="Southsea Freebooters" TurnInId="3391" TurnInType="Npc" X="-835.563" Y="-3728.66" Z="26.29151" />
+    <PickUp QuestId="888" QuestName="Stolen Booty" GiverId="3391" GiverType="Npc" X="-835.563" Y="-3728.66" Z="26.3746" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="892" HardcoreMinLevel="14" />
+    <Objective QuestId="888" QuestName="Stolen Booty" Type="CollectItem" ItemId="5076" CollectCount="1" />
+    <Objective QuestId="888" QuestName="Stolen Booty" Type="CollectItem" ItemId="5077" CollectCount="1" />
+    <TurnIn QuestId="888" QuestName="Stolen Booty" TurnInId="3391" TurnInType="Npc" X="-835.563" Y="-3728.66" Z="26.3746" />
+    <PickUp QuestId="889" QuestName="Spirit of the Wind" GiverId="3430" GiverType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcorePrevious="5052" HardcoreMinLevel="18" />
+    <Objective QuestId="889" QuestName="Spirit of the Wind" Type="CollectItem" ItemId="5075" CollectCount="10" />
+    <TurnIn QuestId="889" QuestName="Spirit of the Wind" TurnInId="3430" TurnInType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" />
+    <PickUp QuestId="890" QuestName="The Missing Shipment" GiverId="3391" GiverType="Npc" X="-835.563" Y="-3728.66" Z="26.29151" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="887" HardcoreMinLevel="12" />
+    <Objective QuestId="890" QuestName="The Missing Shipment" Type="CollectItem" ItemId="5080" CollectCount="1" />
+    <TurnIn QuestId="890" QuestName="The Missing Shipment" TurnInId="3453" TurnInType="Npc" X="-985.599" Y="-3796.71" Z="5.1263" />
+    <PickUp QuestId="891" QuestName="The Guns of Northwatch" GiverId="3339" GiverType="Npc" X="-1024.59" Y="-3688.91" Z="23.1962" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="18" />
+    <Objective QuestId="891" QuestName="The Guns of Northwatch" Type="KillMob" MobId="3393" KillCount="1" />
+    <Objective QuestId="891" QuestName="The Guns of Northwatch" Type="KillMob" MobId="3455" KillCount="1" />
+    <Objective QuestId="891" QuestName="The Guns of Northwatch" Type="KillMob" MobId="3454" KillCount="1" />
+    <Objective QuestId="891" QuestName="The Guns of Northwatch" Type="CollectItem" ItemId="5078" CollectCount="10" />
+    <TurnIn QuestId="891" QuestName="The Guns of Northwatch" TurnInId="3339" TurnInType="Npc" X="-1024.59" Y="-3688.91" Z="23.1962" />
+    <PickUp QuestId="892" QuestName="The Missing Shipment" GiverId="3453" GiverType="Npc" X="-985.599" Y="-3796.71" Z="5.20934" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="890" HardcoreMinLevel="12" />
+    <Objective QuestId="892" QuestName="The Missing Shipment" Type="CollectItem" ItemId="5080" CollectCount="1" />
+    <TurnIn QuestId="892" QuestName="The Missing Shipment" TurnInId="3391" TurnInType="Npc" X="-835.563" Y="-3728.66" Z="26.3746" />
+    <PickUp QuestId="893" QuestName="Weapons of Choice" GiverId="3433" GiverType="Npc" X="-2284.69" Y="-1947.39" Z="96.0461" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="17" HardcoreMinLevel="22" />
+    <Objective QuestId="893" QuestName="Weapons of Choice" Type="CollectItem" ItemId="5093" CollectCount="1" />
+    <Objective QuestId="893" QuestName="Weapons of Choice" Type="CollectItem" ItemId="5092" CollectCount="1" />
+    <Objective QuestId="893" QuestName="Weapons of Choice" Type="CollectItem" ItemId="5094" CollectCount="1" />
+    <TurnIn QuestId="893" QuestName="Weapons of Choice" TurnInId="3433" TurnInType="Npc" X="-2284.69" Y="-1947.39" Z="96.0461" />
+    <PickUp QuestId="894" QuestName="Samophlange" GiverId="3442" GiverType="Npc" X="-902.036" Y="-3759.4" Z="11.6138" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="12" />
+    <TurnIn QuestId="894" QuestName="Samophlange" TurnInId="4141" TurnInType="Object" X="825.53" Y="-2686.73" Z="91.6111" />
+    <PickUp QuestId="895" QuestName="WANTED: Baron Longshore" GiverId="3972" GiverType="Object" X="-918.821" Y="-3719.89" Z="10.3143" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="14" />
+    <Objective QuestId="895" QuestName="WANTED: Baron Longshore" Type="CollectItem" ItemId="5084" CollectCount="1" />
+    <TurnIn QuestId="895" QuestName="WANTED: Baron Longshore" TurnInId="3391" TurnInType="Npc" X="-835.563" Y="-3728.66" Z="26.3746" />
+    <PickUp QuestId="896" QuestName="Miner's Fortune" GiverId="3453" GiverType="Npc" X="-985.599" Y="-3796.71" Z="5.20934" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="16" />
+    <Objective QuestId="896" QuestName="Miner's Fortune" Type="CollectItem" ItemId="5097" CollectCount="1" />
+    <TurnIn QuestId="896" QuestName="Miner's Fortune" TurnInId="3453" TurnInType="Npc" X="-985.599" Y="-3796.71" Z="5.20934" />
+    <PickUp QuestId="898" QuestName="Free From the Hold" GiverId="3465" GiverType="Npc" X="-2100.96" Y="-3656.17" Z="61.9386" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="18" />
+    <TurnIn QuestId="898" QuestName="Free From the Hold" TurnInId="3339" TurnInType="Npc" X="-1024.59" Y="-3688.91" Z="23.1962" />
+    <PickUp QuestId="899" QuestName="Consumed by Hatred" GiverId="3432" GiverType="Npc" X="-520.983" Y="-2641.41" Z="95.8708" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcoreMinLevel="18" />
+    <Objective QuestId="899" QuestName="Consumed by Hatred" Type="CollectItem" ItemId="5085" CollectCount="60" />
+    <TurnIn QuestId="899" QuestName="Consumed by Hatred" TurnInId="3432" TurnInType="Npc" X="-520.983" Y="-2641.41" Z="95.8708" />
+    <PickUp QuestId="900" QuestName="Samophlange" GiverId="4141" GiverType="Object" X="825.53" Y="-2686.73" Z="91.6111" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="894" HardcoreMinLevel="12" />
+    <Objective QuestId="900" QuestName="Samophlange" Type="UseObject" ObjectId="4072" UseCount="1" />
+    <Objective QuestId="900" QuestName="Samophlange" Type="UseObject" ObjectId="61936" UseCount="1" />
+    <Objective QuestId="900" QuestName="Samophlange" Type="UseObject" ObjectId="61935" UseCount="1" />
+    <TurnIn QuestId="900" QuestName="Samophlange" TurnInId="4141" TurnInType="Object" X="825.53" Y="-2686.73" Z="91.6111" />
+    <PickUp QuestId="901" QuestName="Samophlange" GiverId="4141" GiverType="Object" X="825.53" Y="-2686.73" Z="91.6111" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="900" HardcoreMinLevel="12" />
+    <Objective QuestId="901" QuestName="Samophlange" Type="CollectItem" ItemId="5089" CollectCount="1" />
+    <TurnIn QuestId="901" QuestName="Samophlange" TurnInId="4141" TurnInType="Object" X="825.53" Y="-2686.73" Z="91.6111" />
+    <PickUp QuestId="902" QuestName="Samophlange" GiverId="4141" GiverType="Object" X="825.53" Y="-2686.73" Z="91.6111" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="901" HardcoreMinLevel="14" />
+    <Objective QuestId="902" QuestName="Samophlange" Type="CollectItem" ItemId="5054" CollectCount="1" />
+    <TurnIn QuestId="902" QuestName="Samophlange" TurnInId="3442" TurnInType="Npc" X="-902.036" Y="-3759.4" Z="11.6138" />
+    <PickUp QuestId="903" QuestName="Prowlers of the Barrens" GiverId="3338" GiverType="Npc" X="-482.475" Y="-2670.19" Z="97.3497" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="845" HardcoreMinLevel="13" HardcorePickupOrder="108" HardcoreWorkOrder="109" />
+    <Objective QuestId="903" QuestName="Prowlers of the Barrens" Type="CollectItem" ItemId="5096" CollectCount="7" />
+    <TurnIn QuestId="903" QuestName="Prowlers of the Barrens" TurnInId="3338" TurnInType="Npc" X="-482.475" Y="-2670.19" Z="97.3497" />
+    <PickUp QuestId="905" QuestName="The Angry Scytheclaws" GiverId="3338" GiverType="Npc" X="-482.475" Y="-2670.19" Z="97.522" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="881" HardcoreMinLevel="15" />
+    <TurnIn QuestId="905" QuestName="The Angry Scytheclaws" TurnInId="3338" TurnInType="Npc" X="-482.475" Y="-2670.19" Z="97.522" />
+    <PickUp QuestId="906" QuestName="Betrayal from Within" GiverId="3430" GiverType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="17" HardcorePrevious="879" HardcoreMinLevel="23" />
+    <Objective QuestId="906" QuestName="Betrayal from Within" Type="CollectItem" ItemId="5072" CollectCount="1" />
+    <TurnIn QuestId="906" QuestName="Betrayal from Within" TurnInId="3429" TurnInType="Npc" X="-473.202" Y="-2595.7" Z="103.806" />
+    <PickUp QuestId="907" QuestName="Enraged Thunder Lizards" GiverId="3387" GiverType="Npc" X="-2382.81" Y="-1922.69" Z="95.8663" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="882" HardcoreMinLevel="16" />
+    <Objective QuestId="907" QuestName="Enraged Thunder Lizards" Type="CollectItem" ItemId="5143" CollectCount="3" />
+    <TurnIn QuestId="907" QuestName="Enraged Thunder Lizards" TurnInId="3387" TurnInType="Npc" X="-2382.81" Y="-1922.69" Z="95.8663" />
+    <PickUp QuestId="913" QuestName="Cry of the Thunderhawk" GiverId="3387" GiverType="Npc" X="-2382.81" Y="-1922.69" Z="95.8663" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="907" HardcoreMinLevel="18" />
+    <Objective QuestId="913" QuestName="Cry of the Thunderhawk" Type="CollectItem" ItemId="5164" CollectCount="1" />
+    <TurnIn QuestId="913" QuestName="Cry of the Thunderhawk" TurnInId="3387" TurnInType="Npc" X="-2382.81" Y="-1922.69" Z="95.8663" />
+    <PickUp QuestId="914" QuestName="Leaders of the Fang" GiverId="5770" GiverType="Npc" X="-1069.95" Y="-272.894" Z="159.114" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="10" HardcorePrevious="1490" HardcoreMinLevel="20" />
+    <TurnIn QuestId="914" QuestName="Leaders of the Fang" TurnInId="5770" TurnInType="Npc" X="-1069.95" Y="-272.894" Z="159.114" />
+    <PickUp QuestId="926" QuestName="Flawed Power Stone" GiverId="5620" GiverType="Object" X="258.915" Y="-3694.56" Z="27.0507" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="12" />
+    <TurnIn QuestId="926" QuestName="Flawed Power Stone" TurnInId="5620" TurnInType="Object" X="258.915" Y="-3694.56" Z="27.0507" />
+    <PickUp QuestId="959" QuestName="Trouble at the Docks" GiverId="3665" GiverType="Npc" X="-928.34" Y="-3769.83" Z="6.39278" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcoreMinLevel="16" />
+    <Objective QuestId="959" QuestName="Trouble at the Docks" Type="CollectItem" ItemId="5334" CollectCount="1" />
+    <TurnIn QuestId="959" QuestName="Trouble at the Docks" TurnInId="3665" TurnInType="Npc" X="-928.34" Y="-3769.83" Z="6.39278" />
+    <PickUp QuestId="962" QuestName="Serpentbloom" GiverId="3419" GiverType="Npc" X="-995.383" Y="278.552" Z="111.994" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="14" HardcoreMinLevel="16" />
+    <Objective QuestId="962" QuestName="Serpentbloom" Type="CollectItem" ItemId="5339" CollectCount="10" />
+    <TurnIn QuestId="962" QuestName="Serpentbloom" TurnInId="3419" TurnInType="Npc" X="-995.383" Y="278.552" Z="111.994" />
+    <PickUp QuestId="1062" QuestName="Goblin Invaders" GiverId="4049" GiverType="Npc" X="-270" Y="-951" Z="14.372" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="17" />
+    <Objective QuestId="1062" QuestName="Goblin Invaders" Type="KillMob" MobId="3989" KillCount="15" />
+    <TurnIn QuestId="1062" QuestName="Goblin Invaders" TurnInId="4049" TurnInType="Npc" X="-270" Y="-951" Z="14.372" />
+    <PickUp QuestId="1063" QuestName="The Elder Crone" GiverId="4049" GiverType="Npc" X="-270" Y="-951" Z="14.372" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="13" HardcorePrevious="1062" HardcoreMinLevel="16" />
+    <TurnIn QuestId="1063" QuestName="The Elder Crone" TurnInId="4046" TurnInType="Npc" X="-1065.08" Y="-212.398" Z="159.114" />
+    <PickUp QuestId="1064" QuestName="Forsaken Aid" GiverId="4046" GiverType="Npc" X="-1065.08" Y="-212.398" Z="159.114" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="13" HardcorePrevious="1063" HardcoreMinLevel="16" />
+    <TurnIn QuestId="1064" QuestName="Forsaken Aid" TurnInId="3419" TurnInType="Npc" X="-995.383" Y="278.552" Z="111.994" />
+    <PickUp QuestId="1068" QuestName="Shredding Machines" GiverId="4049" GiverType="Npc" X="-270" Y="-951" Z="14.372" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="1062" HardcoreMinLevel="21" />
+    <Objective QuestId="1068" QuestName="Shredding Machines" Type="KillMob" MobId="4073" KillCount="1" />
+    <Objective QuestId="1068" QuestName="Shredding Machines" Type="KillMob" MobId="4074" KillCount="1" />
+    <TurnIn QuestId="1068" QuestName="Shredding Machines" TurnInId="4049" TurnInType="Npc" X="-270" Y="-951" Z="14.372" />
+    <PickUp QuestId="1069" QuestName="Deepmoss Spider Eggs" GiverId="3446" GiverType="Npc" X="-928.982" Y="-3697.23" Z="8.06642" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="15" HardcoreMinLevel="18" />
+    <Objective QuestId="1069" QuestName="Deepmoss Spider Eggs" Type="CollectItem" ItemId="5570" CollectCount="15" />
+    <TurnIn QuestId="1069" QuestName="Deepmoss Spider Eggs" TurnInId="3446" TurnInType="Npc" X="-928.982" Y="-3697.23" Z="8.06642" />
+    <PickUp QuestId="1102" QuestName="A Vengeful Fate" GiverId="4451" GiverType="Npc" X="-1266.91" Y="141.197" Z="132.646" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="23" HardcoreMinLevel="25" />
+    <TurnIn QuestId="1102" QuestName="A Vengeful Fate" TurnInId="4451" TurnInType="Npc" X="-1266.91" Y="141.197" Z="132.646" />
+    <PickUp QuestId="1104" QuestName="Salt Flat Venom" GiverId="4454" GiverType="Npc" X="-6229.03" Y="-3868.18" Z="-58.6667" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="28" HardcoreMinLevel="28" />
+    <Objective QuestId="1104" QuestName="Salt Flat Venom" Type="CollectItem" ItemId="5794" CollectCount="6" />
+    <TurnIn QuestId="1104" QuestName="Salt Flat Venom" TurnInId="4454" TurnInType="Npc" X="-6229.03" Y="-3868.18" Z="-58.6667" />
+    <PickUp QuestId="1105" QuestName="Hardened Shells" GiverId="4453" GiverType="Npc" X="-6228.86" Y="-3871.63" Z="-58.6667" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="28" HardcoreMinLevel="28" />
+    <Objective QuestId="1105" QuestName="Hardened Shells" Type="CollectItem" ItemId="5795" CollectCount="9" />
+    <TurnIn QuestId="1105" QuestName="Hardened Shells" TurnInId="4453" TurnInType="Npc" X="-6228.86" Y="-3871.63" Z="-58.6667" />
+    <PickUp QuestId="1110" QuestName="Rocket Car Parts" GiverId="4452" GiverType="Npc" X="-6233.24" Y="-3855.97" Z="-58.6667" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="28" HardcoreMinLevel="29" />
+    <Objective QuestId="1110" QuestName="Rocket Car Parts" Type="CollectItem" ItemId="5798" CollectCount="30" />
+    <TurnIn QuestId="1110" QuestName="Rocket Car Parts" TurnInId="4452" TurnInType="Npc" X="-6233.24" Y="-3855.97" Z="-58.6667" />
+    <PickUp QuestId="1130" QuestName="Melor Sends Word" GiverId="3387" GiverType="Npc" X="-2382.81" Y="-1922.69" Z="95.8663" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="20" HardcoreMinLevel="28" />
+    <TurnIn QuestId="1130" QuestName="Melor Sends Word" TurnInId="3441" TurnInType="Npc" X="-1413.06" Y="-125.633" Z="159.018" />
+    <PickUp QuestId="1131" QuestName="Steelsnap" GiverId="3441" GiverType="Npc" X="-1413.06" Y="-125.633" Z="159.018" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="20" HardcorePrevious="1130" HardcoreMinLevel="28" />
+    <Objective QuestId="1131" QuestName="Steelsnap" Type="CollectItem" ItemId="5837" CollectCount="1" />
+    <TurnIn QuestId="1131" QuestName="Steelsnap" TurnInId="3441" TurnInType="Npc" X="-1413.06" Y="-125.633" Z="159.018" />
+    <PickUp QuestId="1149" QuestName="Test of Faith" GiverId="2986" GiverType="Npc" X="-5183.59" Y="-2806.95" Z="-6.92009" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="25" />
+    <TurnIn QuestId="1149" QuestName="Test of Faith" TurnInId="2986" TurnInType="Npc" X="-5183.59" Y="-2806.95" Z="-6.92009" />
+    <PickUp QuestId="1150" QuestName="Test of Endurance" GiverId="2986" GiverType="Npc" X="-5183.59" Y="-2806.95" Z="-6.92009" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcorePrevious="1149" HardcoreMinLevel="28" />
+    <Objective QuestId="1150" QuestName="Test of Endurance" Type="CollectItem" ItemId="5843" CollectCount="1" />
+    <TurnIn QuestId="1150" QuestName="Test of Endurance" TurnInId="2986" TurnInType="Npc" X="-5183.59" Y="-2806.95" Z="-6.92009" />
+    <PickUp QuestId="1151" QuestName="Test of Strength" GiverId="2986" GiverType="Npc" X="-5183.59" Y="-2806.95" Z="-6.92009" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcorePrevious="1150" HardcoreMinLevel="28" />
+    <Objective QuestId="1151" QuestName="Test of Strength" Type="CollectItem" ItemId="5844" CollectCount="1" />
+    <TurnIn QuestId="1151" QuestName="Test of Strength" TurnInId="2986" TurnInType="Npc" X="-5183.59" Y="-2806.95" Z="-6.92009" />
+    <PickUp QuestId="1153" QuestName="A New Ore Sample" GiverId="3433" GiverType="Npc" X="-2284.69" Y="-1947.39" Z="96.0461" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="25" HardcorePrevious="893" HardcoreMinLevel="27" />
+    <Objective QuestId="1153" QuestName="A New Ore Sample" Type="CollectItem" ItemId="5842" CollectCount="1" />
+    <TurnIn QuestId="1153" QuestName="A New Ore Sample" TurnInId="3433" TurnInType="Npc" X="-2284.69" Y="-1947.39" Z="96.0461" />
+    <PickUp QuestId="1176" QuestName="Load Lightening" GiverId="4630" GiverType="Npc" X="-6192.6" Y="-3961.18" Z="-58.6667" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="29" HardcoreMinLevel="29" />
+    <Objective QuestId="1176" QuestName="Load Lightening" Type="CollectItem" ItemId="5848" CollectCount="10" />
+    <TurnIn QuestId="1176" QuestName="Load Lightening" TurnInId="4630" TurnInType="Npc" X="-6192.6" Y="-3961.18" Z="-58.6667" />
+    <PickUp QuestId="1195" QuestName="The Sacred Flame" GiverId="4721" GiverType="Npc" X="-1207.75" Y="-57.0394" Z="158.601" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="20" HardcoreMinLevel="23" />
+    <Objective QuestId="1195" QuestName="The Sacred Flame" Type="CollectItem" ItemId="5868" CollectCount="1" />
+    <TurnIn QuestId="1195" QuestName="The Sacred Flame" TurnInId="4721" TurnInType="Npc" X="-1207.75" Y="-57.0394" Z="158.601" />
+    <PickUp QuestId="1196" QuestName="The Sacred Flame" GiverId="4721" GiverType="Npc" X="-1207.75" Y="-57.0394" Z="158.601" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcorePrevious="1195" HardcoreMinLevel="27" />
+    <Objective QuestId="1196" QuestName="The Sacred Flame" Type="CollectItem" ItemId="5868" CollectCount="1" />
+    <TurnIn QuestId="1196" QuestName="The Sacred Flame" TurnInId="4722" TurnInType="Npc" X="-5483.62" Y="-2463.44" Z="89.3671" />
+    <PickUp QuestId="1197" QuestName="The Sacred Flame" GiverId="4722" GiverType="Npc" X="-5483.62" Y="-2463.44" Z="89.3671" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcorePrevious="1196" HardcoreMinLevel="27" />
+    <Objective QuestId="1197" QuestName="The Sacred Flame" Type="CollectItem" ItemId="5869" CollectCount="1" />
+    <TurnIn QuestId="1197" QuestName="The Sacred Flame" TurnInId="4722" TurnInType="Npc" X="-5483.62" Y="-2463.44" Z="89.3671" />
+    <PickUp QuestId="1221" QuestName="Blueleaf Tubers" GiverId="3446" GiverType="Npc" X="-928.982" Y="-3697.23" Z="8.06642" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="20" HardcoreMinLevel="24" />
+    <TurnIn QuestId="1221" QuestName="Blueleaf Tubers" TurnInId="3446" TurnInType="Npc" X="-928.982" Y="-3697.23" Z="8.06642" />
+    <PickUp QuestId="1486" QuestName="Deviate Hides" GiverId="5767" GiverType="Npc" X="-796.8" Y="-2037.08" Z="96.8029" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="15" />
+    <TurnIn QuestId="1486" QuestName="Deviate Hides" TurnInId="5767" TurnInType="Npc" X="-796.8" Y="-2037.08" Z="96.8029" />
+    <PickUp QuestId="1487" QuestName="Deviate Eradication" GiverId="5768" GiverType="Npc" X="-802.192" Y="-2039.24" Z="96.6199" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="15" HardcoreMinLevel="19" />
+    <TurnIn QuestId="1487" QuestName="Deviate Eradication" TurnInId="5768" TurnInType="Npc" X="-802.192" Y="-2039.24" Z="96.6199" />
+    <PickUp QuestId="1489" QuestName="Hamuul Runetotem" GiverId="3448" GiverType="Npc" X="-544.992" Y="-2672.77" Z="95.8709" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="13" HardcorePrevious="880" HardcoreMinLevel="14" />
+    <TurnIn QuestId="1489" QuestName="Hamuul Runetotem" TurnInId="5769" TurnInType="Npc" X="-1048.74" Y="-303.954" Z="159.114" />
+    <PickUp QuestId="1490" QuestName="Nara Wildmane" GiverId="5769" GiverType="Npc" X="-1048.74" Y="-303.954" Z="159.114" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="10" HardcorePrevious="1489" HardcoreMinLevel="14" />
+    <TurnIn QuestId="1490" QuestName="Nara Wildmane" TurnInId="5770" TurnInType="Npc" X="-1069.95" Y="-272.894" Z="159.114" />
+    <PickUp QuestId="1491" QuestName="Smart Drinks" GiverId="3446" GiverType="Npc" X="-928.982" Y="-3697.23" Z="8.06642" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="865" HardcoreMinLevel="16" />
+    <TurnIn QuestId="1491" QuestName="Smart Drinks" TurnInId="3446" TurnInType="Npc" X="-928.982" Y="-3697.23" Z="8.06642" />
+    <PickUp QuestId="1492" QuestName="Wharfmaster Dizzywig" GiverId="3390" GiverType="Npc" X="-424.542" Y="-2589.88" Z="95.81668" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="9" HardcorePickupOrder="90" />
+    <Objective QuestId="1492" QuestName="Wharfmaster Dizzywig" Type="CollectItem" ItemId="6462" CollectCount="1" />
+    <TurnIn QuestId="1492" QuestName="Wharfmaster Dizzywig" TurnInId="3453" TurnInType="Npc" X="-985.599" Y="-3796.71" Z="5.1263" />
+    <PickUp QuestId="1656" QuestName="A Task Unfinished" GiverId="6775" GiverType="Npc" X="-3066.02" Y="68.8002" Z="79.38384" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcoreMinLevel="3" HardcorePickupOrder="29" />
+    <Objective QuestId="1656" QuestName="A Task Unfinished" Type="CollectItem" ItemId="7626" CollectCount="1" />
+    <TurnIn QuestId="1656" QuestName="A Task Unfinished" TurnInId="6747" TurnInType="Npc" X="-2365.37" Y="-347.31" Z="-8.956849" />
+    <PickUp QuestId="3094" QuestName="Verdant Note" GiverId="2980" GiverType="Npc" X="-2912.7" Y="-257.54" Z="52.94093" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcorePrevious="747" HardcoreMinLevel="1" HardcorePickupOrder="6" />
+    <Objective QuestId="3094" QuestName="Verdant Note" Type="CollectItem" ItemId="9581" CollectCount="1" />
+    <TurnIn QuestId="3094" QuestName="Verdant Note" TurnInId="3060" TurnInType="Npc" X="-2873.57" Y="-268.591" Z="53.91651" />
+    <PickUp QuestId="3261" QuestName="Jorn Skyseer" GiverId="3338" GiverType="Npc" X="-482.475" Y="-2670.19" Z="97.522" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="905" HardcoreMinLevel="16" />
+    <TurnIn QuestId="3261" QuestName="Jorn Skyseer" TurnInId="3387" TurnInType="Npc" X="-2382.81" Y="-1922.69" Z="95.8663" />
+    <PickUp QuestId="3281" QuestName="Stolen Silver" GiverId="3464" GiverType="Npc" X="-435.952" Y="-2639.21" Z="96.3588" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="869" HardcoreMinLevel="16" />
+    <Objective QuestId="3281" QuestName="Stolen Silver" Type="CollectItem" ItemId="5061" CollectCount="1" />
+    <TurnIn QuestId="3281" QuestName="Stolen Silver" TurnInId="3464" TurnInType="Npc" X="-435.952" Y="-2639.21" Z="96.3588" />
+    <PickUp QuestId="3376" QuestName="Break Sharptusk!" GiverId="3209" GiverType="Npc" X="-2910.455" Y="-248.1735" Z="52.94075" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="3" HardcoreMinLevel="3" HardcorePickupOrder="18" HardcoreWorkOrder="21" />
+    <Objective QuestId="3376" QuestName="Break Sharptusk!" Type="CollectItem" ItemId="10459" CollectCount="1" />
+    <TurnIn QuestId="3376" QuestName="Break Sharptusk!" TurnInId="3209" TurnInType="Npc" X="-2910.455" Y="-248.1735" Z="52.94075" />
+    <PickUp QuestId="3921" QuestName="Wenikee Boltbucket" GiverId="3442" GiverType="Npc" X="-902.036" Y="-3759.4" Z="11.6138" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="902" HardcoreMinLevel="12" />
+    <Objective QuestId="3921" QuestName="Wenikee Boltbucket" Type="CollectItem" ItemId="11142" CollectCount="1" />
+    <TurnIn QuestId="3921" QuestName="Wenikee Boltbucket" TurnInId="9316" TurnInType="Npc" X="858.144" Y="-2347.64" Z="91.9167" />
+    <PickUp QuestId="3922" QuestName="Nugget Slugs" GiverId="9316" GiverType="Npc" X="858.144" Y="-2347.64" Z="91.9167" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="3921" HardcoreMinLevel="13" />
+    <Objective QuestId="3922" QuestName="Nugget Slugs" Type="CollectItem" ItemId="11143" CollectCount="15" />
+    <TurnIn QuestId="3922" QuestName="Nugget Slugs" TurnInId="9316" TurnInType="Npc" X="858.144" Y="-2347.64" Z="91.9167" />
+    <PickUp QuestId="4021" QuestName="Counterattack!" GiverId="3389" GiverType="Npc" X="-307.136" Y="-1971.95" Z="96.48" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="852" HardcoreMinLevel="18" />
+    <TurnIn QuestId="4021" QuestName="Counterattack!" TurnInId="3389" TurnInType="Npc" X="-307.136" Y="-1971.95" Z="96.48" />
+    <PickUp QuestId="4542" QuestName="Message to Freewind Post" GiverId="10079" GiverType="Npc" X="-4617" Y="-1851.97" Z="86.06938" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="23" HardcorePickupOrder="190" />
+    <Objective QuestId="4542" QuestName="Message to Freewind Post" Type="CollectItem" ItemId="11886" CollectCount="1" />
+    <TurnIn QuestId="4542" QuestName="Message to Freewind Post" TurnInId="10537" TurnInType="Npc" X="-5454.95" Y="-2442.79" Z="90.19865" />
+    <PickUp QuestId="4767" QuestName="Wind Rider" GiverId="10377" GiverType="Npc" X="-5401.73" Y="-2410.17" Z="89.2762" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="27" />
+    <Objective QuestId="4767" QuestName="Wind Rider" Type="CollectItem" ItemId="12356" CollectCount="10" />
+    <TurnIn QuestId="4767" QuestName="Wind Rider" TurnInId="10377" TurnInType="Npc" X="-5401.73" Y="-2410.17" Z="89.2762" />
+    <PickUp QuestId="4770" QuestName="Homeward Bound" GiverId="10427" GiverType="Npc" X="-5156.69" Y="-1220.49" Z="48.7887" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="27" />
+    <TurnIn QuestId="4770" QuestName="Homeward Bound" TurnInId="10428" TurnInType="Npc" X="-4915.57" Y="-1381.18" Z="-52.6008" />
+    <PickUp QuestId="4821" QuestName="Alien Egg" GiverId="10539" GiverType="Npc" X="-5441.8" Y="-2397.47" Z="89.3227" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="24" />
+    <Objective QuestId="4821" QuestName="Alien Egg" Type="CollectItem" ItemId="12467" CollectCount="1" />
+    <TurnIn QuestId="4821" QuestName="Alien Egg" TurnInId="10539" TurnInType="Npc" X="-5441.8" Y="-2397.47" Z="89.3227" />
+    <PickUp QuestId="4841" QuestName="Pacify the Centaur" GiverId="10537" GiverType="Npc" X="-5454.95" Y="-2442.79" Z="90.2987" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcorePrevious="4542" HardcoreMinLevel="23" />
+    <Objective QuestId="4841" QuestName="Pacify the Centaur" Type="KillMob" MobId="4094" KillCount="12" />
+    <Objective QuestId="4841" QuestName="Pacify the Centaur" Type="KillMob" MobId="4093" KillCount="10" />
+    <Objective QuestId="4841" QuestName="Pacify the Centaur" Type="KillMob" MobId="4096" KillCount="6" />
+    <TurnIn QuestId="4841" QuestName="Pacify the Centaur" TurnInId="10537" TurnInType="Npc" X="-5454.95" Y="-2442.79" Z="90.2987" />
+    <PickUp QuestId="4865" QuestName="Serpent Wild" GiverId="10539" GiverType="Npc" X="-5441.8" Y="-2397.47" Z="89.3227" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcorePrevious="4821" HardcoreMinLevel="24" />
+    <TurnIn QuestId="4865" QuestName="Serpent Wild" TurnInId="10428" TurnInType="Npc" X="-4915.57" Y="-1381.18" Z="-52.6008" />
+    <PickUp QuestId="4904" QuestName="Free at Last" GiverId="10646" GiverType="Npc" X="-4742.52" Y="-2103" Z="83.7146" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="27" />
+    <TurnIn QuestId="4904" QuestName="Free at Last" TurnInId="10645" TurnInType="Npc" X="-5480.67" Y="-2456.03" Z="89.3671" />
+    <PickUp QuestId="4921" QuestName="Lost in Battle" GiverId="3432" GiverType="Npc" X="-520.983" Y="-2641.41" Z="95.8708" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcoreMinLevel="18" />
+    <Objective QuestId="4921" QuestName="Lost in Battle" Type="KillMob" MobId="10668" KillCount="1" />
+    <TurnIn QuestId="4921" QuestName="Lost in Battle" TurnInId="3432" TurnInType="Npc" X="-520.983" Y="-2641.41" Z="95.8708" />
+    <PickUp QuestId="5041" QuestName="Supplies for the Crossroads" GiverId="3429" GiverType="Npc" X="-473.202" Y="-2595.7" Z="103.806" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="12" />
+    <Objective QuestId="5041" QuestName="Supplies for the Crossroads" Type="CollectItem" ItemId="12708" CollectCount="1" />
+    <TurnIn QuestId="5041" QuestName="Supplies for the Crossroads" TurnInId="3429" TurnInType="Npc" X="-473.202" Y="-2595.7" Z="103.806" />
+    <PickUp QuestId="5042" QuestName="Agamaggan's Strength" GiverId="3430" GiverType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcorePrevious="5052" HardcoreMinLevel="18" />
+    <Objective QuestId="5042" QuestName="Agamaggan's Strength" Type="CollectItem" ItemId="5075" CollectCount="4" />
+    <TurnIn QuestId="5042" QuestName="Agamaggan's Strength" TurnInId="3430" TurnInType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" />
+    <PickUp QuestId="5043" QuestName="Agamaggan's Agility" GiverId="3430" GiverType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcorePrevious="5052" HardcoreMinLevel="18" />
+    <Objective QuestId="5043" QuestName="Agamaggan's Agility" Type="CollectItem" ItemId="5075" CollectCount="4" />
+    <TurnIn QuestId="5043" QuestName="Agamaggan's Agility" TurnInId="3430" TurnInType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" />
+    <PickUp QuestId="5044" QuestName="Wisdom of Agamaggan" GiverId="3430" GiverType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcorePrevious="5052" HardcoreMinLevel="18" />
+    <Objective QuestId="5044" QuestName="Wisdom of Agamaggan" Type="CollectItem" ItemId="5075" CollectCount="4" />
+    <TurnIn QuestId="5044" QuestName="Wisdom of Agamaggan" TurnInId="3430" TurnInType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" />
+    <PickUp QuestId="5045" QuestName="Rising Spirit" GiverId="3430" GiverType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcorePrevious="5052" HardcoreMinLevel="18" />
+    <Objective QuestId="5045" QuestName="Rising Spirit" Type="CollectItem" ItemId="5075" CollectCount="4" />
+    <TurnIn QuestId="5045" QuestName="Rising Spirit" TurnInId="3430" TurnInType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" />
+    <PickUp QuestId="5046" QuestName="Razorhide" GiverId="3430" GiverType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcorePrevious="5052" HardcoreMinLevel="18" />
+    <Objective QuestId="5046" QuestName="Razorhide" Type="CollectItem" ItemId="5075" CollectCount="4" />
+    <TurnIn QuestId="5046" QuestName="Razorhide" TurnInId="3430" TurnInType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" />
+    <PickUp QuestId="5052" QuestName="Blood Shards of Agamaggan" GiverId="3430" GiverType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="14" HardcorePrevious="878" HardcoreMinLevel="19" />
+    <Objective QuestId="5052" QuestName="Blood Shards of Agamaggan" Type="CollectItem" ItemId="5075" CollectCount="1" />
+    <TurnIn QuestId="5052" QuestName="Blood Shards of Agamaggan" TurnInId="3430" TurnInType="Npc" X="-2391.57" Y="-1891.09" Z="95.7874" />
+    <PickUp QuestId="5062" QuestName="Sacred Fire" GiverId="10428" GiverType="Npc" X="-4915.57" Y="-1381.18" Z="-52.6008" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="25" HardcorePrevious="4865" HardcoreMinLevel="25" />
+    <Objective QuestId="5062" QuestName="Sacred Fire" Type="CollectItem" ItemId="12732" CollectCount="10" />
+    <TurnIn QuestId="5062" QuestName="Sacred Fire" TurnInId="4046" TurnInType="Npc" X="-1065.08" Y="-212.398" Z="159.114" />
+    <PickUp QuestId="5064" QuestName="Grimtotem Spying" GiverId="10537" GiverType="Npc" X="-5454.95" Y="-2442.79" Z="90.2987" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcorePrevious="4841" HardcoreMinLevel="26" />
+    <Objective QuestId="5064" QuestName="Grimtotem Spying" Type="CollectItem" ItemId="12765" CollectCount="1" />
+    <Objective QuestId="5064" QuestName="Grimtotem Spying" Type="CollectItem" ItemId="12766" CollectCount="1" />
+    <Objective QuestId="5064" QuestName="Grimtotem Spying" Type="CollectItem" ItemId="12768" CollectCount="1" />
+    <TurnIn QuestId="5064" QuestName="Grimtotem Spying" TurnInId="10537" TurnInType="Npc" X="-5454.95" Y="-2442.79" Z="90.2987" />
+    <PickUp QuestId="5088" QuestName="Arikara" GiverId="4046" GiverType="Npc" X="-1065.08" Y="-212.398" Z="159.114" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcorePrevious="5062" HardcoreMinLevel="26" />
+    <TurnIn QuestId="5088" QuestName="Arikara" TurnInId="10428" TurnInType="Npc" X="-4915.57" Y="-1381.18" Z="-52.6008" />
+    <PickUp QuestId="5147" QuestName="Wanted - Arnak Grimtotem" GiverId="176115" GiverType="Object" X="-5458.62" Y="-2457.55" Z="89.2801" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="27" />
+    <Objective QuestId="5147" QuestName="Wanted - Arnak Grimtotem" Type="CollectItem" ItemId="12884" CollectCount="1" />
+    <TurnIn QuestId="5147" QuestName="Wanted - Arnak Grimtotem" TurnInId="10537" TurnInType="Npc" X="-5454.95" Y="-2442.79" Z="90.2987" />
+    <PickUp QuestId="5151" QuestName="Hypercapacitor Gizmo" GiverId="10941" GiverType="Npc" X="-4921.56" Y="-1376.35" Z="-52.529" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="28" />
+    <TurnIn QuestId="5151" QuestName="Hypercapacitor Gizmo" TurnInId="10941" TurnInType="Npc" X="-4921.56" Y="-1376.35" Z="-52.529" />
+    <PickUp QuestId="5723" QuestName="Testing an Enemy's Strength" GiverId="11833" GiverType="Npc" X="-1055.55" Y="-217.179" Z="159.062" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="9" HardcoreMinLevel="13" />
+    <TurnIn QuestId="5723" QuestName="Testing an Enemy's Strength" TurnInId="11833" TurnInType="Npc" X="-1055.55" Y="-217.179" Z="159.062" />
+    <PickUp QuestId="5926" QuestName="Heeding the Call" GiverId="3064" GiverType="Npc" X="-2315.75" Y="-442.634" Z="-5.35507" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="10" HardcoreMinLevel="10" />
+    <TurnIn QuestId="5926" QuestName="Heeding the Call" TurnInId="3033" TurnInType="Npc" X="-1039.41" Y="-281.56" Z="159.114" />
+    <PickUp QuestId="5927" QuestName="Heeding the Call" GiverId="3060" GiverType="Npc" X="-2873.57" Y="-268.591" Z="54.0531" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="10" HardcoreMinLevel="10" />
+    <TurnIn QuestId="5927" QuestName="Heeding the Call" TurnInId="3033" TurnInType="Npc" X="-1039.41" Y="-281.56" Z="159.114" />
+    <PickUp QuestId="6361" QuestName="A Bundle of Hides" GiverId="3483" GiverType="Npc" X="-350.079" Y="-2566.59" Z="97.4414" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="10" />
+    <Objective QuestId="6361" QuestName="A Bundle of Hides" Type="CollectItem" ItemId="16282" CollectCount="1" />
+    <TurnIn QuestId="6361" QuestName="A Bundle of Hides" TurnInId="3615" TurnInType="Npc" X="-437.137" Y="-2596" Z="95.8708" />
+    <PickUp QuestId="6362" QuestName="Ride to Thunder Bluff" GiverId="3615" GiverType="Npc" X="-437.137" Y="-2596" Z="95.8708" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="13" HardcorePrevious="6361" HardcoreMinLevel="10" />
+    <Objective QuestId="6362" QuestName="Ride to Thunder Bluff" Type="CollectItem" ItemId="16282" CollectCount="1" />
+    <TurnIn QuestId="6362" QuestName="Ride to Thunder Bluff" TurnInId="8359" TurnInType="Npc" X="-1238.58" Y="38.971" Z="127.147" />
+    <PickUp QuestId="6363" QuestName="Tal the Wind Rider Master" GiverId="8359" GiverType="Npc" X="-1238.58" Y="38.971" Z="127.147" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="10" HardcorePrevious="6362" HardcoreMinLevel="10" />
+    <Objective QuestId="6363" QuestName="Tal the Wind Rider Master" Type="CollectItem" ItemId="16283" CollectCount="1" />
+    <TurnIn QuestId="6363" QuestName="Tal the Wind Rider Master" TurnInId="2995" TurnInType="Npc" X="-1196.75" Y="26.0777" Z="177.033" />
+    <PickUp QuestId="6364" QuestName="Return to Jahan" GiverId="2995" GiverType="Npc" X="-1196.75" Y="26.0777" Z="177.033" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="6363" HardcoreMinLevel="10" />
+    <Objective QuestId="6364" QuestName="Return to Jahan" Type="CollectItem" ItemId="16283" CollectCount="1" />
+    <TurnIn QuestId="6364" QuestName="Return to Jahan" TurnInId="3483" TurnInType="Npc" X="-350.079" Y="-2566.59" Z="97.4414" />
+    <PickUp QuestId="6541" QuestName="Report to Kadrak" GiverId="3429" GiverType="Npc" X="-473.202" Y="-2595.7" Z="103.806" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="17" HardcoreMinLevel="17" />
+    <TurnIn QuestId="6541" QuestName="Report to Kadrak" TurnInId="8582" TurnInType="Npc" X="1246.34" Y="-2253.31" Z="108.372" />
+    <PickUp QuestId="6543" QuestName="The Warsong Reports" GiverId="8582" GiverType="Npc" X="1246.34" Y="-2253.31" Z="108.372" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="17" HardcoreMinLevel="17" />
+    <Objective QuestId="6543" QuestName="The Warsong Reports" Type="CollectItem" ItemId="16764" CollectCount="1" />
+    <Objective QuestId="6543" QuestName="The Warsong Reports" Type="CollectItem" ItemId="16763" CollectCount="1" />
+    <Objective QuestId="6543" QuestName="The Warsong Reports" Type="CollectItem" ItemId="16765" CollectCount="1" />
+    <TurnIn QuestId="6543" QuestName="The Warsong Reports" TurnInId="8582" TurnInType="Npc" X="1246.34" Y="-2253.31" Z="108.372" />
+    <PickUp QuestId="6548" QuestName="Avenge My Village" GiverId="11857" GiverType="Npc" X="-263" Y="-943" Z="12.439" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="16" />
+    <Objective QuestId="6548" QuestName="Avenge My Village" Type="KillMob" MobId="11910" KillCount="8" />
+    <Objective QuestId="6548" QuestName="Avenge My Village" Type="KillMob" MobId="11911" KillCount="6" />
+    <TurnIn QuestId="6548" QuestName="Avenge My Village" TurnInId="11857" TurnInType="Npc" X="-263" Y="-943" Z="12.439" />
+    <PickUp QuestId="6629" QuestName="Kill Grundig Darkcloud" GiverId="11857" GiverType="Npc" X="-263" Y="-943" Z="12.439" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcorePrevious="6548" HardcoreMinLevel="16" />
+    <Objective QuestId="6629" QuestName="Kill Grundig Darkcloud" Type="KillMob" MobId="11858" KillCount="1" />
+    <Objective QuestId="6629" QuestName="Kill Grundig Darkcloud" Type="KillMob" MobId="11912" KillCount="6" />
+    <TurnIn QuestId="6629" QuestName="Kill Grundig Darkcloud" TurnInId="11857" TurnInType="Npc" X="-263" Y="-943" Z="12.439" />
+    <PickUp QuestId="8360" QuestName="Dancing for Marzipan" GiverId="6746" GiverType="Npc" X="-1300.28" Y="38.4858" Z="129.292" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="10" HardcoreMinLevel="10" />
+    <Objective QuestId="8360" QuestName="Dancing for Marzipan" Type="KillMob" MobId="6746" KillCount="1" />
+    <TurnIn QuestId="8360" QuestName="Dancing for Marzipan" TurnInId="6746" TurnInType="Npc" X="-1300.28" Y="38.4858" Z="129.292" />
+    <PickUp QuestId="8673" QuestName="Bloodhoof the Elder" GiverId="15575" GiverType="Npc" X="-2103.06" Y="-438.984" Z="-7.22764" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcoreMinLevel="1" />
+    <TurnIn QuestId="8673" QuestName="Bloodhoof the Elder" TurnInId="15575" TurnInType="Npc" X="-2103.06" Y="-438.984" Z="-7.22764" />
+    <PickUp QuestId="8678" QuestName="Wheathoof the Elder" GiverId="15580" GiverType="Npc" X="-1012.62" Y="-245.095" Z="159.361" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="1" HardcoreMinLevel="1" />
+    <TurnIn QuestId="8678" QuestName="Wheathoof the Elder" TurnInId="15580" TurnInType="Npc" X="-1012.62" Y="-245.095" Z="159.361" />
+    <PickUp QuestId="8680" QuestName="Windtotem the Elder" GiverId="15582" GiverType="Npc" X="-869.85" Y="-3725.6" Z="24.4655" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="1" />
+    <TurnIn QuestId="8680" QuestName="Windtotem the Elder" TurnInId="15582" TurnInType="Npc" X="-869.85" Y="-3725.6" Z="24.4655" />
+    <PickUp QuestId="8682" QuestName="Skyseer the Elder" GiverId="15584" GiverType="Npc" X="-5435.71" Y="-2431.92" Z="89.3615" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="1" />
+    <TurnIn QuestId="8682" QuestName="Skyseer the Elder" TurnInId="15584" TurnInType="Npc" X="-5435.71" Y="-2431.92" Z="89.3615" />
+    <PickUp QuestId="8686" QuestName="High Mountain the Elder" GiverId="15588" GiverType="Npc" X="-2297.67" Y="-1948.05" Z="96.3634" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="1" />
+    <TurnIn QuestId="8686" QuestName="High Mountain the Elder" TurnInId="15588" TurnInType="Npc" X="-2297.67" Y="-1948.05" Z="96.3634" />
+    <PickUp QuestId="8717" QuestName="Moonwarden the Elder" GiverId="15597" GiverType="Npc" X="-460.237" Y="-2586.04" Z="99.476" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="1" />
+    <TurnIn QuestId="8717" QuestName="Moonwarden the Elder" TurnInId="15597" TurnInType="Npc" X="-460.237" Y="-2586.04" Z="99.476" />
+    <PickUp QuestId="8724" QuestName="Morningdew the Elder" GiverId="15604" GiverType="Npc" X="-6226.63" Y="-3917.87" Z="-59.7434" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="1" />
+    <TurnIn QuestId="8724" QuestName="Morningdew the Elder" TurnInId="15604" TurnInType="Npc" X="-6226.63" Y="-3917.87" Z="-59.7434" />
+    <PickUp QuestId="9264" QuestName="Investigate the Scourge of Thunder Bluff" GiverId="16490" GiverType="Npc" X="-1346.69" Y="192.28" Z="61.5735" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="1" HardcoreMinLevel="8" />
+    <TurnIn QuestId="9264" QuestName="Investigate the Scourge of Thunder Bluff" TurnInId="16490" TurnInType="Npc" X="-1346.69" Y="192.28" Z="61.5735" />
+    <PickUp QuestId="9267" QuestName="Mending Old Wounds" GiverId="16418" GiverType="Npc" X="-944.93" Y="-3580.12" Z="27.5845" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="15" HardcoreMinLevel="15" />
+    <Objective QuestId="9267" QuestName="Mending Old Wounds" Type="CollectItem" ItemId="2589" CollectCount="40" />
+    <Objective QuestId="9267" QuestName="Mending Old Wounds" Type="CollectItem" ItemId="3371" CollectCount="4" />
+    <TurnIn QuestId="9267" QuestName="Mending Old Wounds" TurnInId="16418" TurnInType="Npc" X="-944.93" Y="-3580.12" Z="27.5845" />
+    <PickUp QuestId="9431" QuestName="A Different Approach" GiverId="17093" GiverType="Npc" X="-5444.92" Y="-2466.51" Z="89.3877" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="26" />
+    <Objective QuestId="9431" QuestName="A Different Approach" Type="CollectItem" ItemId="23643" CollectCount="2" />
+    <TurnIn QuestId="9431" QuestName="A Different Approach" TurnInId="10941" TurnInType="Npc" X="-4921.56" Y="-1376.35" Z="-52.529" />
+    <PickUp QuestId="9433" QuestName="A Dip in the Moonwell" GiverId="10941" GiverType="Npc" X="-4921.56" Y="-1376.35" Z="-52.529" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcorePrevious="9431" HardcoreMinLevel="26" />
+    <Objective QuestId="9433" QuestName="A Dip in the Moonwell" Type="CollectItem" ItemId="23670" CollectCount="1" />
+    <Objective QuestId="9433" QuestName="A Dip in the Moonwell" Type="CollectItem" ItemId="23675" CollectCount="1" />
+    <TurnIn QuestId="9433" QuestName="A Dip in the Moonwell" TurnInId="10941" TurnInType="Npc" X="-4921.56" Y="-1376.35" Z="-52.529" />
+    <PickUp QuestId="9434" QuestName="Testing the Tonic" GiverId="10941" GiverType="Npc" X="-4921.56" Y="-1376.35" Z="-52.529" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcorePrevious="9433" HardcoreMinLevel="26" />
+    <Objective QuestId="9434" QuestName="Testing the Tonic" Type="CollectItem" ItemId="23644" CollectCount="1" />
+    <TurnIn QuestId="9434" QuestName="Testing the Tonic" TurnInId="17093" TurnInType="Npc" X="-5444.92" Y="-2466.51" Z="89.3877" />
+    <PickUp QuestId="11129" QuestName="Kyle's Gone Missing!" GiverId="23618" GiverType="Npc" X="-2097.52" Y="-430.539" Z="-6.62822" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="5" HardcoreMinLevel="5" />
+    <Objective QuestId="11129" QuestName="Kyle's Gone Missing!" Type="KillMob" MobId="23616" KillCount="1" />
+    <TurnIn QuestId="11129" QuestName="Kyle's Gone Missing!" TurnInId="23618" TurnInType="Npc" X="-2097.52" Y="-430.539" Z="-6.62822" />
+    <PickUp QuestId="12362" QuestName="Candy Bucket" GiverId="190065" GiverType="Object" X="-2363.67" Y="-345.607" Z="-8.95699" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcoreMinLevel="1" />
+    <TurnIn QuestId="12362" QuestName="Candy Bucket" TurnInId="190065" TurnInType="Object" X="-2363.67" Y="-345.607" Z="-8.95699" />
+    <PickUp QuestId="12367" QuestName="Candy Bucket" GiverId="190070" GiverType="Object" X="-1301.73" Y="40.5221" Z="129.209" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="1" HardcoreMinLevel="1" />
+    <TurnIn QuestId="12367" QuestName="Candy Bucket" TurnInId="190070" TurnInType="Object" X="-1301.73" Y="40.5221" Z="129.209" />
+    <PickUp QuestId="12374" QuestName="Candy Bucket" GiverId="190076" GiverType="Object" X="-408.149" Y="-2642.81" Z="96.223" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="1" />
+    <TurnIn QuestId="12374" QuestName="Candy Bucket" TurnInId="190076" TurnInType="Object" X="-408.149" Y="-2642.81" Z="96.223" />
+    <PickUp QuestId="12375" QuestName="Candy Bucket" GiverId="190077" GiverType="Object" X="-2378.77" Y="-1994.53" Z="96.7048" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="1" />
+    <TurnIn QuestId="12375" QuestName="Candy Bucket" TurnInId="190077" TurnInType="Object" X="-2378.77" Y="-1994.53" Z="96.7048" />
+    <PickUp QuestId="12379" QuestName="Candy Bucket" GiverId="190081" GiverType="Object" X="-5476.96" Y="-2462.54" Z="89.2837" HardcoreMap="1" HardcoreZone="400" HardcoreTurnInMap="1" HardcoreTurnInZone="400" HardcoreRequiredLevel="25" HardcoreMinLevel="1" />
+    <TurnIn QuestId="12379" QuestName="Candy Bucket" TurnInId="190081" TurnInType="Object" X="-5476.96" Y="-2462.54" Z="89.2837" />
+    <PickUp QuestId="12396" QuestName="Candy Bucket" GiverId="190102" GiverType="Object" X="-1050.04" Y="-3667.06" Z="23.8903" HardcoreMap="1" HardcoreZone="17" HardcoreTurnInMap="1" HardcoreTurnInZone="17" HardcoreRequiredLevel="13" HardcoreMinLevel="1" />
+    <TurnIn QuestId="12396" QuestName="Candy Bucket" TurnInId="190102" TurnInType="Object" X="-1050.04" Y="-3667.06" Z="23.8903" />
+    <PickUp QuestId="14176" QuestName="The Grateful Dead" GiverId="34480" GiverType="Npc" X="-979.089" Y="-79.9653" Z="19.9662" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="1" HardcoreMinLevel="1" />
+    <Objective QuestId="14176" QuestName="The Grateful Dead" Type="CollectItem" ItemId="46691" CollectCount="1" />
+    <TurnIn QuestId="14176" QuestName="The Grateful Dead" TurnInId="34480" TurnInType="Npc" X="-979.089" Y="-79.9653" Z="19.9662" />
+    <PickUp QuestId="24614" QuestName="A Gift for the High Chieftain" GiverId="38044" GiverType="Npc" X="-1223.83" Y="62.5435" Z="129.123" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="1" HardcoreMinLevel="1" />
+    <Objective QuestId="24614" QuestName="A Gift for the High Chieftain" Type="CollectItem" ItemId="49916" CollectCount="1" />
+    <TurnIn QuestId="24614" QuestName="A Gift for the High Chieftain" TurnInId="3057" TurnInType="Npc" X="-1209.64" Y="-112.698" Z="163.882" />
+    <PickUp QuestId="24629" QuestName="A Perfect Puff of Perfume" GiverId="37675" GiverType="Npc" X="-1224.81" Y="67.5514" Z="130.815" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="1" HardcoreMinLevel="1" />
+    <Objective QuestId="24629" QuestName="A Perfect Puff of Perfume" Type="KillMob" MobId="37990" KillCount="10" />
+    <TurnIn QuestId="24629" QuestName="A Perfect Puff of Perfume" TurnInId="37675" TurnInType="Npc" X="-1224.81" Y="67.5514" Z="130.815" />
+    <PickUp QuestId="24635" QuestName="A Cloudlet of Classy Cologne" GiverId="37675" GiverType="Npc" X="-1224.81" Y="67.5514" Z="130.815" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="1" HardcoreMinLevel="1" />
+    <Objective QuestId="24635" QuestName="A Cloudlet of Classy Cologne" Type="KillMob" MobId="37990" KillCount="10" />
+    <TurnIn QuestId="24635" QuestName="A Cloudlet of Classy Cologne" TurnInId="37675" TurnInType="Npc" X="-1224.81" Y="67.5514" Z="130.815" />
+    <PickUp QuestId="24636" QuestName="Bonbon Blitz" GiverId="37675" GiverType="Npc" X="-1224.81" Y="67.5514" Z="130.815" HardcoreMap="1" HardcoreZone="1638" HardcoreTurnInMap="1" HardcoreTurnInZone="1638" HardcoreRequiredLevel="1" HardcoreMinLevel="1" />
+    <Objective QuestId="24636" QuestName="Bonbon Blitz" Type="KillMob" MobId="37990" KillCount="10" />
+    <TurnIn QuestId="24636" QuestName="Bonbon Blitz" TurnInId="37675" TurnInType="Npc" X="-1224.81" Y="67.5514" Z="130.815" />
+    <PickUp QuestId="24857" QuestName="Attack on Camp Narache" GiverId="3076" GiverType="Object" X="-3105.46" Y="-1201.16" Z="85.2409" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcoreMinLevel="2" HardcorePickupOrder="22" />
+    <Objective QuestId="24857" QuestName="Attack on Camp Narache" Type="CollectItem" ItemId="4850" CollectCount="1" />
+    <TurnIn QuestId="24857" QuestName="Attack on Camp Narache" TurnInId="2981" TurnInType="Npc" X="-2877.95" Y="-221.83" Z="54.82067" />
+  </QuestOrder>
+  <HardcoreGrindArea Map="1" Zone="215" MinLevel="1" MaxLevel="5">
+    <Point X="-3309.437" Y="-110.154" Z="69.0927" />
+    <Point X="-3374.794" Y="-322.5732" Z="65.94479" />
+  </HardcoreGrindArea>
+  <HardcoreGrindArea Map="1" Zone="215" MinLevel="1" MaxLevel="6">
+    <Point X="-2545.408" Y="-704.3111" Z="-8.87939" />
+  </HardcoreGrindArea>
+  <HardcoreGrindArea Map="1" Zone="215" MinLevel="1" MaxLevel="10">
+    <Point X="-1384.277" Y="-837.7087" Z="-9.543774" />
+    <Point X="-1211.556" Y="-846.087" Z="-13.03575" />
+    <Point X="-1046.112" Y="-1048.293" Z="18.26843" />
+    <Point X="-1186.263" Y="-1035.353" Z="1.004956" />
+  </HardcoreGrindArea>
+  <HardcoreGrindArea Map="1" Zone="215" MinLevel="1" MaxLevel="12">
+    <Point X="-762.5851" Y="-156.4025" Z="-26.94648" />
+  </HardcoreGrindArea>
+  <HardcoreGrindArea Map="1" Zone="17" MinLevel="13" MaxLevel="13">
+    <Point X="-475.4113" Y="-2812.16" Z="91.70092" />
+  </HardcoreGrindArea>
+  <HardcoreGrindArea Map="1" Zone="17" MinLevel="13" MaxLevel="17">
+    <Point X="-1371.935" Y="-3717.913" Z="81.11038" />
+    <Point X="-1543.099" Y="-3711.794" Z="91.82275" />
+    <Point X="-1605.019" Y="-3688.989" Z="91.5978" />
+    <Point X="-1699.528" Y="-3615.867" Z="91.70361" />
+    <Point X="-1901.855" Y="-3301.396" Z="70.93479" />
+  </HardcoreGrindArea>
+  <HardcoreGrindArea Map="1" Zone="17" MinLevel="17" MaxLevel="24">
+    <Point X="-3088.724" Y="-2028.099" Z="92.53934" />
+    <Point X="-2890.752" Y="-2181.442" Z="93.0615" />
+    <Point X="-2479.043" Y="-2442.349" Z="92.7681" />
+    <Point X="-2421.438" Y="-2266.254" Z="94.93148" />
+    <Point X="-2276.818" Y="-2290.161" Z="92.70407" />
+    <Point X="-2534.598" Y="-2004.784" Z="91.69097" />
+  </HardcoreGrindArea>
+  <HardcoreGrindArea Map="1" Zone="400" MinLevel="25" MaxLevel="29">
+    <Point X="-5144.568" Y="-1345.151" Z="-50.32915" />
+    <Point X="-4699.271" Y="-1256.684" Z="-51.82642" />
+    <Point X="-5604.034" Y="-2222.646" Z="-59.43716" />
+    <Point X="-5710.772" Y="-2532.333" Z="-53.70943" />
+    <Point X="-5180.032" Y="-2452.704" Z="-52.4817" />
+  </HardcoreGrindArea>
+</HBProfile>

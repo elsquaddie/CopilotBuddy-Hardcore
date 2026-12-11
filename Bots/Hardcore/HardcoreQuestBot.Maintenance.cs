@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using Styx;
+using Styx.CommonBot.CharacterManagement;
 using Styx.Database;
 using Styx.Helpers;
 using Styx.Logic;
@@ -25,6 +26,21 @@ public partial class HardcoreQuestBot
         [Stat.Spirit] = 1.2f, [Stat.SpellPower] = 3f, [Stat.HitRatingSpell] = 1.25f,
         [Stat.Mana] = .12f, [Stat.Agility] = .4f, [Stat.DPS] = 1.3f
     });
+
+    private static readonly WeightSet FeralLevelingGear = CreateFeralLevelingGear();
+
+    private static WeightSet CreateFeralLevelingGear()
+    {
+        var weights = new Dictionary<Stat, float>(BalanceLevelingGear.Weights);
+        foreach (var (itemStat, weight) in AutoEquipper.DruidHybridStatWeights)
+            if (Enum.TryParse(itemStat.ToString(), out Stat stat))
+                weights[stat] = weight;
+        return new WeightSet("Hardcore Feral/Balance Leveling", weights);
+    }
+
+    internal WeightSet LevelingGear => _options.EnableSoloFeralMelee &&
+        SoloFeralRotation.Form(_scene.Me.Level, Known(SoloFeralRotation.BearForm) != null,
+            Known(SoloFeralRotation.CatForm) != null) != 0 ? FeralLevelingGear : BalanceLevelingGear;
 
     private sealed record GearUpgrade(WoWItem Item, InventorySlot Slot, float Gain);
     private (ulong Guid, uint Entry, InventorySlot Slot, double Expires)? _pendingEquip;
@@ -171,7 +187,7 @@ public partial class HardcoreQuestBot
         if (me.IsCasting || me.IsMoving || me.IsFalling) return false;
         var position = HardcoreTelemetry.XY(me.Location);
         if (!Clear([new(position, 0), new(position, 2)], NoTarget)) return false;
-        if (_scene.Now < _refreshmentUntil || me.GetAllAuras().Any(aura => aura.Name is "Food" or "Drink" or "Refreshment")) return true;
+        if (_scene.Now < _refreshmentUntil || me.GetAllAuras().Any(aura => Consumable.IsRefreshmentEffect(aura.Name))) return true;
         if (me.HealthPercent >= 65 && me.ManaPercent >= 50) return false;
         var item = me.HealthPercent < 65 ? Consumable.GetBestFood(false) : null;
         if (item == null && me.ManaPercent < 50) item = Consumable.GetBestDrink(false);
@@ -203,12 +219,13 @@ public partial class HardcoreQuestBot
         var position = HardcoreTelemetry.XY(me.Location);
         if (!Clear([new(position, 0), new(position, 1)], NoTarget)) return false;
 
+        var weights = LevelingGear;
         var upgrades = from item in me.BagItems
                        where IsWearable(item, me)
                        from slot in InventoryManager.GetInventorySlotsByEquipSlot(item.ItemInfo.InventoryType)
                        where IsSafeSlot(item, slot, equipped)
-                       let gain = BalanceLevelingGear.EvaluateItem(item.ItemInfo) -
-                           BalanceLevelingGear.EvaluateItem(ReadEquipmentSlot(equipped, slot)?.ItemInfo)
+                       let gain = weights.EvaluateItem(item.ItemInfo) -
+                           weights.EvaluateItem(ReadEquipmentSlot(equipped, slot)?.ItemInfo)
                        where gain > .25f
                        select new GearUpgrade(item, slot, gain);
         var best = upgrades.MaxBy(upgrade => upgrade.Gain);
@@ -245,7 +262,10 @@ public partial class HardcoreQuestBot
                     InventoryType.Wrist or InventoryType.Hand or InventoryType.Cloak)) continue;
             var slots = InventoryManager.GetInventorySlotsByEquipSlot(info.InventoryType);
             if (slots.Count != 1 || ReadEquipmentSlot(equipped, slots[0])?.ItemInfo is not { } current) continue;
-            if (BalanceLevelingGear.EvaluateItem(current) > BalanceLevelingGear.EvaluateItem(info) + .25f) result.Add(item);
+            if (BalanceLevelingGear.EvaluateItem(current) <= BalanceLevelingGear.EvaluateItem(info) + .25f) continue;
+            if (_options.EnableSoloFeralMelee &&
+                FeralLevelingGear.EvaluateItem(current) <= FeralLevelingGear.EvaluateItem(info) + .25f) continue;
+            result.Add(item);
         }
         return result;
     }

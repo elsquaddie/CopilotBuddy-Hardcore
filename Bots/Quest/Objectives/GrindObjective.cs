@@ -184,7 +184,8 @@ public class GrindObjective : QuestObjective
 
     public override WoWPoint GetObjectiveLocation()
     {
-        List<WoWUnit> list = ObjectManager.GetObjectsOfType<WoWUnit>().Where<WoWUnit>((Func<WoWUnit, bool>)(unit => this.IsMobObjective(unit))).ToList<WoWUnit>();
+        List<WoWUnit> list = ObjectManager.GetObjectsOfType<WoWUnit>()
+            .Where(unit => this.IsMobObjective(unit) && Hardcore.HardcoreQuestBot.Active?.CanChooseQuestMob(unit) != false).ToList();
         if (list.Count <= 0)
         {
             if (!this.cachedObjectiveLocation.HasValue)

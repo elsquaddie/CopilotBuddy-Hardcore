@@ -6,6 +6,7 @@
 | Найти обычный квестовый движок | [QuestBot](../Bots/Quest/QuestBot.cs), [исполнение дерева](../Styx/Logic/BehaviorTree/TreeRoot.cs) |
 | Разобраться, почему Hardcore не начал действие | [Архитектура Hardcore](hardcore.md) и [разбор журнала](verification.md#журнал) |
 | Настроить выбор Decisions при тупике и проверить результат | [Decisions при тупиках](hardcore-decisions.md) |
+| Воспроизвести сравнение боевой политики и Decisions | [Офлайн-проверка решений](hardcore-offline.md) |
 | Проверить прямое агро, связанные группы и цепочки помощи | [Оценка угроз перед пулом](hardcore-threats.md) |
 | Изменить проверку шага или пути отхода | [Правила Hardcore](../Bots/Hardcore/HardcorePolicy.cs), [навигатор](../Styx/Logic/Pathing/Navigator.cs), [нативные вызовы](../Tripper/Navigation/NativeMethods.cs) |
 | Изменить генерацию профилей или состав ZIP | [Упаковка и профили](../Tools/HardcoreRelease/package.py) |

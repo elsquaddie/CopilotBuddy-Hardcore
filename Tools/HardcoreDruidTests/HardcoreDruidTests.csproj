@@ -9,7 +9,11 @@
     <Compile Include="../../Bots/Hardcore/HardcorePolicy.cs" Link="HardcorePolicy.cs" />
     <Compile Include="../../Bots/Hardcore/SocialAggro.cs" Link="SocialAggro.cs" />
     <Compile Include="../../Bots/Hardcore/DetourExchange.cs" Link="DetourExchange.cs" />
+    <Compile Include="../../Bots/Hardcore/HardcoreQuestBot.NavigationMemory.cs" Link="HardcoreQuestBot.NavigationMemory.cs" />
+    <Compile Include="../../Bots/Hardcore/QuestRoute.cs" Link="QuestRoute.cs" />
     <Compile Include="../../Bots/Hardcore/CharacterHistory.cs" Link="CharacterHistory.cs" />
+    <Compile Include="../../Bots/Hardcore/LevelingDecisionClient.cs" Link="LevelingDecisionClient.cs" />
+    <Compile Include="../../Bots/Hardcore/LevelingGoal.cs" Link="LevelingGoal.cs" />
     <Compile Include="../../Bots/Hardcore/PreemptiveRoot.cs" Link="PreemptiveRoot.cs" />
     <Compile Include="../../TreeSharp/Composite.cs" Link="TreeSharp/Composite.cs" />
     <Compile Include="../../TreeSharp/RunStatus.cs" Link="TreeSharp/RunStatus.cs" />

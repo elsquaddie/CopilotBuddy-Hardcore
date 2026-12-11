@@ -39,10 +39,16 @@
 
   <!-- Exclude standalone tool projects from the main bot build -->
   <ItemGroup>
+    <None Update="Hardcore Profiles\Mulgore-catalog.xml;Hardcore Profiles\Tauren-WRobot-1-30.xml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Remove="Tools\**" />
     <EmbeddedResource Remove="Tools\**" />
     <None Remove="Tools\**" />
     <Content Remove="Tools\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Tools\HardcoreAdvisor\Invoke-LevelingAdvisor.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Exclude runtime output/ folder from the build (Bots/, Plugins/, Routines/, profiles, data, etc. live next to the exe at runtime, not in the project) -->

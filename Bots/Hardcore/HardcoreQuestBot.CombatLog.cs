@@ -40,7 +40,8 @@ public partial class HardcoreQuestBot
     {
         var me = _scene.Me;
         var duration = me.IsCasting && me.Casting == spell.Id ? me.CurrentCastTimeLeft.TotalMilliseconds : spell.CastTime;
-        return CombatCastWindow.CanComplete(me.HealthPercent, _healthLossPerSecond, duration, StyxWoW.WoWClient.Latency);
+        double reserve = _scene.Engaged is [var enemy] && SafeTarget(enemy) ? 5 : 45;
+        return CombatCastWindow.CanComplete(me.HealthPercent, _healthLossPerSecond, duration, StyxWoW.WoWClient.Latency, reserve);
     }
 
     private void LogCombatSnapshot(FightFrame frame, FightDecision choice)
@@ -81,7 +82,7 @@ public partial class HardcoreQuestBot
             }).ToArray();
         var snapshot = new
         {
-            action = choice.Action.ToString(), level = me.Level, hp = Math.Round(frame.Health, 1), mana = Math.Round(frame.Mana, 1),
+            action = choice.Action.ToString(), reason = choice.Reason, outlook = _combat.Outlook.ToString(), level = me.Level, hp = Math.Round(frame.Health, 1), mana = Math.Round(frame.Mana, 1),
             manaPoints = me.CurrentMana, hpLossPerSecond = Math.Round(_healthLossPerSecond, 1), latencyMs = StyxWoW.WoWClient.Latency,
             castId = me.IsCasting ? me.Casting : 0, castLeftMs = (int)Math.Clamp(me.CurrentCastTimeLeft.TotalMilliseconds, 0, 60000),
             moving = me.IsMoving, globalCooldown = SpellManager.GlobalCooldown,

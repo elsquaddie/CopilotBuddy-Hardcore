@@ -10,7 +10,8 @@ namespace Bots.Hardcore;
 
 internal sealed class HardcoreTelemetry
 {
-    private record Recent(WoWPoint Point, double Distance, double When, bool Standing, bool InSight, double PlayerSpeed);
+    private record Recent(WoWPoint Point, double Distance, double When, bool Standing, bool InSight, double PlayerSpeed,
+        double? AggroRange, double RangeExpires);
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private Dictionary<ulong, Recent> _recent = [];
     private Dictionary<ulong, Recent> _beforeAggro = [];
@@ -67,8 +68,26 @@ internal sealed class HardcoreTelemetry
             }
             if (!speed.HasValue && !u.IsMoving) speed = Vector2.Zero;
             bool seen = Math.Abs(position.Z - p.Z) <= 2.5f && position.Distance2D(p) <= 70 && u.InLineOfSpellSight;
-            next[u.Guid] = new(p, position.Distance2D(p), now, !u.IsMoving, seen, me.MovementInfo.CurrentSpeed);
-            tracks.Add(new(mob.Guid, mob.Entry, u.Level, mob.Position, speed));
+            var distance = position.Distance2D(p);
+            double? range = null;
+            double expires = 0;
+            int level = u.Level;
+            if (distance <= 80 && level > 0 && level <= me.Level + 1 && !u.Elite)
+            {
+                if (old != null && now < old.RangeExpires)
+                {
+                    range = old.AggroRange;
+                    expires = old.RangeExpires;
+                }
+                else
+                {
+                    if (u.GetCachedInfo(out var info) && info.Rank == (int)WoWUnitClassificationType.Normal && !me.IsStealthed)
+                        range = u.MyAggroRange;
+                    expires = now + 2;
+                }
+            }
+            next[u.Guid] = new(p, distance, now, !u.IsMoving, seen, me.MovementInfo.CurrentSpeed, range, expires);
+            tracks.Add(new(mob.Guid, mob.Entry, level, mob.Position, speed, range));
         }
         if (!_inCombat && Busy)
         {

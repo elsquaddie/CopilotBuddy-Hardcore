@@ -3,6 +3,7 @@ using Styx;
 using Styx.Database;
 using Styx.Helpers;
 using Styx.Logic;
+using Styx.Logic.Inventory;
 using Styx.Logic.Inventory.Frames.Gossip;
 using Styx.Logic.Inventory.Frames.Merchant;
 using Styx.Logic.Inventory.Frames.Quest;
@@ -74,6 +75,46 @@ public partial class HardcoreQuestBot
         _capitalSaleAttempted = _openedVendor = false;
     }
 
+    private int TryRepairAtOpenMerchant(WoWUnit vendor)
+    {
+        if (_scene.Busy || Vendors.RepairDisabled || !AllowInteract(vendor) ||
+            ProfileManager.CurrentProfile is not { } profile ||
+            _scene.Me.LowestDurabilityPercent > profile.MinDurability) return 0;
+
+        // Read the live quote and check personal funds in the same call that requests the repair.
+        int cost = Lua.GetReturnVal<int>("""
+            if UnitAffectingCombat("player") or not MerchantFrame or not MerchantFrame:IsVisible()
+                or not CanMerchantRepair() then return 0 end
+            local price, canRepair = GetRepairAllCost()
+            if not canRepair or not price or price <= 0 or price > GetMoney() then return 0 end
+            RepairAllItems()
+            return price
+            """, 0);
+        if (cost > 0)
+            Logging.Write("[Hardcore] requested equipment repair at NPC {0} for {1} copper", vendor.Entry, cost);
+        return cost;
+    }
+
+    private void RestockAtOpenMerchant(MerchantFrame merchant, int repairCost)
+    {
+        if (!_options.RestockAtVendor || _scene.Busy) return;
+        var me = _scene.Me;
+        int slots = (int)me.FreeNormalBagSlots;
+        // Leave two slots for quest loot and at least three quarters of the remaining money for training.
+        ulong budget = me.Coinage > (ulong)repairCost ? (me.Coinage - (ulong)repairCost) / 4 : 0;
+        foreach (bool drink in new[] { true, false })
+        {
+            if (slots <= 2 || budget <= 0) break;
+            if ((drink ? Consumable.GetBestDrink(false) : Consumable.GetBestFood(false)) != null) continue;
+            int index = drink ? merchant.GetBestDrinkFromVendor() : merchant.GetBestFoodFromVendor();
+            if (merchant.GetMerchantItemByIndex(index) is not { ExtendedCostId: 0, BuyPrice: > 0 } item ||
+                item.NumAvailable == 0 || item.BuyPrice > budget || !merchant.BuyItem(index, 1)) continue;
+            budget -= item.BuyPrice;
+            slots--;
+            Logging.WriteDebug($"[HardcoreInventory] requested one pack of {item.Name} for {item.BuyPrice} copper");
+        }
+    }
+
     private bool TryCapitalSale()
     {
         if (!_options.SellGreyOnCapitalVisit) return false;
@@ -115,12 +156,20 @@ public partial class HardcoreQuestBot
             if (_scene.Now < _saleVerifyAt) return true;
             Status(me.Coinage > before ? $"vendor sold items (+{me.Coinage - before} copper, {me.FreeNormalBagSlots} free slots)" :
                 "town vendor sale produced no confirmed proceeds");
-            if (merchant.IsVisible && merchant.Merchant?.Guid == _capitalVendor) merchant.Close();
+            if (merchant.IsVisible && merchant.Merchant is { } currentVendor && currentVendor.Guid == _capitalVendor)
+            {
+                int repairCost = TryRepairAtOpenMerchant(currentVendor);
+                RestockAtOpenMerchant(merchant, repairCost);
+                merchant.Close();
+            }
+            _capitalSaleAttempted = bagsFull;
+            _vendorCheckAt = _scene.Now + 20;
             _copperBeforeSale = null;
             _capitalVendor = 0;
             return true;
         }
-        if (_capitalSaleAttempted) return HoldForBags("bags still full after selling junk and inferior clothes");
+        if (_capitalSaleAttempted && bagsFull) return HoldForBags("bags still full after selling junk and inferior clothes");
+        _capitalSaleAttempted = false;
 
         if (_bagVendor is { } destination)
         {

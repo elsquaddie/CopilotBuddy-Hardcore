@@ -3,6 +3,7 @@
 // Assembly: Honorbuddy, Version=2.0.0.5999, Culture=neutral, PublicKeyToken=50a565ab5c01ae50
 // Based on HB 4.3.4 ActionSelectReward
 
+using Bots.Hardcore;
 using Styx.Helpers;
 using Styx.Logic.Inventory;
 using Styx.Logic.Inventory.Frames.Quest;
@@ -34,7 +35,8 @@ public class ActionSelectReward : Action
         {
             Styx.WoWInternals.WoWCache.WoWCache.QuestCacheEntry internalInfo = currentShownQuest.InternalInfo;
 
-            // First pass: stat-weight evaluation via WeightSetEx (HB 4.3.4 pattern)
+            var hardcoreWeights = HardcoreQuestBot.Active?.LevelingGear;
+            // First pass: use the active bot's stat weights for equippable rewards.
             for (int i = 0; i < internalInfo.RewardChoiceItem.Length; i++)
             {
                 int itemId = internalInfo.RewardChoiceItem[i];
@@ -46,13 +48,17 @@ public class ActionSelectReward : Action
                 if (itemInfo == null || !ObjectManager.Me.CanEquipItem(itemInfo))
                     continue;
 
-                string itemLink = Lua.GetReturnVal<string>(
-                    string.Format("return GetQuestItemLink('choice', {0})", i + 1), 0U);
-                if (string.IsNullOrEmpty(itemLink))
-                    continue;
-
-                ItemStats itemStats = new ItemStats(itemLink);
-                float score = _weightSet.EvaluateItem(itemInfo, itemStats);
+                float score;
+                if (hardcoreWeights != null)
+                    score = hardcoreWeights.EvaluateItem(itemInfo);
+                else
+                {
+                    string itemLink = Lua.GetReturnVal<string>(
+                        string.Format("return GetQuestItemLink('choice', {0})", i + 1), 0U);
+                    if (string.IsNullOrEmpty(itemLink))
+                        continue;
+                    score = _weightSet.EvaluateItem(itemInfo, new ItemStats(itemLink));
+                }
                 if (score > bestScore)
                 {
                     bestScore = score;

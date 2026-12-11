@@ -9,6 +9,8 @@ using Styx.Logic.Pathing;
 
 namespace Bots.Hardcore;
 
+internal readonly record struct GrindWaypoint(uint Zone, int MinLevel, int MaxLevel, WoWPoint Point);
+
 internal sealed class HardcoreSettings
 {
     public string CalibrationId { get; init; } = "local-realm";
@@ -20,11 +22,14 @@ internal sealed class HardcoreSettings
     public string[] WhisperAutoReplyTo { get; init; } = [];
     public bool EnableShadowmeldEscape { get; init; }
     public bool EnableHerbalism { get; init; }
+    public bool EnableSoloFeralMelee { get; init; }
     public bool EnableTravelJumps { get; init; }
     public bool EnableDecisionsDetours { get; init; }
+    public bool EnableLevelingDecisions { get; init; }
     public bool EnableNeutralExperience { get; init; } = true;
     public bool AllowNeutralPulls { get; init; } = true;
     public bool SellGreyOnCapitalVisit { get; init; }
+    public bool RestockAtVendor { get; init; }
     public string WhisperText { get; init; } = "[Автоответ] Сейчас занят. Прочитаю сообщение, когда вернусь.";
 
     private static string Folder => Path.Combine(Logging.ApplicationPath, "Hardcore");
@@ -57,21 +62,46 @@ internal sealed class HardcoreSettings
         File.Move(pending, path, true);
     }
 
-    public static WoWPoint[] CheckProfile(string? path, out Dictionary<uint, int>? catalog)
+    public static WoWPoint[] CheckProfile(string? path, uint currentMap, out Dictionary<uint, CatalogRule>? catalog,
+        out GrindWaypoint[] grindPoints)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             throw new InvalidDataException("Load a local Hardcore quest profile first.");
         using var reader = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
         var document = XDocument.Load(reader);
         catalog = null;
+        uint legacyMap = (uint)Math.Max(0, (int?)document.Root?.Element("ContinentID") ?? 1);
+        var points = new List<GrindWaypoint>();
+        foreach (var area in document.Root!.Elements("HardcoreGrindArea"))
+        {
+            if ((uint?)area.Attribute("Map") != currentMap) continue;
+            int minimum = (int)area.Attribute("MinLevel")!, maximum = (int)area.Attribute("MaxLevel")!;
+            uint zone = (uint)area.Attribute("Zone")!;
+            if (zone == 0 || minimum < 1 || maximum < minimum || maximum > 80)
+                throw new InvalidDataException("Invalid Hardcore grind area level or zone.");
+            foreach (var element in area.Elements("Point"))
+            {
+                if (!Coordinate(element, "X", out var x) || !Coordinate(element, "Y", out var y) ||
+                    !Coordinate(element, "Z", out var z) || !HardcoreTelemetry.Valid(new WoWPoint(x, y, z)))
+                    throw new InvalidDataException("Invalid Hardcore grind waypoint.");
+                points.Add(new(zone, minimum, maximum, new(x, y, z)));
+            }
+        }
+        grindPoints = points.ToArray();
         if (document.Root?.Element("QuestOrder") is { } order && (bool?)order.Attribute("HardcoreCatalog") == true)
         {
             catalog = new();
             foreach (var pickup in order.Elements("PickUp"))
             {
                 if ((uint?)pickup.Attribute("QuestId") is not { } id || id == 0 ||
-                    (int?)pickup.Attribute("HardcoreMinLevel") is not { } level || level is < 1 or > 30 ||
-                    !catalog.TryAdd(id, level))
+                    (int?)pickup.Attribute("HardcoreMinLevel") is not { } level || level is < 1 or > 80 ||
+                    !catalog.TryAdd(id, new(level, (int?)pickup.Attribute("HardcoreRequiredLevel") ?? 1,
+                        (uint?)pickup.Attribute("HardcoreZone") ?? 0, (uint?)pickup.Attribute("HardcorePrevious") ?? 0,
+                        (uint?)pickup.Attribute("HardcoreTurnInZone") ?? 0,
+                        (uint?)pickup.Attribute("HardcoreMap") ?? legacyMap,
+                        (uint?)pickup.Attribute("HardcoreTurnInMap") ?? legacyMap,
+                        (int?)pickup.Attribute("HardcorePickupOrder") ?? int.MaxValue,
+                        (int?)pickup.Attribute("HardcoreWorkOrder") ?? int.MaxValue)))
                     throw new InvalidDataException("A Hardcore catalog requires a unique quest ID and a safe minimum level for each pickup.");
             }
         }
@@ -85,6 +115,7 @@ internal sealed class HardcoreSettings
                 name.Equals("UseTransport", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Hardcore blocks profile action {name}; load an audited profile: {Path.GetFileName(path)}");
             if (name.Equals("Hotspot", StringComparison.OrdinalIgnoreCase) &&
+                ((uint?)element.Ancestors("Quest").FirstOrDefault()?.Attribute("HardcoreMap") ?? legacyMap) == currentMap &&
                 Coordinate(element, "X", out float x) && Coordinate(element, "Y", out float y) && Coordinate(element, "Z", out float z))
             {
                 var point = new WoWPoint(x, y, z);

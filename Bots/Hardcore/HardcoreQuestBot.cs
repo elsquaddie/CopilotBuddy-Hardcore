@@ -47,14 +47,17 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
     private Composite? _root;
     private Profile? _outerProfile;
     private WoWPoint[] _profileHotspots = [];
+    private GrindWaypoint[] _grindWaypoints = [];
     private WoWPoint? _experienceGoal;
     private readonly HashSet<WoWPoint> _visitedExperienceHotspots = [];
+    private (uint Zone, int Level) _experienceBracket;
     private readonly Dictionary<WoWPoint, double> _blockedExperienceHotspots = new();
     private double _nextExperienceWaypointScan;
     private double _nextCast, _lastCastEndsBy, _lastReport, _blockedSince;
     private string _lastStatus = "", _movementBlock = "";
     private string _movementBlockKind = "path";
     private uint _movementBlockEntry;
+    private ulong _movementBlockGuid;
     private ulong _rootTarget, _pendingPull, _repositionTarget, _openerTarget;
     private double _pullExpires, _openerDeadline, _stompUntil, _nextTravelJump;
     private int _rootTries;
@@ -86,7 +89,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             throw new HonorbuddyUnableToStartException("Disable all other plugins before starting Hardcore mode.");
         _outerProfile = ProfileManager.CurrentOuterProfile;
         _mode.Reset(InitialMode);
-        _profileHotspots = HardcoreSettings.CheckProfile(_outerProfile?.FilePath, out var catalog);
+        _profileHotspots = HardcoreSettings.CheckProfile(_outerProfile?.FilePath, StyxWoW.Me.MapId, out var catalog, out _grindWaypoints);
         _experienceGoal = null;
         _visitedExperienceHotspots.Clear();
         _blockedExperienceHotspots.Clear();
@@ -127,6 +130,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         _prioritizedLoot = 0;
         base.Start();
         LoadQuestCatalog(catalog);
+        if (_options.EnableLevelingDecisions) StartLevelingAdvisor();
         WoWChat.Whisper += OnWhisper;
         Targeting.Instance.WeighTargetsFilter += RemoveUnavailableTargets;
         Active = this;
@@ -142,6 +146,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     public override void Stop()
     {
+        StopLevelingAdvisor();
         WoWChat.Whisper -= OnWhisper;
         Targeting.Instance.WeighTargetsFilter -= RemoveUnavailableTargets;
         try { if (StyxWoW.IsInWorld) WoWMovement.MoveStop(); }
@@ -214,11 +219,12 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (me.Dead || me.IsGhost) return Halt("death: no release or resurrection");
         if (me.IsInInstance || me.IsSwimming || me.Transport != null || me.IsFlying)
             return Halt("unsupported terrain/transport");
-        if (!ReferenceEquals(_outerProfile, ProfileManager.CurrentOuterProfile))
+        if (!ReferenceEquals(_outerProfile, ProfileManager.CurrentOuterProfile) || _scene.ChangedMap && _outerProfile?.ContinentId == -1)
         {
             try
             {
-                _profileHotspots = HardcoreSettings.CheckProfile(ProfileManager.CurrentOuterProfile?.FilePath, out var catalog);
+                _profileHotspots = HardcoreSettings.CheckProfile(ProfileManager.CurrentOuterProfile?.FilePath, me.MapId, out var catalog, out _grindWaypoints);
+                ResetReadyTurnIn();
                 LoadQuestCatalog(catalog);
             }
             catch (Exception e) { return Halt(e.Message); }
@@ -255,6 +261,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
                 sample.Entry, sample.LevelDelta, sample.Clear, sample.Alert);
         }
         if (_pendingPull != 0 && (_scene.Engaged.Any(u => u.Guid == _pendingPull) || GetUnit(_pendingPull) is { Dead: true })) _pendingPull = 0;
+        if (!busy && LeaveSoloFeralForm()) return RunStatus.Success;
         if (!busy && _pendingPull != 0)
         {
             if (me.IsCasting) return RunStatus.Success;
@@ -269,6 +276,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             DeferPull(missed, "opening cast did not start combat");
             return RunStatus.Success;
         }
+        if (!busy && TryEquipCarriedBag()) return RunStatus.Success;
         if (!busy && (_scene.Me.FreeNormalBagSlots < 2 || _capitalVendor != 0 || _bagVendor != null))
         {
             if (me.FreeNormalBagSlots < 2 && TryWearUpgrade(allowTurnIn: true)) return RunStatus.Success;
@@ -283,21 +291,30 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         }
         var pullBlock = target == null ? null : AssessPull(target);
         var threats = _scene.Engaged.Select(Inspect).ToArray();
-        var heal = threats.Length == 1 && me.HealthPercent is > 45 and <= 65 ?
-            AffordableSpell(8936) ?? AffordableSpell(5185) : null;
-        bool damageAvailable = threats.Length == 1 && me.ManaPercent <= 25 && !threats[0].MeleeRange &&
-            _scene.Engaged[0].Distance <= 29 && _scene.Engaged[0].InLineOfSpellSight && AffordableSpell(5176) != null;
-        var frame = new FightFrame(true, me.Level, busy, me.HealthPercent, me.ManaPercent, threats,
+        double health = me.HealthPercent;
+        WoWSpell? heal = null;
+        if (threats is [{ Unsafe: false }])
+        {
+            heal = AffordableSpell(8936) ?? AffordableSpell(5185);
+            if (heal == null && AffordableSpell(774) is { } hot && !me.HasAura(hot.Name)) heal = hot;
+        }
+        WoWPoint? emergencyExit = heal == null && health <= FightOutlook.DangerHealth && threats is [{ Unsafe: false } single]
+            ? EscapePoint(new HashSet<ulong> { single.Guid })
+            : null;
+        var frame = new FightFrame(true, me.Level, busy, health, me.ManaPercent, threats,
             target?.Guid, target != null && pullBlock == null, _scene.Now, threats.Length == 2 && AffordableSpell(339) != null,
-            heal != null, damageAvailable, _pendingPull != 0 && _scene.Now < _pullExpires + .9 &&
-            GetUnit(_pendingPull) is { IsValid: true, Dead: false });
+            heal != null && health < 100, _pendingPull != 0 && _scene.Now < _pullExpires + .9 &&
+            GetUnit(_pendingPull) is { IsValid: true, Dead: false },
+            _healthLossPerSecond, heal?.CastTime ?? 0, StyxWoW.WoWClient.Latency,
+            _scene.Engaged.Length == 0 ? null : _scene.Engaged.Min(unit => unit.Distance), emergencyExit.HasValue);
         var choice = _combat.Decide(frame);
         LogCombatSnapshot(frame, choice);
         switch (choice.Action)
         {
             case CombatAction.YieldToQuest:
+                if (Buff()) return RunStatus.Success;
                 if (!ExperienceOnly && TryDeferCatalogGoal()) return RunStatus.Success;
-                if (!ExperienceOnly && Quest.QuestState.Instance.Order.CurrentNode == null && TryPrepareReadyTurnIn()) return RunStatus.Success;
+                if (!ExperienceOnly && !_zoneRoute && Quest.QuestState.Instance.Order.CurrentNode == null && TryPrepareReadyTurnIn()) return RunStatus.Success;
                 if (TryWearUpgrade()) return RunStatus.Success;
                 if (CurrentDecisionsPriority() == "check_class_training" && TryQueueTownTraining()) return RunStatus.Success;
                 if (TryCapitalSale()) return RunStatus.Success;
@@ -310,7 +327,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
                         "quest profile complete; watching for verified quest turn-ins");
                 }
                 _rootTries = 0;
-                if (!me.IsMoving && !me.IsCasting && (Buff() || TryHerb())) return RunStatus.Success;
+                if (!me.IsMoving && !me.IsCasting && TryHerb()) return RunStatus.Success;
                 return RunStatus.Failure;
             case CombatAction.RepositionOrReselect:
                 if (target != null && pullBlock != null) RepositionOrReselect(target, pullBlock);
@@ -322,24 +339,29 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             case CombatAction.Recover:
                 WoWMovement.MoveStop();
                 if (TryRefreshment()) return RunStatus.Success;
+                if (TryDruidRecovery()) return RunStatus.Success;
                 if (!me.IsCasting && me.HealthPercent < 90 && me.ManaPercent >= 25)
-                    if (!(me.HealthPercent < 65 && Cast(8936, me))) Cast(5185, me);
+                    Cast(5185, me);
                 Status("recovering health/mana");
                 break;
             case CombatAction.Attack:
-                if (GetUnit(choice.Target) is { } focus) Attack(focus, busy);
+                if (GetUnit(choice.Target) is { } focus) Attack(focus, busy, healReserve: heal?.PowerCost ?? 0);
                 break;
             case CombatAction.Heal:
-                if (heal != null) HealInCombat(heal);
+                if (heal != null && GetUnit(choice.Target) is { } enemy) HealInCombat(enemy, heal);
                 break;
             case CombatAction.Finish:
                 if (GetUnit(choice.Target) is { } wounded) Attack(wounded, busy, finish: true);
                 break;
             case CombatAction.Root:
-                if (GetUnit(choice.Target) is { } add) RootAdd(add);
+                if (!LeaveSoloFeralForm() && GetUnit(choice.Target) is { } add) RootAdd(add);
                 break;
             case CombatAction.Retreat:
-                Retreat(choice.Reason);
+                ExecuteRetreat(choice.Reason, emergencyExit);
+                break;
+            case CombatAction.Defend:
+                Status(choice.Reason);
+                DefendInPlace();
                 break;
             case CombatAction.Stop:
                 return Halt(choice.Reason);
@@ -393,27 +415,37 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         return true;
     }
 
-    private bool ContinueExperienceAfterProfile()
+    private bool ContinueExperienceAfterProfile(bool waitWhenEmpty = true)
     {
         if (!_options.EnableNeutralExperience || !_options.AllowNeutralPulls || BotPoi.Current.Type != PoiType.None) return false;
         if (TrySelectNeutralExperience()) return true;
         var me = _scene.Me;
-        if (_outerProfile?.ContinentId != me.MapId) return false;
+        if (_outerProfile?.ContinentId != -1 && _outerProfile?.ContinentId != me.MapId) return false;
+        if (_grindWaypoints.Length != 0 && _experienceBracket != (me.ZoneId, me.Level))
+        {
+            _experienceBracket = (me.ZoneId, me.Level);
+            _experienceGoal = null;
+            _visitedExperienceHotspots.Clear();
+        }
         var here = me.Location;
         if (_experienceGoal is { } reached && here.Distance(reached) <= 4)
         {
             _visitedExperienceHotspots.Add(reached);
             _experienceGoal = null;
         }
-        if (_visitedExperienceHotspots.Count >= _profileHotspots.Length) _visitedExperienceHotspots.Clear();
         if (_experienceGoal == null)
         {
             bool rescan = TryApplyDecisionsRecovery("rescan_neutral_xp");
-            if (!rescan && _scene.Now < _nextExperienceWaypointScan) return true;
+            if (!rescan && _scene.Now < _nextExperienceWaypointScan) return waitWhenEmpty;
             _nextExperienceWaypointScan = _scene.Now + 2;
-            foreach (var point in _profileHotspots.Where(point => !_visitedExperienceHotspots.Contains(point) &&
-                        _blockedExperienceHotspots.GetValueOrDefault(point) <= _scene.Now &&
-                        here.Distance(point) is > 4 and <= 280).OrderBy(here.DistanceSqr).Take(rescan ? 9 : 5))
+            var preferred = _grindWaypoints.Where(w => w.Zone == me.ZoneId && w.MinLevel <= me.Level && me.Level <= w.MaxLevel)
+                .Select(w => w.Point).ToHashSet();
+            var nearby = preferred.Concat(_profileHotspots).Distinct().Where(point =>
+                _blockedExperienceHotspots.GetValueOrDefault(point) <= _scene.Now && here.Distance(point) is > 4 and <= 280).ToArray();
+            if (nearby.Length > 0 && nearby.All(_visitedExperienceHotspots.Contains))
+                _visitedExperienceHotspots.ExceptWith(nearby);
+            foreach (var point in nearby.Where(p => !_visitedExperienceHotspots.Contains(p))
+                         .OrderByDescending(preferred.Contains).ThenBy(here.DistanceSqr).Take(rescan ? 9 : 5))
             {
                 if (!TryStep(point, NoTarget, out _)) continue;
                 _experienceGoal = point;
@@ -423,6 +455,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         }
         if (_experienceGoal is not { } goal)
         {
+            if (!waitWhenEmpty) return false;
             WoWMovement.MoveStop();
             Status("no verified neutral experience target or hotspot; checking the area again");
             return true;
@@ -468,10 +501,15 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     private void RemoveUnavailableTargets(List<Targeting.TargetPriority> units)
     {
-        double now = _scene.Now;
-        units.RemoveAll(target => target.Object is not WoWUnit { IsValid: true, Dead: false } ||
-            _pullBackoff.Contains(target.Object.Guid, now));
+        bool hunting = _scene.Me != null && !_scene.Busy;
+        units.RemoveAll(target => target.Object is not WoWUnit { IsValid: true, Dead: false } unit ||
+            (hunting ? !CanChooseQuestMob(unit) : _pullBackoff.Contains(unit.Guid, _scene.Now)));
     }
+
+    internal bool CanChooseQuestMob(WoWUnit unit) => _scene.Me is { } me &&
+        unit is { IsValid: true, Dead: false } && !unit.TaggedByOther && SafeTarget(unit) &&
+        (_options.AllowNeutralPulls || !unit.IsNeutral) &&
+        _pullBackoff.CanHunt(unit.Guid, _scene.Now, me.Level, me.MaxHealth, unit.Level, unit.MaxHealth);
 
     private RunStatus? PrioritizeLoot()
     {
@@ -564,6 +602,10 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (_pullBackoff.Contains(unit.Guid, _scene.Now)) return new("target is deferred");
         if (!_options.AllowNeutralPulls && unit.IsNeutral) return new("neutral pulls are disabled");
         if (!SafeTarget(unit)) return new("target is unsafe, prohibited, or too high-level");
+        if (!EasyContent.WeakEnemy(_scene.Me.Level, _scene.Me.MaxHealth, unit.Level, unit.MaxHealth))
+            return new($"NPC {unit.Entry} exceeds the weak-target limit (level {unit.Level}, max HP {unit.MaxHealth})");
+        if (!unit.GetCachedInfo(out var creature) || creature.Rank != (int)WoWUnitClassificationType.Normal)
+            return new("target has no confirmed normal creature rank");
         if (unit.TaggedByOther) return new("target is tagged by someone else");
         if (!Navigator.IsNavigatorLoaded) return new("navigation is unavailable");
         if (_scene.Engaged.Length > 0) return new("another enemy is already engaged");
@@ -662,31 +704,31 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         return true;
     }
 
-    private void HealInCombat(WoWSpell heal)
+    private void HealInCombat(WoWUnit enemy, WoWSpell heal)
     {
         var me = _scene.Me;
-        var position = HardcoreTelemetry.XY(me.Location);
-        if (!Clear([new(position, 0), new(position, heal.CastTime / 1000.0 + .3)], _scene.Engaged.Select(unit => unit.Guid).ToHashSet()))
+        if (me.IsCasting) return;
+        if (LeaveSoloFeralForm()) return;
+        TryMelee(enemy);
+        if (_scene.Now < _nextCast || SpellManager.GlobalCooldown) return;
+        if (!CastReadiness.CanBegin(heal.CastTime, me.IsMoving, me.IsFalling, WoWMovement.ClickToMoveInfo.IsClickMoving))
         {
-            Retreat("patrol expected during healing cast");
+            WoWMovement.MoveStop();
             return;
         }
-        Status($"healing in single combat (health {me.HealthPercent:0}%, mana {me.ManaPercent:0}%)");
-        if (me.IsCasting && me.Casting != heal.Id && me.HealthPercent <= 55)
-        {
-            Lua.DoString("SpellStopCasting()");
-            _nextCast = _scene.Now;
-            return;
-        }
-        Cast(heal, me);
+        if (Cast(heal, me)) Status($"healing in single combat with {heal.Name} (health {me.HealthPercent:0}%, mana {me.ManaPercent:0}%)");
+        else Attack(enemy, busy: true, healReserve: heal.PowerCost);
     }
 
     private bool Buff()
     {
-        var me = _scene.Me;
-        foreach (int id in new[] {1126, 467})
-            if (Known(id) is { } buff && !me.HasAura(buff.Name) && Cast(id, me)) return true;
-        return false;
+        if (QuestFrame.Instance.IsVisible || GossipFrame.Instance.IsVisible || MerchantFrame.Instance.IsVisible ||
+            TrainerFrame.Instance.IsVisible || !CanUseDruidSupport()) return false;
+        var auras = _scene.Me.GetAllAuras();
+        if (auras.Any(aura => Styx.Logic.Inventory.Consumable.IsRefreshmentEffect(aura.Name))) return false;
+        return TryDruidDispel(auras) ||
+               !auras.Any(aura => aura.SpellId is 21849 or 21850) && TryDruidSupportSpell(MarkOfTheWild, auras) ||
+               TryDruidSupportSpell(Thorns, auras);
     }
 
     private bool TryHerb()
@@ -704,7 +746,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         return true;
     }
 
-    private void Attack(WoWUnit enemy, bool busy, bool finish = false, bool followup = false)
+    private void Attack(WoWUnit enemy, bool busy, bool finish = false, bool followup = false, int healReserve = 0)
     {
         var me = _scene.Me;
         if (_scene.Now < _nextCast || me.IsCasting || !enemy.IsValid || enemy.Dead) return;
@@ -712,8 +754,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (two) _rootTries = 0;
         var ignored = busy ? _scene.Engaged.Select(u => u.Guid).ToHashSet() : new HashSet<ulong> { enemy.Guid };
         var position = HardcoreTelemetry.XY(me.Location);
-        bool clearPosition = Clear([new(position, 0), new(position, 2)], ignored);
-        if (!clearPosition)
+        if ((!busy || two) && !Clear([new(position, 0), new(position, 2)], ignored))
         {
             if (busy) Retreat("patrol about to reach fight");
             else DeferPull(enemy.Guid, $"NPC {enemy.Entry}: patrol near opener");
@@ -728,10 +769,17 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
                 Status($"holding casting position while NPC {enemy.Entry} approaches");
                 return;
             }
-            Retreat($"attack range did not recover (distance {enemy.Distance:0.0}, LOS {enemy.InLineOfSpellSight})");
+            if (two) Retreat($"attack range did not recover (distance {enemy.Distance:0.0}, LOS {enemy.InLineOfSpellSight})");
+            else ApproachEngagedEnemy(enemy, ignored);
             return;
         }
         _castingPositionHold.Reset();
+        if (busy && !two && !enemy.IsWithinMeleeRange &&
+            AffordableSpell(5176) == null && AffordableSpell(8921) == null && AffordableSpell(2912) == null)
+        {
+            ApproachEngagedEnemy(enemy, ignored);
+            return;
+        }
         if (!busy && !followup)
         {
             if (_openerTarget != enemy.Guid)
@@ -747,20 +795,31 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         }
         if (finish)
         {
+            if (LeaveSoloFeralForm()) return;
             if (Cast(8921, enemy) || Cast(5176, enemy)) _recentLoot[enemy.Guid] = new(_scene.Now + 20);
             Status($"finishing wounded NPC {enemy.Entry} before the second enemy");
             return;
         }
-        if (busy && !two && me.HealthPercent < 78 && Known(774) is { } hot && !me.HasAura(hot.Name) && Cast(774, me)) return;
+        if (busy && !two && me.HealthPercent < 78 && Known(774) is { } hot && !me.HasAura(hot.Name) &&
+            ((InSoloFeralForm && AffordableSpell(774) != null && LeaveSoloFeralForm()) || Cast(hot, me))) return;
+        if (busy && !two && FightSoloFeral(enemy, ignored, healReserve)) return;
+        if (LeaveSoloFeralForm()) return;
         bool melee = busy && !two && TryMelee(enemy);
+        // Keep the next heal affordable when a melee attack can substitute for a spell.
+        bool CastDamage(WoWSpell? spell) => spell != null &&
+            BalanceRotation.CanSpendOnDamage(me.CurrentMana, spell.PowerCost, healReserve, melee) && Cast(spell, enemy);
         bool fired = false;
         if (busy && BalanceRotation.UseDamageOverTime(enemy.HealthPercent, me.ManaPercent))
         {
+            var auras = enemy.GetAllAuras();
             foreach (int dot in new[] {8921, 5570})
-                if (Known(dot) is { } spell && !enemy.HasAura(spell.Name) && Cast(dot, enemy)) { fired = true; break; }
+                if (Known(dot) is { } spell && !auras.Any(a => a.CreatorGuid == me.Guid && a.Name == spell.Name) &&
+                    CastDamage(spell)) { fired = true; break; }
         }
-        if (!fired && BalanceRotation.UseStarfire(busy, enemy.Distance, me.ManaPercent)) fired = Cast(2912, enemy);
-        if (!fired) fired = Cast(5176, enemy);
+        if (!fired && BalanceRotation.UseStarfire(busy, enemy.Distance, me.ManaPercent,
+                enemy.HealthPercent >= 100 && enemy.CurrentTargetGuid != me.Guid)) fired = CastDamage(Known(2912));
+        if (!fired) fired = CastDamage(Known(5176));
+        if (!fired && busy && !two && AffordableSpell(5176) == null) fired = CastDamage(Known(8921));
         if (fired) _recentLoot[enemy.Guid] = new(_scene.Now + 20);
         if (!busy && fired)
         {
@@ -778,6 +837,17 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             return;
         }
         Status(busy ? $"fighting {enemy.Entry}; {_scene.Engaged.Length} active" : $"opening on {enemy.Entry}");
+    }
+
+    private void ApproachEngagedEnemy(WoWUnit enemy, IReadOnlySet<ulong> engaged)
+    {
+        if (StepTo(enemy.Location, engaged, trace: true, allowJump: false))
+            Status($"closing range on engaged NPC {enemy.Entry}");
+        else
+        {
+            Status($"NPC {enemy.Entry} approach blocked; defending here: {_movementBlock}");
+            DefendInPlace();
+        }
     }
 
     private bool TryMelee(WoWUnit enemy)
@@ -800,14 +870,24 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     private void Retreat(string reason)
     {
-        _combat.Retreat(reason);
+        if (_combat.Retreat(reason) is { Action: CombatAction.Defend } defend)
+        {
+            Status(defend.Reason);
+            DefendInPlace();
+            return;
+        }
+        ExecuteRetreat(reason);
+    }
+
+    private void ExecuteRetreat(string reason, WoWPoint? verifiedExit = null)
+    {
         var me = _scene.Me;
         var engaged = _scene.Engaged.Select(u => u.Guid).ToHashSet();
         bool canStomp = _scene.Busy && me.Race == WoWRace.Tauren && me.HealthPercent > 45 &&
             _scene.Engaged.Any(u => u.Distance <= 7) &&
             !_scene.PotentialAssistants.Any(u => !engaged.Contains(u.Guid) && u.Distance <= 11);
         if (_scene.Now < _stompUntil) return;
-        var escape = EscapePoint(engaged);
+        var escape = verifiedExit ?? EscapePoint(engaged);
         if (escape.HasValue && me.IsCasting) { Lua.DoString("SpellStopCasting(); StopAttack()"); _nextCast = _scene.Now; }
         else if (escape.HasValue && me.IsAutoAttacking) Lua.DoString("StopAttack()");
         if (canStomp && !me.IsMoving && Cast(20549, me))
@@ -823,6 +903,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             return;
         }
         Status(reason + "; following verified retreat step");
+        if (_options.EnableSoloFeralMelee && me.HasAura(768) && !me.HasAura(1850) && Cast(1850, me)) return;
         if (_scene.Busy && Known(16689) is { } grasp && !me.HasAura(grasp.Name) && Cast(16689, me)) return;
         if (_scene.Busy && me.IsOutdoors && !me.HasAura(783) && Cast(783, me)) return;
         if (_scene.Busy && me.HasAura(768) && Known(1850) is { } dash && !me.HasAura(dash.Name) && Cast(1850, me)) return;
@@ -838,6 +919,10 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (me.IsCasting || _scene.Now < _nextCast) return;
         if (me.HealthPercent < 80 && !me.HasAura(22812) && Cast(22812, me)) return;
         if (Known(16689) is { } grasp && !me.HasAura(grasp.Name) && Cast(16689, me)) return;
+        if (InSoloFeralForm && me.HealthPercent < 75 &&
+            (AffordableSpell(774) is { } recovery && !me.HasAura(recovery.Name) ||
+             me.HealthPercent < 55 && (AffordableSpell(8936) != null || AffordableSpell(5185) != null)) &&
+            LeaveSoloFeralForm()) return;
         if (me.HealthPercent < 75 && Known(774) is { } hot && !me.HasAura(hot.Name) && Cast(774, me)) return;
         if (me.HealthPercent < 55 && (Cast(8936, me) || Cast(5185, me))) return;
         var enemy = _scene.Engaged.Where(unit => unit is not WoWPlayer && unit.Distance <= 29 && unit.InLineOfSpellSight)
@@ -922,16 +1007,23 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             new(HardcoreTelemetry.XY(next), Math.Min(3, start.Distance(next) / speed + .25))],
             _scene.Tracks, _book, me.MapId, me.Level, ignore, _options.UnknownRadius);
         if (blocker is not { } guid)
-            return BodyClearance(start, next) || RejectTravel(trace, $"body clearance blocked: {start} -> {next}", "body");
+        {
+            if (!BodyClearance(start, next))
+                return RejectTravel(trace, $"body clearance blocked: {start} -> {next}", "body");
+            if (trace) (_movementBlock, _movementBlockKind, _movementBlockEntry, _movementBlockGuid) = ("", "path", 0, 0);
+            return true;
+        }
+        if (!trace) return false;
         var mob = _scene.Tracks.First(t => t.Guid == guid);
+        var envelope = _book.ForTrack(mob, me.MapId, me.Level, _options.UnknownRadius);
         return RejectTravel(trace,
-            $"aggro NPC {mob.Entry} at {mob.Position}, distance {Vector2.Distance(HardcoreTelemetry.XY(start), mob.Position):0.0}, step {start} -> {next}",
-            "aggro", mob.Entry);
+            $"aggro NPC {mob.Entry} at {mob.Position}, distance {Vector2.Distance(HardcoreTelemetry.XY(start), mob.Position):0.0}, radius {envelope.Radius:0.0} ({envelope.Source}), step {start} -> {next}",
+            "aggro", mob.Entry, guid);
     }
 
-    private bool RejectTravel(bool trace, string detail, string kind = "path", uint entry = 0)
+    private bool RejectTravel(bool trace, string detail, string kind = "path", uint entry = 0, ulong guid = 0)
     {
-        if (trace) (_movementBlock, _movementBlockKind, _movementBlockEntry) = (detail, kind, entry);
+        if (trace) (_movementBlock, _movementBlockKind, _movementBlockEntry, _movementBlockGuid) = (detail, kind, entry, guid);
         return false;
     }
 
@@ -982,8 +1074,9 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             _pendingDetour = null;
             return MoveResult.Moved;
         }
-        string task = merchantEntry != null ? "Sell" : hotspotArea != null ? "QuestObjective" :
-            ExperienceOnly && _experienceGoal == destination ? "NeutralExperience" : BotPoi.Current.Type.ToString();
+        bool questObjective = hotspotArea != null || IsQuestCollectionApproach(destination);
+        string task = merchantEntry != null ? "Sell" : _visit?.Pickup.GiverLocation == destination || _catalogNpc != 0 ? "QuestPickUp" : questObjective ? "QuestObjective" :
+            _experienceGoal == destination ? "NeutralExperience" : BotPoi.Current.Type.ToString();
         if (!RecoverTravel(destination, task, out var exhausted))
         {
             if (_travelDetour == null && TryManualRoadStep(destination, out var roadStep) &&
@@ -1000,11 +1093,24 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             }
             RecoverTravel(destination, task, out exhausted, blockedStep: true);
         }
-        if (exhausted != null) ReportQuestRouteBlock(destination, task, exhausted);
+        if (exhausted != null)
+        {
+            ReportQuestRouteBlock(destination, task, exhausted);
+            if (!ExperienceOnly && IsQuestTravel(task) && TryClearQuestAggro(destination)) return MoveResult.Moved;
+        }
         if (exhausted != null && (hotspotArea == null || !TryAlternateHotspot(hotspotArea, destination, exhausted)) &&
             !TryDeferExperienceHotspot(destination, exhausted) && !TryBacktrack(exhausted))
         {
-            if (merchantEntry is { } entry) DeferMerchantApproach(entry, exhausted);
+            if (_visit is { } visit && visit.Pickup.GiverLocation == destination)
+            {
+                WoWMovement.MoveStop();
+                _sweep.Checked(visit.Giver, _scene.Now + 600);
+                _visit = null;
+                ResetTravel();
+                _blockedSince = 0;
+                Status($"catalog giver {visit.Giver.Entry} deferred: {exhausted}");
+            }
+            else if (merchantEntry is { } entry) DeferMerchantApproach(entry, exhausted);
             else Wait(exhausted, preserveQuest: IsQuestTravel(task));
         }
         return MoveResult.Moved;
@@ -1012,7 +1118,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     private bool TryDeferExperienceHotspot(WoWPoint destination, string reason)
     {
-        if (!ExperienceOnly || _experienceGoal != destination) return false;
+        if (_experienceGoal != destination) return false;
         _blockedExperienceHotspots[destination] = _scene.Now + 60;
         _experienceGoal = null;
         _nextExperienceWaypointScan = 0;
