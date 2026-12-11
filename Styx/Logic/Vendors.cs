@@ -37,6 +37,7 @@ namespace Styx.Logic
 		public static bool ForceMail { get; set; }
 		public static bool ForceBuy { get; set; }
 		public static bool NeedClassTraining { get; set; }
+		internal static int TrainerChecks { get; private set; }
 
 		/// <summary>
 		/// Gets or sets whether repair functionality is disabled.
@@ -88,6 +89,7 @@ namespace Styx.Logic
 		/// </summary>
 		public static void TrainSkills()
 		{
+			if (_trainerFrame.IsVisible) TrainerChecks++;
 			_trainerFrame.BuyAll();
 			NeedClassTraining = false;
 			ForceTrainer = false;
@@ -168,6 +170,16 @@ namespace Styx.Logic
 			if (currentProfile.SellPurple)
 				qualityMask |= ItemQuality.Epic;
 
+			if (Bots.Hardcore.HardcoreQuestBot.Active != null)
+				qualityMask &= ItemQuality.Poor;
+			SellItems(qualityMask);
+			ForceSell = false;
+		}
+
+		internal static void SellGreyItems() => SellItems(ItemQuality.Poor);
+
+		private static void SellItems(ItemQuality qualityMask)
+		{
 			var protectedNames = new List<string>();
 			var protectedIds = new List<uint>();
 
@@ -229,7 +241,6 @@ namespace Styx.Logic
 			}
 
 			_merchantFrame.SellItemQualities(qualityMask, protectedNames, protectedIds);
-			ForceSell = false;
 		}
 
 		private static void WaitForMerchantItemCache()

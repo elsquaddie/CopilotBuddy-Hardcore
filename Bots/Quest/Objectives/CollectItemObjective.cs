@@ -92,7 +92,7 @@ public class CollectItemObjective : QuestObjective
     public override WoWPoint GetObjectiveLocation()
     {
         List<WoWUnit> validUnits = ObjectManager.GetObjectsOfType<WoWUnit>()
-            .Where(unit => this.IsValidMobTarget(unit))
+            .Where(unit => this.IsValidMobTarget(unit) && Hardcore.HardcoreQuestBot.Active?.CanChooseQuestMob(unit) != false)
             .ToList();
             
         List<WoWGameObject> validGameObjects = LootTargeting.Instance.LootingList
@@ -481,7 +481,8 @@ public class CollectItemObjective : QuestObjective
         {
             if (incomingObjects[i] is WoWGameObject && this.IsValidGameObjectTarget(incomingObjects[i].ToGameObject()) && !outgoingObjects.Contains(incomingObjects[i]))
                 outgoingObjects.Add(incomingObjects[i]);
-            if (incomingObjects[i] is WoWUnit && this.IsValidMobTarget(incomingObjects[i].ToUnit()) && !outgoingObjects.Contains(incomingObjects[i]))
+            if (incomingObjects[i] is WoWUnit unit && this.IsValidMobTarget(unit) &&
+                (unit.Dead || Hardcore.HardcoreQuestBot.Active?.CanChooseQuestMob(unit) != false) && !outgoingObjects.Contains(unit))
                 outgoingObjects.Add(incomingObjects[i]);
         }
     }
@@ -512,7 +513,7 @@ public class CollectItemObjective : QuestObjective
         return this._includedMobs.Contains(entry);
     }
 
-    private bool IsValidGameObjectTarget(WoWGameObject gameObject)
+    internal bool IsValidGameObjectTarget(WoWGameObject gameObject)
     {
         uint entry = gameObject.Entry;
         if (this._excludedGameObjects.Contains(entry))

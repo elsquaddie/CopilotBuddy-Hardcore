@@ -243,19 +243,12 @@ namespace Styx.WoWInternals.WoWObjects
         {
             get
             {
-                float range = InteractRange;
+                float range = Bots.Hardcore.HardcoreQuestBot.Active == null ? InteractRange : Math.Min(InteractRange, 4.5f);
                 return range * range;
             }
         }
 
-        public bool WithinInteractRange
-        {
-            get
-            {
-                float range = InteractRange;
-                return DistanceSqr < (range * range);
-            }
-        }
+        public bool WithinInteractRange => DistanceSqr < InteractRangeSqr;
         public virtual string Name => GetObjectName();
         
         #endregion

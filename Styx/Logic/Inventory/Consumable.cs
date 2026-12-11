@@ -1,6 +1,7 @@
 #nullable disable
 using System.Collections.Generic;
 using System.Linq;
+using Styx.Logic.Combat;
 using Styx.WoWInternals;
 using Styx.WoWInternals.WoWObjects;
 
@@ -118,7 +119,7 @@ namespace Styx.Logic.Inventory
 
             return item.ItemSpells.Any(s =>
                 s.ActualSpell != null &&
-                (s.ActualSpell.Name == "Food" || s.ActualSpell.Name == "Refreshment"));
+                (IsBasicEffect(s.ActualSpell.Name, false) || s.ActualSpell.Name == "Refreshment"));
         }
 
         /// <summary>
@@ -133,7 +134,7 @@ namespace Styx.Logic.Inventory
 
             return item.ItemSpells.Any(s =>
                 s.ActualSpell != null &&
-                (s.ActualSpell.Name == "Drink" ||
+                (IsBasicEffect(s.ActualSpell.Name, true) ||
                  s.ActualSpell.Name == "Starfire Espresso" ||
                  s.ActualSpell.Name == "Refreshment"));
         }
@@ -143,7 +144,15 @@ namespace Styx.Logic.Inventory
         /// </summary>
         private static bool IsBasicFoodOrDrink(WoWItem.WoWItemSpell spell)
         {
-            return spell.ActualSpell.Name == "Food" || spell.ActualSpell.Name == "Drink" || spell.ActualSpell.Name == "Refreshment";
+            var name = spell.ActualSpell?.Name;
+            return IsRefreshmentEffect(name);
         }
+
+        internal static bool IsRefreshmentEffect(string name) =>
+            name == "Refreshment" || IsBasicEffect(name, false) || IsBasicEffect(name, true);
+
+        internal static bool IsBasicEffect(string name, bool drink) =>
+            !string.IsNullOrEmpty(name) && (name == (drink ? "Drink" : "Food") ||
+                name == WoWSpell.FromId(drink ? 432 : 433)?.Name);
     }
 }

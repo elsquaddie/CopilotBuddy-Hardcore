@@ -658,7 +658,7 @@ namespace Bots.Grind
                                 new DecoratorNeedToFindTarget(new PrioritySelector(
                                     new ActionDebugString("[LB] DNTFT -> S"),
                                     new Decorator(
-                                        ctx => Targeting.Instance.FirstUnit != null &&
+                                        ctx => Hardcore.HardcoreQuestBot.Active == null && Targeting.Instance.FirstUnit != null &&
                                                Targeting.Instance.FirstUnit.IsHostile &&
                                                Targeting.Instance.FirstUnit.Distance < 
                                                Targeting.Instance.FirstUnit.MyAggroRange + 2.0,
@@ -717,7 +717,7 @@ namespace Bots.Grind
                             ),
                             new Decorator(
                                 ctx => BotPoi.Current.AsObject != null &&
-                                       (BotPoi.Current.AsObject is WoWUnit lootUnit
+                                       (Hardcore.HardcoreQuestBot.Active == null && BotPoi.Current.AsObject is WoWUnit lootUnit
                                            ? !lootUnit.WithinLootRange
                                            : !BotPoi.Current.AsObject.WithinInteractRange),
                                 new ActionMoveToPoi()
@@ -865,7 +865,7 @@ namespace Bots.Grind
             return false;
         }
 
-        private static bool CanLoot()
+        internal static bool CanLoot()
         {
             if (ProfileManager.CurrentProfile == null)
                 return true;
@@ -1291,10 +1291,13 @@ namespace Bots.Grind
 
                         Hotspot currentHotSpot = grindArea.CurrentHotSpot;
                         WoWPoint hotspot = currentHotSpot.Position;
+                        TreeRoot.StatusText = "Moving to hotspot";
+                        if (Hardcore.HardcoreQuestBot.Active is { } hardcore)
+                            return Navigator.GetRunStatusFromMoveResult(hardcore.RequestHotspotMove(grindArea, hotspot));
+
                         if (Mount.ShouldMount(hotspot))
                             Mount.MountUp(() => hotspot);
 
-                        TreeRoot.StatusText = "Moving to hotspot";
                         return Navigator.GetRunStatusFromMoveResult(Navigator.MoveTo(hotspot));
                     })
                 )),

@@ -22,6 +22,8 @@ namespace Styx.CommonBot.CharacterManagement
             InitializeStatWeights();
         }
 
+        internal static IReadOnlyDictionary<WoWItemStatType, float> DruidHybridStatWeights => StatWeights[WoWClass.Druid];
+
         /// <summary>
         /// Evaluates quest reward items and returns the best one for the character
         /// </summary>

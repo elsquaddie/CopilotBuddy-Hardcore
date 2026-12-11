@@ -169,42 +169,52 @@
             </Button>
         </Grid>
 
-        <!-- Tab Control (Log and Info tabs) -->
-        <TabControl x:Name="tabControl"
-                    Margin="8,8,132,25.96"
-                    TabStripPlacement="Bottom">
-            <TabItem Header="{loc:Resx TabLog}">
-                <Grid>
-                    <ScrollViewer x:Name="scrollLog" VerticalScrollBarVisibility="Auto">
-                        <RichTextBox x:Name="rtbLog"
-                                     Margin="0"
+        <DockPanel Margin="8,8,132,25.96">
+            <StackPanel x:Name="hardcoreModePanel" DockPanel.Dock="Top" Orientation="Horizontal"
+                        Visibility="Collapsed" Margin="0,0,0,5">
+                <TextBlock Text="Режим" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <ComboBox x:Name="cmbHardcoreMode" Width="154" Height="25"
+                          AutomationProperties.Name="Режим Hardcore"
+                          ToolTip="Смена режима применяется после безопасного завершения текущего действия."
+                          SelectionChanged="cmbHardcoreMode_SelectionChanged">
+                    <ComboBoxItem Content="Квесты"/>
+                    <ComboBoxItem Content="Опыт на нейтральных"/>
+                </ComboBox>
+            </StackPanel>
+            <TabControl x:Name="tabControl" TabStripPlacement="Bottom">
+                <TabItem Header="{loc:Resx TabLog}">
+                    <Grid>
+                        <ScrollViewer x:Name="scrollLog" VerticalScrollBarVisibility="Auto">
+                            <RichTextBox x:Name="rtbLog"
+                                         Margin="0"
+                                         IsReadOnly="True"
+                                         UndoLimit="0"
+                                         IsUndoEnabled="False"
+                                         BorderBrush="{x:Null}">
+                                <RichTextBox.Resources>
+                                    <Style TargetType="{x:Type Paragraph}">
+                                        <Setter Property="Margin" Value="0"/>
+                                    </Style>
+                                </RichTextBox.Resources>
+                            </RichTextBox>
+                        </ScrollViewer>
+                    </Grid>
+                </TabItem>
+                <TabItem Header="{loc:Resx TabInfo}">
+                    <Grid>
+                        <ScrollViewer x:Name="scrollInfo" VerticalScrollBarVisibility="Auto">
+                            <TextBox x:Name="tbInfoBlock"
+                                     Margin="5,5,5,5"
+                                     BorderThickness="0"
                                      IsReadOnly="True"
-                                     UndoLimit="0"
-                                     IsUndoEnabled="False"
-                                     BorderBrush="{x:Null}">
-                            <RichTextBox.Resources>
-                                <Style TargetType="{x:Type Paragraph}">
-                                    <Setter Property="Margin" Value="0"/>
-                                </Style>
-                            </RichTextBox.Resources>
-                        </RichTextBox>
-                    </ScrollViewer>
-                </Grid>
-            </TabItem>
-            <TabItem Header="{loc:Resx TabInfo}">
-                <Grid>
-                    <ScrollViewer x:Name="scrollInfo" VerticalScrollBarVisibility="Auto">
-                        <TextBox x:Name="tbInfoBlock"
-                                 Margin="5,5,5,5"
-                                 BorderThickness="0"
-                                 IsReadOnly="True"
-                                 TextWrapping="Wrap"
-                                 Background="#00FFFFFF"
-                                 Foreground="{DynamicResource {x:Static SystemColors.ControlLightLightBrushKey}}"/>
-                    </ScrollViewer>
-                </Grid>
-            </TabItem>
-        </TabControl>
+                                     TextWrapping="Wrap"
+                                     Background="#00FFFFFF"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlLightLightBrushKey}}"/>
+                        </ScrollViewer>
+                    </Grid>
+                </TabItem>
+            </TabControl>
+        </DockPanel>
 
         <!-- Status Bar -->
         <StatusBar Margin="0"

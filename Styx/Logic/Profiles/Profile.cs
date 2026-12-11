@@ -753,6 +753,10 @@ namespace Styx.Logic.Profiles
 						}
 						Logging.WriteDebug("Warning: 'Factions' has been moved to the 'GrindArea'. Please reflect this change in your profiles.");
 						break;
+					case "hardcoregrindarea":
+						// HardcoreSettings reads these waypoints from the original profile XML.
+						handled = true;
+						break;
 					case "hotspots":
 						handled = true;
 						HotspotManager = new HotspotManager(element);

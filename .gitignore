@@ -11,6 +11,7 @@ obj/
 *.sln.docstates
 .github/
 AGENTS.md
+!/AGENTS.md
 agent.md
 .test/
 .test
@@ -44,7 +45,6 @@ Desktop.ini
 # Obfuscation
 obfuscator/
 
-/docs
 /docs_hb/_site
 
 # Database backups

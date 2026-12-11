@@ -7,8 +7,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = "Default Profiles/Questbot leveling/Profile v3/"
+CIRCLE_PROFILE = "Hardcore Profiles/Tauren-Mulgore-Barrens-1-30.xml"
 STARTERS = {
-    "Tauren": ("Horde/Starter Guides (1-12)_Mulgore (1-12) [Tauren Starter].xml", {747, 750, 752, 753, 780}),
+    "Tauren": ("Horde/Starter Guides (1-12)_Mulgore (1-12) [Tauren Starter].xml", {747, 750, 752, 753, 755, 757, 763, 780}),
     "NightElf": ("Alliance/Starter Guides (1-11)_Night Elf Starter (1-11).xml", {456, 457, 458, 4495}),
 }
 
@@ -32,7 +33,47 @@ def starter(data: bytes, race: str, quest_ids: set[int]) -> bytes:
     return ET.tostring(profile, encoding="utf-8", xml_declaration=True)
 
 
-def package(publish: Path, output: Path) -> None:
+CIRCLE_ZONES = frozenset({"215", "17", "1638"})
+
+
+def circle_pickup(pickup: ET.Element, zones=CIRCLE_ZONES) -> bool:
+    endpoint_maps = {pickup.get("HardcoreMap"), pickup.get("HardcoreTurnInMap")}
+    endpoint_zones = {pickup.get("HardcoreZone"), pickup.get("HardcoreTurnInZone")}
+    return endpoint_maps == {"1"} and endpoint_zones.issubset(zones) and max(
+        int(pickup.attrib["HardcoreRequiredLevel"]), int(pickup.attrib["HardcoreMinLevel"])
+    ) < 30
+
+
+def circle_quest_ids(order: ET.Element, zones=CIRCLE_ZONES) -> set[str]:
+    pickups = {p.attrib["QuestId"]: p for p in order.findall("PickUp") if circle_pickup(p, zones)}
+    while missing := {
+        quest_id for quest_id, p in pickups.items()
+        if p.get("HardcorePrevious", "0") != "0" and p.get("HardcorePrevious") not in pickups
+    }:
+        for quest_id in missing:
+            del pickups[quest_id]
+    return set(pickups)
+
+
+def circle_route(catalog: bytes, zones=CIRCLE_ZONES) -> bytes:
+    profile = ET.fromstring(catalog)
+    order = profile.find("QuestOrder")
+    pickups = circle_quest_ids(order, zones)
+    for quest in profile.findall("Quest"):
+        if quest.get("Id") not in pickups:
+            profile.remove(quest)
+    for step in list(order):
+        if step.get("QuestId") not in pickups:
+            order.remove(step)
+
+    profile.find("Name").text = "Tauren Hardcore - Mulgore and Barrens (1-30)"
+    profile.find("ContinentID").text = "1"
+    profile.find("MaxLevel").text = "31"
+    ET.indent(profile, space="  ")
+    return ET.tostring(profile, encoding="utf-8", xml_declaration=True)
+
+
+def package(publish: Path, output: Path, navigation: Path = ROOT / "Lib/Navigation.dll") -> None:
     if not (publish / "CopilotBuddy.exe").is_file():
         raise SystemExit("Publish CopilotBuddy for win-x86 first; CopilotBuddy.exe not found.")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -45,10 +86,17 @@ def package(publish: Path, output: Path) -> None:
                 dst.writestr(name, content)
                 written.add(name)
 
+        catalog = "Hardcore Profiles/Mulgore-catalog.xml"
+        catalog_bytes = (ROOT / catalog).read_bytes()
+        add(catalog, catalog_bytes)
+        add(CIRCLE_PROFILE, circle_route(catalog_bytes))
+        imported = "Hardcore Profiles/Tauren-WRobot-1-30.xml"
+        add(imported, (ROOT / imported).read_bytes())
+        add("Navigation.dll", navigation.read_bytes())
         for file in sorted(publish.rglob("*")):
             if file.is_file() and file.suffix != ".pdb":
                 add(file.relative_to(publish).as_posix(), file.read_bytes())
-        for file in [ROOT / "Lib/Navigation.dll", ROOT / "Spells.bin", ROOT / "data.bin"]:
+        for file in [ROOT / "Spells.bin", ROOT / "data.bin"]:
             add(file.name, file.read_bytes())
         for info in stock.infolist():
             name = info.filename.replace("\\", "/")
@@ -66,6 +114,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("publish", type=Path)
     parser.add_argument("zip", type=Path)
+    parser.add_argument("--navigation", type=Path, default=ROOT / "Lib/Navigation.dll")
     args = parser.parse_args()
-    package(args.publish, args.zip)
+    package(args.publish, args.zip, args.navigation)
     print(args.zip)

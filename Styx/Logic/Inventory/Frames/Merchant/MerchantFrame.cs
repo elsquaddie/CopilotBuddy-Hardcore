@@ -366,7 +366,7 @@ namespace Styx.Logic.Inventory.Frames.Merchant
                     continue;
                 }
 
-                if (spell.Name != consumableType)
+                if (!Consumable.IsBasicEffect(spell.Name, consumableType == "Drink"))
                 {
                     Logging.WriteDebug("[Vendor] item {0} \"{1}\": spell is \"{2}\", wanted \"{3}\"", item.ItemId, item.ItemInfo.Name, spell.Name, consumableType);
                     continue;

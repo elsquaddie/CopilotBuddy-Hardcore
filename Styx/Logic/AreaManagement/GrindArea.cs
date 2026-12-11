@@ -68,6 +68,14 @@ namespace Styx.Logic.AreaManagement
 
 		public bool HotspotChanged => CurrentHotSpot != LastHotSpot;
 
+		internal void SelectHotspot(Hotspot verified)
+		{
+			CircledHotspots.CycleTo(verified);
+			LastHotSpot = _currentHotspot;
+			_currentHotspot = CircledHotspots.Dequeue();
+			_hotspotTimer.Restart();
+		}
+
 		public Hotspot CurrentHotSpot
 		{
 			get
