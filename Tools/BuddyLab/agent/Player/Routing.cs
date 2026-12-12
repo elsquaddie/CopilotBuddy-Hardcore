@@ -22,13 +22,21 @@ internal sealed partial class Terrain
             int steps=(int)Math.Ceiling(start.Distance(end)/6);
             for(int j=1;j<steps;j++)
                 refined.Add(Ground(start.Toward(end,start.Distance(end)*j/steps)));
+            // Detour's straight-path edge vertices can carry the coarse mesh
+            // height. Use the detail surface at the same XY on intermediate
+            // crossings only. Keep both endpoints and real floor changes.
+            if(i<route.Path.Length-1)
+            {
+                var foot=Ground(end);
+                if(foot.Flat(end)<.05f && Math.Abs(foot.Z-end.Z)<2.75f) end=foot;
+            }
             refined.Add(end);
         }
         return route with { Path=refined.ToArray() };
     }
     public void SetCaution(IEnumerable<Point> points,Actor[]? threats)
     {
-        cost.FieldCost=threats==null?null:new Roads(threats).Cost;
+        cost.FieldCost=threats==null?null:new Roads(threats,MapId).Cost;
         cost.Avoid.Clear();
         foreach(var p in points)
         {
@@ -50,7 +58,7 @@ internal sealed partial class Terrain
     }
 }
 
-internal enum Job { PickUp, HandIn, Hunt, Loot, Search, Vendor, Trainer, Inn, Gather, Study, Recipe, Water, Cook, Bag, Cache }
+internal enum Job { PickUp, HandIn, Hunt, Loot, Search, Vendor, Trainer, Inn, Gather, Study, Recipe, Water, Cook, Bag, Cache, Rest }
 internal sealed record Goal(Job Job, int Quest, Point Target, ulong Id, string Key, float Radius, double Priority=0);
 internal sealed record Course(Goal Goal,Plan Route,double Score);
 internal sealed record SearchResult(Course? Best,string[] Rejected);
@@ -59,11 +67,11 @@ internal sealed class Pathfinder
 {
     private Terrain? terrain;
     private Point center,destination;
-    public Terrain Map(Point here,Point there)
+    public Terrain Map(Point here,Point there,int mapId=1)
     {
-        if(terrain==null || center.Flat(here)>410 || (center.Flat(there)>475 && destination.Flat(there)>32))
+        if(terrain==null || terrain.MapId!=mapId || center.Flat(here)>410 || (center.Flat(there)>475 && destination.Flat(there)>32))
         {
-            terrain=new Terrain(Paths.Maps,here,there);
+            terrain=new Terrain(Paths.Maps,here,there,mapId);
             center=here;destination=there;
         }
         return terrain;
@@ -75,16 +83,48 @@ internal sealed class Pathfinder
         if(g.Radius<1) yield break;
         float angle=MathF.Atan2(here.Y-g.Target.Y,here.X-g.Target.X);
         float radius=Math.Min(g.Radius-.45f,3.2f);
+        // Providers may stand on a raised platform or behind the rim of a hut.
+        // Try the player's floor too, but only inside the 3D interaction sphere.
+        float height=Math.Abs(here.Z-g.Target.Z);
+        if(g.Job is Job.HandIn or Job.PickUp or Job.Vendor or Job.Trainer or Job.Gather &&
+            height is >.5f && height<g.Radius && here.Flat(g.Target)<18)
+        {
+            float reach=MathF.Sqrt(g.Radius*g.Radius-height*height)-.18f;
+            if(reach>.2f)
+                foreach(int offset in new[]{0,1,-1,2,-2})
+                {
+                    float bearing=angle+offset*MathF.PI/5;
+                    yield return new(g.Target.X+reach*MathF.Cos(bearing),g.Target.Y+reach*MathF.Sin(bearing),here.Z);
+                }
+        }
         foreach(int i in new[]{0,1,-1,2,-2,3,-3,4})
         {
             float a=angle+i*MathF.PI/4;
             yield return new(g.Target.X+radius*MathF.Cos(a),g.Target.Y+radius*MathF.Sin(a),g.Target.Z);
         }
+        // A provider standing at a wall or staircase may be above the walkable
+        // approach. Sample the vertical extent of the interaction sphere only
+        // after ordinary approaches fail. The route endpoint must still fit in 3D.
+        if(g.Job is Job.PickUp or Job.HandIn or Job.Trainer or Job.Vendor or Job.Cache or Job.Gather)
+        {
+            yield return g.Target with {Z=g.Target.Z-g.Radius+.15f};
+            yield return g.Target with {Z=g.Target.Z+g.Radius-.15f};
+            foreach(float up in new[]{-2.4f,2.4f})
+                for(int i=0;i<8;i++)
+                {
+                    float a=angle+i*MathF.PI/4;
+                    float r=MathF.Sqrt(Math.Max(0,g.Radius*g.Radius-up*up))*.86f;
+                    yield return new(g.Target.X+r*MathF.Cos(a),g.Target.Y+r*MathF.Sin(a),g.Target.Z+up);
+                }
+        }
     }
 
-    public Course? Find(Point here,Goal goal,Point[] avoid,Actor[]? threats)
+    private Course? Find(Point here,Goal goal,Point[] avoid,Actor[]? threats,int mapId)
     {
-        var map=Map(here,goal.Target);
+        Terrain map;
+        try {map=Map(here,goal.Target,mapId);}
+        catch(Exception error) when(error is InvalidDataException or IOException or ArgumentException)
+        { return null; }
         map.SetCaution(avoid,threats?.Where(u=>u.Id!=goal.Id).ToArray());
         foreach(var point in Approaches(here,goal))
         {
@@ -95,7 +135,7 @@ internal sealed class Pathfinder
                 var score=route.Yards+goal.Priority;
                 var refined=map.FollowSurface(route);
                 if(threats!=null && Environment.GetEnvironmentVariable("BUDDYLAB_ROUTE_LOG")=="1")
-                    Console.Error.WriteLine($"{goal.Key} {route.Yards}yd road={refined.Path.Count(Roads.OnRoad)}/{refined.Path.Length} threats={threats.Length}");
+                    Console.Error.WriteLine($"{goal.Key} {route.Yards}yd road={refined.Path.Count(p=>Roads.OnRoad(p,mapId))}/{refined.Path.Length} threats={threats.Length}");
                 return new(goal,refined,score);
             }
             catch(InvalidDataException error)
@@ -107,14 +147,14 @@ internal sealed class Pathfinder
         return null;
     }
 
-    public SearchResult Choose(Point here,Goal[] choices,Point[] avoid,Actor[]? threats=null)
+    public SearchResult Choose(Point here,Goal[] choices,Point[] avoid,Actor[]? threats=null,int mapId=1)
     {
         List<string> rejected=[];
         Course? best=null;
         foreach(var c in choices.OrderBy(g=>g.Target.Flat(here)+g.Priority))
         {
             if(best!=null && c.Target.Flat(here)+c.Priority>best.Score+5) break;
-            var course=Find(here,c,avoid,threats);
+            var course=Find(here,c,avoid,threats,mapId);
             if(course==null) rejected.Add(c.Key);
             else if(best==null || course.Score<best.Score) best=course;
         }
@@ -230,7 +270,7 @@ internal sealed class Corridor(Course course,Terrain surface)
         var exit=Along(Math.Min(arc[^1],progress+8.8f));
         float length=s.Pos.Flat(exit);
         if(length<6 || Math.Abs(exit.Z-s.Pos.Z)>.95f || Passage.Clearance(step,s.Pos,exit)>1.35f ||
-            !Pilot.Inside(exit) || Passage.Unsafe(s,exit)) return null;
+            !Pilot.Inside(s.Map,exit) || Passage.Unsafe(s,exit)) return null;
         foreach(float d in new[]{2f,4f,6f})
         {
             var p=Along(progress+d);
@@ -267,6 +307,12 @@ internal sealed class Corridor(Course course,Terrain surface)
             Console.Error.WriteLine($"Tight bend at {feet}, cursor {progress:f1}, next {next}, "+
                 string.Join(" ",path.Skip(leg-1).Take(6)));
         }
+        if(path[next].Flat(feet)<.65f && next+1<path.Length)
+        {
+            var beyond=feet.Toward(path[next+1],range);
+            if(beyond.Flat(feet)>.65f && Math.Abs(beyond.Z-feet.Z)<2.5f && surface.Straight(feet,beyond))
+                return beyond;
+        }
         return feet.Toward(path[next],range);
     }
 
@@ -287,6 +333,7 @@ internal sealed class Corridor(Course course,Terrain surface)
         samples.Enqueue((s.Time,s.Pos));
         float look=s.Units.Any(u=>u.Hostile && !u.Dead && u.Pos.Flat(s.Pos)<24)?7:12;
         LastStep=Steer(s.Pos,look);
+        if(LastStep.Value.Flat(s.Pos)<.12f) return (null,"нет горизонтального прохода на стыке");
         return (LastStep,null);
     }
 }
@@ -303,6 +350,7 @@ internal sealed class Travel(bool offline)
     private Point origin;
     private Corridor? active;
     private int failures;
+    private int currentMap=-1;
     private double starvedAt=-1;
     // The destination survives a new path, a local detour and a defensive halt.
     // Only invalidation, completion or a deliberate higher priority task releases it.
@@ -333,6 +381,13 @@ internal sealed class Travel(bool offline)
 
     public ActionPlan Go(Snapshot s,IEnumerable<Goal> candidates)
     {
+        if(currentMap!=s.Map)
+        {
+            Complete();
+            blocked.Clear();
+            detours.Clear();
+            currentMap=s.Map;
+        }
         var goals=candidates.Where(g=>Allowed(g.Key,s.Time)).ToArray();
         if(goals.FirstOrDefault(g=>g.Key==ActiveKey) is { } retained) goals=[retained];
         if (goals.Length==0)
@@ -352,8 +407,9 @@ internal sealed class Travel(bool offline)
                     .Concat(s.Units.Where(u=>u.Hostile && !u.Dead).Select(u=>u.Pos)).ToArray();
                 planned=generation;
                 origin=s.Pos;
-                search=offline ? Task.FromResult(planner.Choose(s.Pos,goals,avoid))
-                    : Task.Run(()=>planner.Choose(s.Pos,goals,avoid,s.Units.Where(u=>u.Hostile && !u.Dead).ToArray()));
+                var threats=offline && s.Work==null?null:s.Units.Where(u=>u.Hostile && !u.Dead).ToArray();
+                SearchResult Plan()=>planner.Choose(s.Pos,goals,avoid,threats,s.Map);
+                search=offline ? Task.FromResult(Plan()) : Task.Run(Plan);
             }
             if(!search.IsCompleted) return Waiting(s,"строю коридор");
             var batch=search.GetAwaiter().GetResult();
@@ -367,7 +423,7 @@ internal sealed class Travel(bool offline)
                 return Waiting(s,"проверяю другой подход");
             }
             starvedAt=-1;
-            var map=planner.Map(s.Pos,found.Goal.Target);
+            var map=planner.Map(s.Pos,found.Goal.Target,s.Map);
             Focus=found.Goal;
             active=new Corridor(found,map);
             space.Start(map);
@@ -394,6 +450,7 @@ internal sealed class Travel(bool offline)
         if(step.HasValue)
             return new(Op.Walk,current.Job switch
             {
+                Job.Rest=>"к проверенному месту отдыха",
                 Job.Inn=>"к хозяину таверны",
                 Job.Cook=>"к месту для готовки",
                 Job.Bag=>"к торговцу за обычной сумкой",

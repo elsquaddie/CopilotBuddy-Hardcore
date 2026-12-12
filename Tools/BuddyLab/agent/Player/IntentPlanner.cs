@@ -1,7 +1,6 @@
-internal sealed class IntentPlanner(bool rite,bool pair)
+internal sealed class IntentPlanner(bool rite,bool pair,CombatExperience? experience=null)
 {
-    private readonly Dictionary<ulong,(Point pos,double time)> tracks=[];
-    private readonly Dictionary<ulong,Point> predictions=[];
+    public CombatExperience Memory {get;}=experience??CombatExperience.Load();
     private readonly Dictionary<ulong,double> risk=[];
     private double next;
     private readonly HuntingGrounds grounds=new();
@@ -14,10 +13,13 @@ internal sealed class IntentPlanner(bool rite,bool pair)
     }
     private bool initialized;
     private double? chiefUnavailable;
+    public void Prime(int map,AreaIndex index)=>grounds.Prime(map,index);
+    public bool Loading=>grounds.Loading;
+    public long Scans=>grounds.Scans;
     public long Count {get;private set;}
     public int[] Quests {get;private set;}=rite?[757]:pair?[747,752]:[747];
-    public static int For(Actor actor,Snapshot s)=>s.Work!=null ?
-        s.Work.FirstOrDefault(t=>s.Wants(t.Quest,actor.Entry))?.Quest??0 : actor.Entry switch {2955=>747,2952 or 2953=>757,8554=>3376,_=>0};
+    public static int For(Actor actor,Snapshot s,int[]? allowed=null)=>s.Work!=null ?
+        s.Work.FirstOrDefault(t=>(allowed==null || allowed.Contains(t.Quest)) && s.Wants(t.Quest,actor.Entry))?.Quest??0 : actor.Entry switch {2955=>747,2952 or 2953=>757,8554=>3376,_=>0};
 
     public void Observe(Snapshot s)
     {
@@ -30,34 +32,38 @@ internal sealed class IntentPlanner(bool rite,bool pair)
         next=s.Time+.25;
         grounds.Observe(s);
         Count++;
-        predictions.Clear();
         risk.Clear();
-        foreach(var u in s.Units.Where(u=>!u.Dead))
-        {
-            Point p=u.Pos;
-            if(tracks.TryGetValue(u.Id,out var last) && s.Time-last.time is >.1 and <1.2)
-            {
-                float scale=(float)(1.35/(s.Time-last.time));
-                Point predicted=new(p.X+(p.X-last.pos.X)*scale,p.Y+(p.Y-last.pos.Y)*scale,p.Z);
-                predictions[u.Id]=p.Toward(predicted,6);
-            }
-            tracks[u.Id]=(p,s.Time);
-        }
-        foreach(var k in tracks.Where(k=>s.Time-k.Value.time>15).Select(k=>k.Key).ToArray()) tracks.Remove(k);
         foreach(var a in s.Units.Where(a=>For(a,s)!=0 && !a.Dead))
             risk[a.Id]=Risk(s,a);
+        if(s.Work!=null) return;
         if(s.Chief==Stage.Active && s.Pos.Flat(World.Sharptusk.Sites[0])<55 &&
             !s.Units.Any(u=>u.Entry==8554 && !u.Dead && u.Free && risk.GetValueOrDefault(u.Id)<1))
             chiefUnavailable??=s.Time;
         else if(s.Units.Any(u=>u.Entry==8554 && !u.Dead && u.Free)) chiefUnavailable=null;
     }
+    public bool ClearPatrol(Snapshot s,Actor mob,Point[] exit)
+    {
+        foreach(var u in s.Units)
+        {
+            if(!u.Hostile || u.Dead || u.Id==mob.Id || s.ForecastPositions?.TryGetValue(u.Id,out var future)!=true) continue;
+            if(future.Flat(s.Pos)<Passage.Buffer(u)+5 || future.Flat(mob.Pos)<15) return false;
+            var prev=s.Pos;
+            foreach(var end in exit)
+            {
+                if(Passage.Clearance(future,prev,end)<Passage.Buffer(u)+2) return false;
+                prev=end;
+            }
+        }
+        return true;
+    }
+    public void SkipArea(Snapshot s,double seconds)=>grounds.Avoid(s.Pos,s.Time+seconds);
     private double Risk(Snapshot s,Actor a)
     {
         double cost=0;
         foreach(var other in s.Units)
         {
             if(!other.Hostile || other.Dead || other.Id==a.Id) continue;
-            var pos=predictions.GetValueOrDefault(other.Id,other.Pos);
+            var pos=s.Ahead(other);
             float dist=Math.Min(pos.Flat(a.Pos),other.Pos.Flat(a.Pos));
             float social=Math.Clamp(10+(other.Level-s.Level)*1.25f,8,16);
             if(dist<(s.Work==null?social:Math.Max(14,social)) || other.Pos.Flat(s.Pos)<(s.Work==null?Math.Clamp(other.Aggro,8,24):Passage.Buffer(other))) cost+=1;
@@ -65,25 +71,28 @@ internal sealed class IntentPlanner(bool rite,bool pair)
         }
         return cost;
     }
-    public bool Combine(Snapshot s,int[] unfinished)=>rite && unfinished.Length>0 &&
+    public bool Combine(Snapshot s,int[] unfinished)=>s.Work!=null ? unfinished.Length>0 : rite && unfinished.Length>0 &&
         !(chiefUnavailable.HasValue && s.Time-chiefUnavailable>16 && s.Rite==Stage.Ready);
 
+    public double Cost(Snapshot s,Actor u)=>u.Pos.Distance(s.Pos)+risk.GetValueOrDefault(u.Id,1)*40+
+        (s.Work==null?0:AreaIndex.LevelCost(u.Level,s.Level)+Memory.Caution(s,u.Pos,u.Entry))-
+        (s.Work==null && u.Entry==8554?10:0);
     public Actor[] Targets(Snapshot s,int[] unfinished,Travel travel)
     {
-        return s.Units.Where(u=>unfinished.Contains(For(u,s)) && s.CanEngage(u) &&
+        return s.Units.Where(u=>unfinished.Contains(For(u,s,unfinished)) && s.CanEngage(u) &&
             !grounds.Unsafe(u.Pos,s.Time) && u.Pos.Distance(s.Pos)<(s.Work==null?65:90) &&
             (u.Level<=s.Level || hardFights.GetValueOrDefault((u.Entry,u.Level))<=s.Time) &&
             travel.Allowed("hunt"+u.Id,s.Time) &&
             risk.GetValueOrDefault(u.Id,1)<1 && !s.Units.Any(t=>t.Id!=u.Id && t.Hostile && !t.Dead &&
             t.Pos.Flat(u.Pos)<8 && Math.Abs(t.Pos.Z-u.Pos.Z)<6))
             .OrderByDescending(u=>travel.ActiveKey=="hunt"+u.Id)
-            .ThenBy(u=>u.Pos.Distance(s.Pos)+risk[u.Id]*40+(s.Work==null?0:AreaIndex.LevelCost(u.Level,s.Level))-(s.Work==null && u.Entry==8554?10:0)).ToArray();
+            .ThenBy(u=>Cost(s,u)).ToArray();
     }
     public IEnumerable<Goal> Areas(Snapshot s,int[] unfinished)
     {
-        if(s.Work is { } tasks)
+        if(s.Work!=null)
         {
-            foreach(var goal in grounds.Areas(s,tasks,unfinished)) yield return goal;
+            foreach(var goal in grounds.Areas(s,unfinished,Memory)) yield return goal;
             yield break;
         }
         foreach(int q in unfinished)

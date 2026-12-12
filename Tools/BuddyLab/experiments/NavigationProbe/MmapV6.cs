@@ -6,9 +6,9 @@ using DotRecast.Detour.Io;
 // The Buddy container is a sequence of length-prefixed Detour v7 blobs, not an MSET.
 internal static class MmapV6
 {
-    public static DtNavMesh Open(string directory)
+    public static DtNavMesh Open(string directory,int mapId=1)
     {
-        using var paramReader = new BinaryReader(File.OpenRead(Path.Combine(directory, "001.mmap")));
+        using var paramReader = new BinaryReader(File.OpenRead(Path.Combine(directory, $"{mapId:000}.mmap")));
         var parameters = new DtNavMeshParams
         {
             orig = new RcVec3f(paramReader.ReadSingle(), paramReader.ReadSingle(), paramReader.ReadSingle()),

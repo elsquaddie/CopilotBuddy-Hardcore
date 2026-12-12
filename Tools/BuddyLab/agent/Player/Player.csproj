@@ -17,6 +17,7 @@
     <SupportedPlatform Include="windows"/>
     <Reference Include="DotRecast.Core" HintPath="$(RecastDir)/DotRecast.Core.dll" />
     <Reference Include="DotRecast.Detour" HintPath="$(RecastDir)/DotRecast.Detour.dll" />
-    <Compile Include="../Contract.cs;../../experiments/TrailCoach/Point.cs;../../experiments/TrailCoach/Terrain.cs;../../experiments/NavigationProbe/MmapV6.cs" />
+    <EmbeddedResource Include="../FieldWorld.json" LogicalName="BuddyLab.FieldWorld" />
+    <Compile Include="../Contract.cs;../PatrolModel.cs;../../experiments/TrailCoach/Point.cs;../../experiments/TrailCoach/Terrain.cs;../../experiments/NavigationProbe/MmapV6.cs" />
   </ItemGroup>
 </Project>

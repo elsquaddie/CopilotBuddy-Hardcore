@@ -1,0 +1,14 @@
+{
+  "Profiles": ["Tauren-WRobot-1-30.xml"],
+  "Catalog": "Mulgore-catalog.xml",
+  "HubRadius": 1350,
+  "Starts": [
+    {
+      "Map": 1, "Zone": 215, "Radius": 1100,
+      "Center": {"X": -2917.58, "Y": -257.98, "Z": 53},
+      "Homes": ["Лагерь Нараче", "Camp Narache", "Плато Красного Облака", "Red Cloud Mesa"],
+      "Zones": ["Мулгор", "Mulgore"],
+      "LastDefaultLevel": 6
+    }
+  ]
+}

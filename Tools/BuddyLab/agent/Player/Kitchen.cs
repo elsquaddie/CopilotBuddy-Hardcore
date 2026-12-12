@@ -1,10 +1,9 @@
-// A craft is complete only when the number of portions grows. Wait for
-// Well Fed independently of full health and interrupt immediately on attack.
+// Confirm crafting by product count. Readiness handles eating in every location.
 internal sealed class Kitchen
 {
-    private bool checkedBook,ate,failed;
+    private bool checkedBook,failed;
     private int crafted,product,previous;
-    private double openUntil,expectUntil,buffUntil,settle;
+    private double openUntil,expectUntil,settle;
 
     public void Sent(Snapshot s,Receipt r)
     {
@@ -14,7 +13,6 @@ internal sealed class Kitchen
             case Op.OpenKitchen:openUntil=r.At+3;settle=r.At+.8;break;
             case Op.CloseKitchen:checkedBook=true;settle=r.At+.6;break;
             case Op.Cook:product=r.Command.Item;expectUntil=r.At+8;break;
-            case Op.EatBuff:ate=true;buffUntil=r.At+16;break;
         }
     }
     public ActionPlan? Plan(Snapshot s,Travel travel,CampFrame town)
@@ -22,11 +20,6 @@ internal sealed class Kitchen
         if(town.Kitchen is not { } k || !s.Calm || s.Guarding || s.Returning) return null;
         if(k.Open && !k.Owned && !checkedBook) return new(Op.Wait,"ручное окно кулинарии");
         if(s.Time<settle) return new(Op.Wait,"сверяю книгу кулинарии");
-        if(ate)
-        {
-            if(k.Fed) return null;
-            return s.Time<buffUntil?new(Op.Wait,"жду эффекта сытости"):new(Op.Stop,"сытость не подтверждена, еду не повторяю");
-        }
         if(product!=0)
         {
             var added=k.Dishes.FirstOrDefault(d=>d.Item==product)?.Owned>previous;
@@ -72,8 +65,6 @@ internal sealed class Kitchen
                 }
             }
         }
-        if(!k.Fed && k.Food!=0 && k.Count>1 && !k.Open && !s.Moving && s.Vitals?.Gcd==false && s.Bag is {Eating:false,Drinking:false})
-            return new(Op.EatBuff,"поесть ради сытости",Item:k.Food);
         return null;
     }
 }

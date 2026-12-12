@@ -1,11 +1,19 @@
 [CmdletBinding()]
 param(
     [Parameter(Position=0)]
-    [ValidateSet('Build','Index','Stage','Open','Observe','Close','Restart','Status','Preview','Scout','Hunt','Pair','Rite','Camp','Village','Home','Guard','Level','Auto','Stop','Practice','Replay','Ravine','Review')]
+    [ValidateSet('Build','Index','Stage','Open','Observe','Close','Restart','Status','Preview','Scout','Hunt','Pair','Rite','Camp','Village','Home','Guard','Level','Auto','Stop','Practice','Replay','Ravine','Review','Learn','Expedition','Lifts','Recheck')]
     [string]$Mode='Status',
-    [ValidateRange(1,900)][int]$Seconds=20,
+    [ValidateRange(1,3600)][int]$Seconds=20,
     [string]$BuddyHome='E:\CopilotBuddy-Playerbots-External-Test',
-    [switch]$LabClient
+    [switch]$LabClient,
+    [ValidateRange(1,10000)][int]$Runs=1,
+    [ValidateRange(0,2147483647)][int]$Seed=1201,
+    [ValidateSet(0,1,5,10,100)][int]$Rate=0,
+    [ValidateRange(1,4)][int]$Workers=1,
+    [ValidateRange(5,60)][int]$Hz=20,
+    [string]$Scenario='starter',
+    [string]$Report,
+    [string]$TransportFile
 )
 $ErrorActionPreference='Stop'
 $lab=Split-Path -Parent $PSScriptRoot
@@ -22,9 +30,10 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 $ownerFile=Join-Path $data 'field-host.json'
 $stateFile=Join-Path $data 'current.json'
 $hostExe=Join-Path $work 'CopilotBuddy.exe'
+if($Mode -eq 'Level' -and $Seconds -gt 900){throw 'Level cannot exceed 900 seconds'}
 if($Mode -eq 'Level' -and !$PSBoundParameters.ContainsKey('Seconds')){$Seconds=600}
 if($Mode -in 'Village','Home','Guard' -and !$PSBoundParameters.ContainsKey('Seconds')){$Seconds=180}
-if($Mode -ne 'Level' -and $Seconds -gt 180){throw 'Only Level supports runs above 180 seconds'}
+if($Mode -notin 'Level','Expedition' -and $Seconds -gt 180){throw 'Only Level and Expedition support runs above 180 seconds'}
 function Read-FieldState {
     if(!(Test-Path -LiteralPath $stateFile)){return}
     $share=[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
@@ -140,6 +149,25 @@ if($Mode -eq 'Restart'){
         throw 'The new host has not confirmed a fresh observation. No gameplay was requested.'
     } finally {$gate.Dispose()}
 }
+if($Mode -eq 'Recheck'){
+    if(!$Report){throw 'Supply -Report pointing to a prior expedition summary.json'}
+    & $dotnet $player recheck $Report
+    if($LASTEXITCODE){throw 'Some prior failures are still present. See the new report.'}
+    return
+}
+if($Mode -eq 'Lifts'){
+    if(!$TransportFile){$TransportFile=Join-Path $data 'TransportAnimation.dbc'}
+    if(!(Test-Path -LiteralPath $TransportFile -PathType Leaf)){throw 'Supply -TransportFile pointing to the local TransportAnimation.dbc'}
+    & $dotnet $player lifts $TransportFile
+    if($LASTEXITCODE){throw 'Lift simulation failed'}
+    return
+}
+if($Mode -eq 'Expedition'){
+    if(!$PSBoundParameters.ContainsKey('Seconds')){$Seconds=1800}
+    & $dotnet $player expedition --scenario $Scenario --runs $Runs --seed $Seed --rate $Rate --seconds $Seconds --workers $Workers --hz $Hz
+    if($LASTEXITCODE){throw 'Some examples did not reach their verified outcome. See the expedition report.'}
+    return
+}
 if($Mode -eq 'Index'){
     & $dotnet $player index
     if($LASTEXITCODE){throw 'World index build failed'}
@@ -154,7 +182,10 @@ if ($Mode -eq 'Build') {
     return
 }
 if($Mode -eq 'Review'){ & node (Join-Path $PSScriptRoot 'FieldReview.mjs');return }
-if ($Mode -in 'Practice','Replay','Ravine'){
+if($Mode -eq 'Learn' -and (Get-Process -Name CopilotBuddy -ErrorAction SilentlyContinue)){
+    throw 'Rebuild combat experience between sessions only'
+}
+if ($Mode -in 'Practice','Replay','Ravine','Learn'){
     & $dotnet $player $Mode.ToLowerInvariant()
     if($LASTEXITCODE){throw "$Mode failed"}
     return

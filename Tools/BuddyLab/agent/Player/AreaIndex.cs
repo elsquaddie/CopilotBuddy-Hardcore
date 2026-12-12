@@ -2,7 +2,7 @@ using System.Text.Json;
 
 // Positive entries identify creatures and negative entries identify game objects.
 // IDs, map and live quest requirements are independent of the leveling profile.
-internal readonly record struct Spawn(int Entry,Point Pos,int Low,int High,int EnemyGroups,bool Elite,bool Optional)
+internal readonly record struct Spawn(int Entry,Point Pos,int Low,int High,int EnemyGroups,bool Elite,bool Optional,int Respawn=0)
 {
     public bool Hostile(int groups)=>(EnemyGroups&groups)!=0;
 }
@@ -31,6 +31,7 @@ internal sealed class AreaIndex
         entries=locations.ToLookup(p=>p.Entry);
         cells=locations.Where(p=>p.Entry>0 && p.EnemyGroups!=0).ToLookup(p=>Cell(p.Pos));
     }
+    public IEnumerable<Spawn> Sources(int entry)=>entries[entry];
     public bool HasSources(QuestPart work)=>work.Creatures.Any(entries.Contains) || work.Objects.Any(id=>entries.Contains(-id));
     private IEnumerable<Spawn> Around(Point point,float radius)
     {

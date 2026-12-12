@@ -28,7 +28,7 @@ internal sealed class Vendors
             if(row.Length>5 && int.TryParse(row[0],out int id))
             {
                 vendorIds.Add(id);
-                if(row[2]=="159" && row[5]=="0") water.Add(id);
+                if(row[5]=="0" && int.TryParse(row[2],out var item) && WaterPack.Standard(item)) water.Add(id);
             }
         var courses=Rows("trainer").Where(r=>r.Length>=3 && r[1]=="0" && r[2]=="11").Select(r=>r[0]).ToHashSet();
         var druid=Rows("creature_default_trainer").Where(r=>r.Length>=2 && courses.Contains(r[1]))
@@ -37,47 +37,52 @@ internal sealed class Vendors
         List<Place> shops=[];
         foreach(var row in Rows("creature"))
         {
-            if(row.Length<14 || row[4]!="1" || !int.TryParse(row[1],out int id) || !vendorIds.Contains(id) && !trainers.ContainsKey(id) && !druid.Contains(id) ||
+            if(row.Length<14 || !int.TryParse(row[4],out int map) || !int.TryParse(row[1],out int id) || !vendorIds.Contains(id) && !trainers.ContainsKey(id) && !druid.Contains(id) ||
                 !float.TryParse(row[10],CultureInfo.InvariantCulture,out float x) ||
                 !float.TryParse(row[11],CultureInfo.InvariantCulture,out float y) ||
                 !float.TryParse(row[12],CultureInfo.InvariantCulture,out float z)) continue;
             Point p=new(x,y,z);
-            if(!Pilot.Inside(p) || (hostility==null ? p.Flat(World.Spawn)>=1100 :
-                !hostility.TryGetValue(id,out int enemies) || (enemies&5)!=0)) continue;
-            shops.Add(new(id,p,trainers.GetValueOrDefault(id),water.Contains(id),druid.Contains(id),bags.Contains(id)));
+            if(!Pilot.Inside(map,p) || hostility==null || !hostility.TryGetValue(id,out int enemies)) continue;
+            shops.Add(new(id,p,trainers.GetValueOrDefault(id),water.Contains(id),druid.Contains(id),bags.Contains(id),map,enemies));
         }
         return shops.ToArray();
     }
 
     public static void Preload()=>_=catalog.Value;
 
-    public static Place[]? Nearby(Point origin,bool training)
-        =>catalog.Value.IsCompletedSuccessfully?catalog.Value.Result.Where(v=>(training?v.Druid:v.Water) &&
-            v.Pos.Flat(origin)<225).OrderBy(v=>origin.Flat(v.Pos)).ToArray():null;
+    private static bool Accessible(Snapshot s,Place place)=>
+        place.Map==s.Map && s.GroupMask>0 && (place.EnemyGroups&s.GroupMask)==0;
 
-    public static Place[]? Bags(Point here)=>catalog.Value.IsCompletedSuccessfully?
-        catalog.Value.Result.Where(v=>v.Bags && here.Flat(v.Pos)<=225).OrderBy(v=>here.Distance(v.Pos)).ToArray():null;
+    public static Place[]? Nearby(Snapshot s,Point origin,bool training,int radius=225)
+        =>catalog.Value.IsCompletedSuccessfully?catalog.Value.Result.Where(v=>Accessible(s,v) && (training?v.Druid:v.Water) &&
+            v.Pos.Flat(origin)<radius).OrderBy(v=>origin.Flat(v.Pos)).ToArray():null;
 
-    public static Place[]? Instructors(Point origin)
+    public static Place[]? Bags(Snapshot s,Point here)=>catalog.Value.IsCompletedSuccessfully?
+        catalog.Value.Result.Where(v=>Accessible(s,v) && v.Bags && here.Flat(v.Pos)<=225).OrderBy(v=>here.Distance(v.Pos)).ToArray():null;
+
+    public static Place[]? Instructors(Snapshot s,Point origin)
     {
-        if(!catalog.Value.IsCompleted) return null;
-        return catalog.Value.GetAwaiter().GetResult().Where(p=>p.Trade>0 && p.Pos.Distance(origin)<200).ToArray();
+        if(!catalog.Value.IsCompletedSuccessfully) return null;
+        return catalog.Value.Result.Where(p=>Accessible(s,p) && p.Trade>0 && p.Pos.Distance(origin)<200).ToArray();
     }
 
-    public static IEnumerable<Goal> Shelter(Point here)
+    public static IEnumerable<Goal> Shelter(Snapshot s,Point here)
     {
         if(!catalog.Value.IsCompletedSuccessfully) return [];
-        return catalog.Value.Result.Where(v=>v.Trade==0 && here.Flat(v.Pos)<1200).OrderBy(v=>here.Distance(v.Pos))
+        return catalog.Value.Result.Where(v=>Accessible(s,v) && v.Trade==0 && here.Flat(v.Pos)<1200).OrderBy(v=>here.Distance(v.Pos))
             .Take(6).Select(v=>new Goal(Job.Vendor,0,v.Pos,0,"shelter"+v.Entry,4));
     }
 
     public ActionPlan? Towards(Snapshot s,Travel travel,Point? destination)
     {
-        if(!catalog.Value.IsCompletedSuccessfully) return null;
+        if(!catalog.Value.IsCompleted)
+            return new(s.Moving?Op.Halt:Op.Wait,"загружаю справочник торговцев");
+        if(!catalog.Value.IsCompletedSuccessfully)
+            return new(Op.Stop,"не удалось загрузить справочник торговцев");
         var options=new List<Goal>();
         foreach(var vendor in catalog.Value.Result)
         {
-            if(vendor.Trade!=0 || vendor.Druid) continue;
+            if(!Accessible(s,vendor) || vendor.Trade!=0 || vendor.Druid) continue;
             float d=s.Pos.Distance(vendor.Pos);
             if(d>1200) continue;
             if(d<35 && !s.Camp!.Shops.Any(sh=>sh.Entry==vendor.Entry && sh.Vendor)) absent.Add(vendor.Entry);

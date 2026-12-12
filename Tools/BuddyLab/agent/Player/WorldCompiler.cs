@@ -3,11 +3,11 @@ using System.Text.Json;
 
 // Compile the installed AzerothCore world snapshot once, outside of the game loop.
 // Never assume zoneId is populated. Spatial identity is map + coordinates.
-internal static class WorldCompiler
+internal static partial class WorldCompiler
 {
     private static readonly string Db=Path.Combine(Paths.Root,"repositories","game-cores","azerothcore--azerothcore-wotlk","data","sql","base","db_world");
-    private static readonly string[] Tables=["creature_template","creature","gameobject","gameobject_template",
-        "creature_questitem","gameobject_questitem","quest_template","creature_loot_template","gameobject_loot_template",
+    private static readonly string[] Tables=["creature_classlevelstats","creature_template","creature","gameobject","gameobject_template",
+        "creature_questitem","gameobject_questitem","quest_template","quest_template_addon","creature_loot_template","gameobject_loot_template",
         "item_template","npc_vendor","factiontemplate_dbc","game_event_creature","game_event_gameobject","pool_creature","pool_gameobject"];
     private static string Source(string name)=>Path.Combine(Db,name+".sql");
 
@@ -71,15 +71,18 @@ internal static class WorldCompiler
     private static QuestPart[] Objectives(Dictionary<int,HashSet<int>> drops,Dictionary<int,HashSet<int>> credit)
     {
         var result=new List<QuestPart>();
+        // QuestDef.h marks event and spell-credit objectives as 0x02 and 0x20.
+        var special=Rows("quest_template_addon").Where(r=>r.Int("SourceSpellID")!=0 ||
+            (r.Int("SpecialFlags")&0x22)!=0).Select(r=>r.Int("ID")).ToHashSet();
         foreach(var row in Rows("quest_template"))
         {
             int quest=row.Int("ID");
-            void Link(int item,int count,IEnumerable<int> sources)
+            void Link(int item,int count,IEnumerable<int> sources,bool basicKill=false)
             {
                 if(count<=0) return;
                 int[] ids=sources.Distinct().Order().ToArray();
                 if(ids.Length==0) return;
-                result.Add(new(quest,item,0,count,ids.Where(x=>x>0).ToArray(),ids.Where(x=>x<0).Select(x=>-x).ToArray(),[]));
+                result.Add(new(quest,item,0,count,ids.Where(x=>x>0).ToArray(),ids.Where(x=>x<0).Select(x=>-x).ToArray(),[],basicKill));
             }
             for(int i=1;i<=6;i++)
             {
@@ -87,7 +90,10 @@ internal static class WorldCompiler
                 if(item>0 && drops.TryGetValue(item,out var ids)) Link(item,row.Int("RequiredItemCount"+i),ids);
                 if(i>4) continue;
                 int target=row.Int("RequiredNpcOrGo"+i);
-                if(target!=0) Link(0,row.Int("RequiredNpcOrGoCount"+i),(credit.GetValueOrDefault(target)??[]).Append(target));
+                if(target!=0) Link(0,row.Int("RequiredNpcOrGoCount"+i),
+                    (credit.GetValueOrDefault(target)??[]).Append(target),
+                    target>0 && !special.Contains(quest) && row.Int("StartItem")==0 &&
+                    row.Get("ObjectiveText"+i) is "''" or "NULL");
             }
         }
         return result.ToArray();
@@ -135,7 +141,7 @@ internal static class WorldCompiler
             {
                 int entry=sign*(sign>0?row.Int("id"+k):row.Int("id"));
                 if(entry==0 || !species.TryGetValue(entry,out var kind)) continue;
-                list.Add(new(entry,p,kind.Low,kind.High,kind.Enemies,kind.Elite,variant || pool.Contains(guid)));
+                list.Add(new(entry,p,kind.Low,kind.High,kind.Enemies,kind.Elite,variant || pool.Contains(guid),row.Int("spawntimesecs")));
             }
         }
     }
@@ -147,7 +153,7 @@ internal static class WorldCompiler
         var sources=Tables.Select(t=>new FileInfo(Source(t))).Append(new FileInfo(typeof(WorldCompiler).Assembly.Location));
         string signature=string.Join("\n",sources.Select(f=>$"{f.Name} {f.Length} {f.LastWriteTimeUtc.Ticks}"));
         string stamp=Path.Combine(AreaIndex.Folder,"sources.txt");
-        if(File.Exists(stamp) && File.ReadAllText(stamp)==signature && File.Exists(AreaIndex.Objectives))
+        if(File.Exists(stamp) && File.ReadAllText(stamp)==signature && File.Exists(AreaIndex.Objectives) && File.Exists(TrialFile))
         {Console.WriteLine("World index is current.");return;}
         Dictionary<int,HashSet<int>> drops=[],credit=[],loot=[],chests=[];
         var species=SpeciesIndex(loot,credit);
@@ -198,6 +204,7 @@ internal static class WorldCompiler
         foreach(var pair in maps) Write(AreaIndex.PathFor(pair.Key),pair.Value);
         Write(AreaIndex.Objectives,goals);
         Write(Path.Combine(AreaIndex.Folder,"maps.json"),maps.ToDictionary(m=>m.Key,m=>m.Value.Count));
+        BuildTrialTables(caches);
         File.WriteAllText(stamp,signature);
         Console.WriteLine($"maps={maps.Count} spawns={maps.Values.Sum(m=>m.Count)} quests={goals.Select(g=>g.Quest).Distinct().Count()} objectives={goals.Length}");
     }

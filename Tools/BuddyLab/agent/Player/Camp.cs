@@ -167,20 +167,9 @@ internal sealed class Camp
             if(junk!=null) return new(Op.Sell,junk.Kind switch {"future-food"=>"продать обычную еду выше уровня","food"=>"продать запасную еду","spare"=>"продать лишнее снаряжение",_=>"продать серый предмет"},Id:owner,Item:junk.Item,Sale:junk);
             if(town.Shops.FirstOrDefault(x=>x.Id==owner) is { } merchant)
             {
-                if(town.Pouch is {Owned:0,Equipped:0,EmptySlot:>=20 and <=23} pouch && !s.Guarding && !s.Returning)
+                if(s.Bag is {Water:>=0 and <WaterPack.Target} bagState && !s.Guarding)
                 {
-                    if(pouch.CanBuy(s)) return new(Op.BuyBag,"купить одну обычную сумку",Id:owner,Item:pouch.Item,Pouch:pouch);
-                    if(pouch.Price>0) bagOffers[merchant.Entry]=(pouch.Price,s.Time+600);
-                    else if(Vendors.Bags(s.Pos)?.Any(p=>p.Entry==merchant.Entry)==true)
-                    {
-                        if(s.Time<settle+1) return Wait("сверяю наличие сумок");
-                        bagOffers[merchant.Entry]=(int.MaxValue,s.Time+300);
-                    }
-                }
-                if(town.Pouch?.Owned>0) return Leave("примерить новую сумку");
-                if(s.Bag is {Water:>=0 and <=15} bagState && !s.Guarding)
-                {
-                    var pack=town.Water?.Where(p=>p.Fits(s)).MinBy(p=>p.Price/(double)p.Quantity);
+                    var pack=WaterPack.Choose(s);
                     if(pack!=null && !dry.Contains(merchant.Entry))
                     {
                         beforeWater=bagState.Water;
@@ -190,6 +179,17 @@ internal sealed class Camp
                     if(s.Time<settle+1 && town.Water?.Length==0) return Wait("проверяю наличие воды");
                     dry.Add(merchant.Entry);
                 }
+                if(town.Pouch is {Owned:0,Equipped:0,EmptySlot:>=20 and <=23} pouch && !s.Guarding && !s.Returning)
+                {
+                    if(pouch.CanBuy(s)) return new(Op.BuyBag,"купить одну обычную сумку",Id:owner,Item:pouch.Item,Pouch:pouch);
+                    if(pouch.Price>0) bagOffers[merchant.Entry]=(pouch.Price,s.Time+600);
+                    else if(Vendors.Bags(s,s.Pos)?.Any(p=>p.Entry==merchant.Entry)==true)
+                    {
+                        if(s.Time<settle+1) return Wait("сверяю наличие сумок");
+                        bagOffers[merchant.Entry]=(int.MaxValue,s.Time+300);
+                    }
+                }
+                if(town.Pouch?.Owned>0) return Leave("примерить новую сумку");
                 if(s.Returning || s.Guarding) return Leave("проверка запаса воды завершена");
                 var offers=(town.Recipes??[]).Where(b=>b.Vendor==merchant.Entry && b.Checked && !b.Owned && !b.Known &&
                     b.Price<=town.Coins && !noStock.Contains((b.Vendor,b.Item,b.Rank))).ToArray();
@@ -212,8 +212,12 @@ internal sealed class Camp
         }
         var lesson=town.Lessons.Where(l=>l.Price>=0 && l.Price<=town.Coins).MinBy(l=>l.Price);
         if(lesson!=null) return new(Op.Learn,"изучить "+lesson.Name,Id:owner,Training:lesson);
-        trainedLevel=s.Level;
-        if(town.Lessons.Length>0) issue="не хватает монет на оставшиеся навыки";
+        if(town.Lessons.Length==0){ trainedLevel=s.Level;requiredCoins=0; }
+        else
+        {
+            requiredCoins=town.Lessons.Min(l=>l.Price);
+            issue="не хватает монет на оставшиеся навыки";
+        }
         return Leave(town.Lessons.Length>0?issue!:"доступных навыков больше нет");
     }
 
@@ -261,6 +265,36 @@ internal sealed class Camp
 
     // The map is a discovery hint. Only an actual reachable merchant or class trainer
     // can receive an interaction. Keep the same errand when a previously unseen NPC loads.
+    private double tryServices;
+    private int lastLevel,learnAt,requiredCoins;
+    public void ObserveLevel(Snapshot s)
+    {
+        // Reconnecting is not a level-up. Check locally in town, but do not travel
+        // back just because this process has no record of the last trainer visit.
+        if(lastLevel>0 && s.Level>lastLevel && s.Level%2==0)
+        {
+            learnAt=s.Level;
+            requiredCoins=0;
+            tryServices=0;
+        }
+        lastLevel=s.Level;
+        if(s.Camp?.ClassReviewed==s.Level) trainedLevel=s.Level;
+    }
+    private bool CanStudy(Snapshot s)=>s.Level>=2 && s.Level%2==0 && trainedLevel<s.Level &&
+        s.Camp is { } c && c.Coins>=requiredCoins;
+    public bool NeedsTraining(Snapshot s)=>learnAt==s.Level && CanStudy(s) && s.Time>=tryServices;
+    public bool NeedsWater(Snapshot s)=>s.Bag is {Water:>=0 and <=4} && s.Camp is {Coins:>=25} &&
+        s.Time>=tryServices;
+
+    public ActionPlan? Resupply(Snapshot s,Travel travel,bool training,bool water)
+    {
+        if(s.Time<tryServices || travel.Focus is {Job:not (Job.Trainer or Job.Water)}) return null;
+        if(water && Provision(s,travel,false,true) is { } buy) return buy;
+        if(training && Provision(s,travel,true,true) is { } lesson) return lesson;
+        tryServices=s.Time+90;
+        return null;
+    }
+
     public ActionPlan? Provision(Snapshot s,Travel travel,bool training,bool explicitTrip,bool bag=false)
     {
         if(s.Camp is not { } town || s.Guarding) return null;
@@ -273,7 +307,7 @@ internal sealed class Camp
         var job=bag?Job.Bag:training?Job.Trainer:Job.Water;
         if(bag ? town.Pouch is not {Owned:0,Equipped:0,EmptySlot:>=20 and <=23} pack ||
                 s.Slots<1 || town.Coins*5L<pack.ListPrice*4L || s.Returning :
-            training ? trainedLevel>=s.Level || s.Level<2 || s.Level%2!=0 :
+            training ? !CanStudy(s) :
             s.Bag is not {Water:>=0 and <=15} || s.Slots<1 && town.Junk.Length==0 || town.Coins<1)
         {
             if(travel.Focus?.Job==job) travel.Complete();
@@ -282,10 +316,11 @@ internal sealed class Camp
         bool committed=travel.Focus?.Job==job;
         if(!committed && travel.Focus!=null && !s.Returning) return null;
         bool inTown=town.Shops.Any(v=>v.Inn) || town.Shops.Length>=2 ||
-            s.Bag is { Bind.Length:>1 } b && b.Bind==b.Area && b.Bind is not ("Mulgore" or "Мулгор");
+            s.Bag is { Bind.Length:>1 } b && b.Bind==b.Area && !Pilot.ZoneLabel(b.Bind);
         if(!explicitTrip && !inTown && !committed) return null;
         if(servicesAt==null || servicesAt.Value.Flat(s.Pos)>250) servicesAt=s.Pos;
-        var hints=bag?Vendors.Bags(servicesAt.Value):Vendors.Nearby(servicesAt.Value,training);
+        var hints=bag?Vendors.Bags(s,servicesAt.Value):Vendors.Nearby(s,servicesAt.Value,training,
+            explicitTrip && !inTown?1000:225);
         if(hints==null) return Wait("проверяю местных торговцев и учителей");
         string KeyFor(int entry)=>(bag?"bag":training?"class":"water")+entry;
         bool Available(int id)=>!missing.Contains(id) && (bag ?
@@ -323,7 +358,7 @@ internal sealed class Camp
         if(s.Camp is not { } town) return null;
         // Preserve a confirmed empty class menu across runs of the same character.
         // Unaffordable lessons stay eligible on the next visit.
-        if(town.ClassReviewed==s.Level) trainedLevel=s.Level;
+        ObserveLevel(s);
         if(fitting is { } fit)
         {
             if(town.Pouch is not {Equipped:>0} live || live.Item!=fit.Item || live.Storage<fit.Storage+fit.Capacity)
@@ -373,7 +408,7 @@ internal sealed class Camp
         if(study is { } village && (!localQuest || travel.Focus?.Job==Job.Study) &&
             (!sell || s.Slots>3) && town.Skills!=null && Secondary.Trades.Keys.Except(town.Skills).Any())
         {
-            var courses=Vendors.Instructors(village);
+            var courses=Vendors.Instructors(s,village);
             if(courses==null) return Wait("проверяю учителей профессий");
             var place=travel.Prefer(courses.Where(p=>!town.Skills.Contains(p.Trade) && !skipped.Contains(p.Trade) &&
                 travel.Allowed("trade"+p.Entry,s.Time)),p=>"trade"+p.Entry,p=>s.Pos.Distance(p.Pos));
@@ -404,7 +439,7 @@ internal sealed class Camp
         if(allowTrip && sell && s.Slots<=2 && (!localQuest || s.Slots==0) &&
             vendors.Towards(s,travel,destination) is { } trip) return trip;
         if(localQuest && travel.Focus?.Job!=Job.Trainer) return null;
-        if(trainedLevel<s.Level && Nearby(true) is { } classTrainer) return Approach(s,travel,classTrainer,true);
+        if(CanStudy(s) && Nearby(true) is { } classTrainer) return Approach(s,travel,classTrainer,true);
         return null;
     }
 

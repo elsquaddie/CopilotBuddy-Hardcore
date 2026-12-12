@@ -16,6 +16,9 @@ internal sealed class Movement
 
     // A short forward sweep covers the shoulders, chest and the next two footholds.
     // Probe only when the agent changes its destination, never on an idle pulse.
+    public static bool CanWithdraw(Point from,Point to,LocalPlayer me)=>
+        !me.IsFalling && !me.IsSwimming && Check(from,to,me,out _).Length==0;
+
     private static Point[] Check(Point at,Point to,LocalPlayer me,out bool low)
     {
         low=false;
@@ -37,8 +40,8 @@ internal sealed class Movement
         masks.Add(floor|GameWorld.CGWorldFrameHitFlags.HitTestBoundingModels);
         lines.Add(new(a.Add(0,0,.44f),b.Add(0,0,.44f)));
         masks.Add(floor|GameWorld.CGWorldFrameHitFlags.HitTestBoundingModels);
-        var mid=(a+b)*.5f;
-        var samples=d>7?new[]{(a+mid)*.5f,mid,(b+mid)*.5f,b}:new[]{mid,b};
+        // A missing support is never a low obstacle to jump over.
+        var samples=Footing.Sweep(at,to,radius).Select(ToGame).ToArray();
         foreach(var p in samples)
         {
             lines.Add(new(p.Add(0,0,1.8f),p.Add(0,0,-2.5f)));
@@ -53,7 +56,7 @@ internal sealed class Movement
             barriers.Add(q.Flat(at)<d+1 ? q with {Z=q.Z-(i==3?1.75f:i==4?.44f:.85f)}:to);
         }
         for(int i=0;i<samples.Length;i++)
-            if(!hits[5+i] || Math.Abs(pts[5+i].Z-samples[i].Z)>1.55f) return [to];
+            if(!Footing.Supports(samples[i].Z,hits[5+i],pts[5+i].Z)) return [to];
         low=!hits[3] && barriers.Count>0;
         return barriers.ToArray();
     }
@@ -64,7 +67,7 @@ internal sealed class Movement
     {
         float distance=to.Flat(s.Pos);
         if(me.IsSwimming || !me.IsOutdoors || me.IsMounted || s.Time<nextJump || s.Vitals?.Stunned==true ||
-            !float.IsFinite(distance) || distance is <6 or >13.5f || !Pilot.Inside(to) || Passage.Unsafe(s,to) ||
+            !float.IsFinite(distance) || distance is <6 or >13.5f || !Pilot.Inside(s.Map,to) || Passage.Unsafe(s,to) ||
             Math.Abs(s.Pos.Z-to.Z)>.95f || s.Hp<80 || s.Combat || s.Units.Any(u=>u.Attacker) ||
             s.Ui.Pane!=Pane.None || s.Casting || obstacles.Length==0) return null;
         float x=(to.X-s.Pos.X)/distance,y=(to.Y-s.Pos.Y)/distance;
@@ -189,7 +192,8 @@ internal sealed class Movement
             if(s.Moving || s.Time-lastMotion<.36 || Report!.Tries>=2) return "following";
             tries=2;
         }
-        if(approachEnd==null && s.Moving && Report?.Issued!=null && KeepHeading(s.Pos,p)) return "following";
+        if(approachEnd==null && s.Moving && Report?.Issued!=null && KeepHeading(s.Pos,p) &&
+            (!s.Combat && !s.Units.Any(u=>u.Attacker) || s.SafeEscape(goal))) return "following";
         var walls=Check(s.Pos,p,me,out bool low);
         if(low)
         {
@@ -197,7 +201,7 @@ internal sealed class Movement
             var impacts=walls;
             bool candidate=true;
             if(s.Pos.Flat(p)<6 && jumpExit is { } landing && landing.Distance(s.Pos)<=13.5f &&
-                Passage.Clearance(p,s.Pos,landing)<=1.45f && Pilot.Inside(landing))
+                Passage.Clearance(p,s.Pos,landing)<=1.45f && Pilot.Inside(s.Map,landing))
             {
                 exit=landing;
                 impacts=Check(s.Pos,exit,me,out candidate);

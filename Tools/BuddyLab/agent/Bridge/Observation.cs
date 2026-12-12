@@ -78,9 +78,9 @@ internal sealed class Observation
     // a sequence number from the adapter alone cannot prove that the game is advancing.
     // This client SDK measures scripts in characters but transmits UTF-8 bytes.
     // Escape non-ASCII literals to keep both lengths identical on localized clients.
-    private static readonly string ReadUi=string.Concat(System.Text.Encoding.UTF8.GetBytes(Query)
+    private static readonly string ReadUi=string.Concat(System.Text.Encoding.UTF8.GetBytes(Query.Replace("#waterCount#",WaterPack.CountLua))
         .Select(b=>b<128?((char)b).ToString():"\\"+b.ToString("D3",CultureInfo.InvariantCulture)));
-    private const string Query="""
+    private const string InterfaceState="""
         local pane=0
         if LootFrame and LootFrame:IsVisible() then pane=1
         elseif QuestFrame and QuestFrame:IsVisible() then
@@ -98,6 +98,8 @@ internal sealed class Observation
              StaticPopup2 and StaticPopup2:IsVisible() or StaticPopup3 and StaticPopup3:IsVisible() or
              StaticPopup4 and StaticPopup4:IsVisible() or
              TradeFrame and TradeFrame:IsVisible() or GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()) and 1 or 0
+        """;
+    private const string Query=InterfaceState+"\n"+"""
         local q={}
         if GetQuestsCompleted then GetQuestsCompleted(q) end
         local finished={}
@@ -124,7 +126,7 @@ internal sealed class Observation
         table.insert(fields,ready and 1 or 0)
         local ss,sd,se=GetSpellCooldown(20549)
         local stomp=ss and sd and se==1 and (ss==0 or ss+sd<=GetTime())
-        local water=GetItemCount(159)+(UnitLevel('player')>=5 and GetItemCount(1179) or 0)
+        local water=#waterCount#
         table.insert(fields,table.concat({GetBindLocation() or '',GetSubZoneText() or '',bindPrompt and 1 or 0,stomp and 1 or 0,water,UnitFactionGroup('player')=='Alliance' and 3 or 5},'~'))
         local drinking,eating=0,0
         for i=1,40 do
@@ -171,14 +173,43 @@ internal sealed class Observation
                 local n=GetNumQuestLeaderBoards(i)
                 if n==0 then table.insert(fields,id..','..(done or 0)..',0,-1') end
                 for j=1,n do
-                    local desc=GetQuestLogLeaderBoard(j,i)
+                    local desc,kind=GetQuestLogLeaderBoard(j,i)
                     local x,y=string.match(desc or '', '(%d+)%s*/%s*(%d+)')
-                    table.insert(fields,id..','..(done or 0)..','..(x or 0)..','..(y or 0))
+                    table.insert(fields,id..','..(done or 0)..','..(x or 0)..','..(y or 0)..','..(kind=='monster' and 1 or 0))
                 end
             end
         end
         return table.concat(fields,'|')
         """;
+
+    // Combat needs live health, units, auras and UI ownership, not a bag, NPC,
+    // crafting and quest-log rescan. Refresh the full snapshot on the first peaceful pulse.
+    private readonly PatrolModel patrols=new();
+    private bool previousCombat;
+    private const string CombatQuery=InterfaceState+"\n"+"""
+        local ss,sd,se=GetSpellCooldown(20549)
+        local ready=ss and sd and se==1 and (ss==0 or ss+sd<=GetTime())
+        return table.concat({math.floor(GetTime()*1000)%100000000,pane,locked,bindPrompt and 1 or 0,ready and 1 or 0},'|')
+        """;
+
+    private void PulseClock(string token,double time)
+    {
+        if(!int.TryParse(token,out int current)) throw new InvalidDataException("Game heartbeat unavailable");
+        if(current!=clock){clock=current;changed=time;}
+        if(time-changed>1) throw new InvalidDataException("Game clock stalled");
+    }
+
+    private bool CombatPoll(double time)
+    {
+        if(ui.Pane!=Pane.None || supplies==null || supplies.BindPrompt) return false;
+        var f=Lua.GetReturnVal<string>(CombatQuery,0)?.Split('|');
+        if(f is not {Length:5} || f[1]!="0") return false;
+        PulseClock(f[0],time);
+        blocked=f[2]!="0" || f[3]!="0";
+        stompReady=f[4]=="1";
+        nextSample=time+.18;
+        return true;
+    }
 
     private void Poll(LocalPlayer me,double time)
     {
@@ -188,10 +219,8 @@ internal sealed class Observation
             nextQuery=time+(history?60:8);
         }
         var fields=(Lua.GetReturnVal<string>(ReadUi,0)??"").Split('|');
-        if(fields.Length<16 || !int.TryParse(fields[0],out int tick))
-            throw new InvalidDataException("Game heartbeat unavailable");
-        if(tick!=clock){ clock=tick;changed=time; }
-        if(time-changed>1) throw new InvalidDataException("Game clock stalled");
+        if(fields.Length<16) throw new InvalidDataException("Game heartbeat unavailable");
+        PulseClock(fields[0],time);
         var bind=fields[10].Split('~');
         bool prompt=bind.ElementAtOrDefault(2)=="1";
         stompReady=bind.ElementAtOrDefault(3)=="1";
@@ -225,10 +254,10 @@ internal sealed class Observation
         foreach(var line in fields.Skip(16))
         {
             var v=line.Split(',');
-            if(v.Length!=4 || !int.TryParse(v[0],out int id)) continue;
+            if(v.Length is not (4 or 5) || !int.TryParse(v[0],out int id)) continue;
             if(v[3]=="-1") deliveries.Add(id);
             phases[id]=v[1] switch {"1" or "true"=>Stage.Ready,"-1"=>Stage.Failed,_=>Stage.Active};
-            if(int.TryParse(v[2],out int x)&&int.TryParse(v[3],out int y)&&y>0) counts.Add(new(id,x,y));
+            if(int.TryParse(v[2],out int x)&&int.TryParse(v[3],out int y)&&y>0) counts.Add(new(id,x,y,v.ElementAtOrDefault(4)=="1"));
         }
         objectives=counts.ToArray();
         foreach(int id in tracked.Concat(Book).Distinct())
@@ -256,7 +285,7 @@ internal sealed class Observation
         }
         camp=Services.Observe(me,shops.ToArray(),Number(fields[14]),ui.Pane,supplies.Wear,time);
         camp=camp with {ClassReviewed=Services.ClassReviewed};
-        if(CheckKitchen && camp.Skills?.Contains(185)==true && !me.Combat)
+        if(CheckKitchen && !me.Combat && !me.IsActuallyInCombat)
             camp=camp with {Kitchen=Kitchen.Read(me,time)};
         nextSample=time+(ui.Pane!=Pane.None || time<fastUntil?.105:.32);
     }
@@ -417,16 +446,21 @@ internal sealed class Observation
             foreach(var id in factions.Where(x=>x.Value.until<time-30).Select(x=>x.Key).ToArray())
                 factions.Remove(id);
         }
-        if(time>=nextSample) Poll(me,time);
-        ReadSkills(me,time);
+        bool combat=me.Combat || me.IsActuallyInCombat;
+        if(time>=nextSample || combat!=previousCombat)
+        {
+            previousCombat=combat;
+            if(!combat || !CombatPoll(time)) Poll(me,time);
+        }
+        if(!combat || known.Count==0) ReadSkills(me,time);
         var life=new Vital(me.CurrentMana,me.MaxMana,skills,SpellManager.GlobalCooldown,Aura(me,774),Aura(me,467),
             me.CastingSpellId,me.Rooted || me.Stunned,known.TryGetValue(1126,out var mark) && me.HasAura(mark.Name),
             me.MaxHealth,me.Stunned,me.Silenced,stompReady);
-        return new(seq,time,At(me.Location),phases[747],phases[752],Nearby(me,time).ToArray(),ui,
+        return patrols.Update(new(seq,time,At(me.Location),phases[747],phases[752],Nearby(me,time).ToArray(),ui,
             meat,feathers,slots,me.Level,(int)me.HealthPercent,(int)me.ManaPercent,
-            me.Combat || me.IsActuallyInCombat,me.IsMoving,me.IsCasting,known.ContainsKey(5185),
+            combat,me.IsMoving,me.IsCasting,known.ContainsKey(5185),
             me.Dead || me.IsGhost,(int)me.MapId,(int)me.ZoneId,Rite:phases[757],Belts:belts,
             Chief:phases[3376],Heads:heads,Vitals:life,Objectives:objectives,Facing:me.Rotation,Blocked:blocked,
-            Sources:sources,Journal:journal,Completed:rewards.ToArray(),Radar:radar,Bag:supplies,Target:me.CurrentTargetGuid,Camp:camp,Work:work,Resources:resources,GroupMask:groupMask);
+            Sources:sources,Journal:journal,Completed:rewards.ToArray(),Radar:radar,Bag:supplies,Target:me.CurrentTargetGuid,Camp:camp,Work:work,Resources:resources,GroupMask:groupMask));
     }
 }

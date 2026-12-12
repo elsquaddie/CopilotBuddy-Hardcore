@@ -1,7 +1,7 @@
 using System.IO;
 using System.Xml.Linq;
 
-internal sealed record ObjectiveSpec(int Quest,int Item,int Need,int[] Creatures,int[] Objects,Point[] Sites);
+internal sealed record ObjectiveSpec(int Quest,int Item,int Need,int[] Creatures,int[] Objects,Point[] Sites,int? SiteMap=null,bool RequireMonster=false);
 
 internal static class WorkCatalog
 {
@@ -9,22 +9,28 @@ internal static class WorkCatalog
     {
         string location=Path.Combine(AppContext.BaseDirectory,"terrain.txt");
         var profile=File.Exists(location)
-            ?Read(Path.GetFullPath(Path.Combine(File.ReadAllText(location).Trim(),"..","Hardcore Profiles","Mulgore-catalog.xml")))
+            ?Read(Pilot.CatalogPath(File.ReadAllText(location).Trim()))
             :Array.Empty<ObjectiveSpec>();
         var catalog=Path.GetFullPath("../../datasets/world-index/objectives.json",AppContext.BaseDirectory);
         if(!File.Exists(catalog)) return profile;
         using var file=File.OpenRead(catalog);
-        var items=System.Text.Json.JsonSerializer.Deserialize<QuestPart[]>(file)!.Where(t=>t.Item>0)
+        var data=System.Text.Json.JsonSerializer.Deserialize<QuestPart[]>(file)??[];
+        var items=data.Where(t=>t.Item>0)
             .ToLookup(t=>(t.Quest,t.Item,t.Need));
         var selected=profile.ToList();
         foreach(var links in items)
         {
             var part=links.First();
             int i=selected.FindIndex(t=>t.Quest==part.Quest && t.Item==part.Item && t.Need==part.Need);
-            var source=new ObjectiveSpec(part.Quest,part.Item,part.Need,part.Creatures,part.Objects,i<0?[]:selected[i].Sites);
+            var source=new ObjectiveSpec(part.Quest,part.Item,part.Need,part.Creatures,part.Objects,i<0?[]:selected[i].Sites,
+                i<0?null:selected[i].SiteMap);
             if(i<0) selected.Add(source);
             else selected[i]=source;
         }
+        var known=selected.Select(t=>(t.Quest,t.Need)).ToHashSet();
+        foreach(var part in QuestPart.SimpleKills(data))
+            if(!known.Contains((part.Quest,part.Need)))
+                selected.Add(new(part.Quest,0,part.Need,part.Creatures,[],[],RequireMonster:true));
         return selected.ToArray();
     });
 
@@ -48,11 +54,13 @@ internal static class WorkCatalog
             if(spec.Item!=0) current=inventory.GetValueOrDefault(spec.Item);
             else
             {
-                if(matches.Length!=1 || candidates.Count(c=>c.Quest==spec.Quest && c.Need==spec.Need)>1) continue;
+                if(matches.Length!=1 || spec.RequireMonster && !matches[0].Monster ||
+                    candidates.Count(c=>c.Quest==spec.Quest && c.Need==spec.Need)>1) continue;
                 current=matches[0].Current;
             }
             if(current>=spec.Need || matches.All(c=>c.Current>=c.Need)) continue;
-            result.Add(new(spec.Quest,spec.Item,current,spec.Need,spec.Creatures,spec.Objects,spec.Sites));
+            result.Add(new(spec.Quest,spec.Item,current,spec.Need,spec.Creatures,spec.Objects,
+                spec.SiteMap==(int)me.MapId?spec.Sites:[]));
         }
         return result.ToArray();
     }
@@ -65,12 +73,12 @@ internal static class WorkCatalog
         static int[] Entries(XElement node,string tag)=>node.Element("CollectFrom")?.Elements(tag)
             .Select(m=>Number(m,"Id")).Where(id=>id>0).Distinct().ToArray()??[];
         List<ObjectiveSpec> specs=[];
-        var local=xml.Descendants("PickUp").Where(p=>Pilot.Catalog(Number(p,"HardcoreMap"),Number(p,"HardcoreZone"),Number(p,"QuestId")))
-            .Select(p=>Number(p,"QuestId")).ToHashSet();
+        // Index every catalogue map. Resolve only by a confirmed journal entry
+        // and never expose hotspot coordinates on a different map.
         foreach(var quest in xml.Descendants("Quest"))
         {
             int id=Number(quest,"Id");
-            if(id<=0 || !local.Contains(id) || Number(quest,"HardcoreMap")!=1) continue;
+            if(id<=0 || !int.TryParse((string?)quest.Attribute("HardcoreMap"),out int map) || map<0) continue;
             foreach(var node in quest.Elements("Objective"))
             {
                 bool kill=(string?)node.Attribute("Type")=="KillMob";
@@ -83,7 +91,7 @@ internal static class WorkCatalog
                 var sites=node.Descendants("Hotspot").Select(p=>new Point(
                     (float?)p.Attribute("X")??float.NaN,(float?)p.Attribute("Y")??float.NaN,
                     (float?)p.Attribute("Z")??float.NaN)).Where(p=>float.IsFinite(p.X+p.Y+p.Z)).Distinct().ToArray();
-                specs.Add(new(id,item,need,creatures,objects,sites));
+                specs.Add(new(id,item,need,creatures,objects,sites,map,RequireMonster:kill));
             }
         }
         return specs.ToArray();

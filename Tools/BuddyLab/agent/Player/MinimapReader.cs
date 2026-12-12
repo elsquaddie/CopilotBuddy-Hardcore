@@ -36,7 +36,7 @@ internal sealed class MinimapReader
 
     public static Point[] Locations(Snapshot s)
     {
-        if(s.Radar is not {Zoom:>=0 and <=5} map || s.View?.Pins is not {Length:>0} pins) return [];
+        if(s.Radar is not {Zoom:>=0 and <=5} map || s.View is not {AgeMs:>=0 and <=180,Pins:{Length:>0} pins}) return [];
         float radius=(map.Indoors?150f:233.3333f)-map.Zoom*(map.Indoors?16.66667f:33.33333f);
         float a=map.Rotates?s.Facing:0;
         float cos=MathF.Cos(a)*radius,sin=MathF.Sin(a)*radius;

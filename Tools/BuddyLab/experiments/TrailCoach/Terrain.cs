@@ -31,19 +31,24 @@ internal sealed partial class Terrain
     public int Tiles { get; }
     public int Examples => cost.Familiar.Count;
 
-    public Terrain(string directory, Point origin, Point goal)
+    public int MapId {get;}
+    public Terrain(string directory, Point origin, Point goal,int mapId=1)
     {
         static int Tile(float axis) => (int)Math.Floor(32 - axis / (1600.0/3));
         var x = Tile(origin.X);
         var y = Tile(origin.Y);
         int gx=Tile(goal.X),gy=Tile(goal.Y);
-        if (x is < 1 or > 62 || y is < 1 or > 62 || Math.Abs(gx-x)>2 || Math.Abs(gy-y)>2)
-            throw new ArgumentException("Выберите точки в соседних секторах карты 1.");
-        mesh = MmapV6.Open(directory);
+        // A 1,800-yard regional search can cross four tile boundaries.
+        // Bound the loaded rectangle and check both ends before opening tiles.
+        if (x is < 1 or > 62 || y is < 1 or > 62 || gx is < 1 or > 62 || gy is < 1 or > 62 ||
+            Math.Abs(gx-x)>4 || Math.Abs(gy-y)>4)
+            throw new ArgumentException("Выберите точки в соседних секторах карты.");
+        MapId=mapId;
+        mesh = MmapV6.Open(directory,mapId);
         for (int i=Math.Min(x-1,gx);i<=Math.Max(x+1,gx);i++)
         for (int j=Math.Min(y-1,gy);j<=Math.Max(y+1,gy);j++)
         {
-            string file = Path.Combine(directory,$"001{i:00}{j:00}.mmtile");
+            string file = Path.Combine(directory,$"{mapId:000}{i:00}{j:00}.mmtile");
             if (File.Exists(file)) Tiles += MmapV6.AddTiles(mesh,file);
         }
         if (Tiles == 0) throw new InvalidDataException("Нет данных о местности.");

@@ -75,13 +75,15 @@ internal sealed class Cooking
             int[] v=row.Split(',').Select(x=>int.TryParse(x,out int n)?n:0).ToArray();
             if(v.Length>=6 && foods.Value.ContainsKey(v[1])) recipes.Add(new(v[0],v[1],v[2],v[3],Bonus(v[1]),v[4]>0,v[5..]));
         }
-        var food=me.BagItems.Where(i=>i.IsValid && Bonus((int)i.Entry) && i.ItemInfo.RequiredLevel<=me.Level)
-            .OrderByDescending(i=>i.ItemInfo.RequiredLevel).FirstOrDefault();
+        var food=me.BagItems.Where(i=>i.IsValid && i.ItemInfo.RequiredLevel<=me.Level &&
+                i.ItemInfo.BeginQuestId==0 && i.ItemInfo.Bond!=WoWItemBondType.Quest && Bonus((int)i.Entry))
+            .GroupBy(i=>(int)i.Entry).Select(g=>new {Item=g.Key,Count=g.Sum(i=>(int)i.StackCount),Level=g.First().ItemInfo.RequiredLevel})
+            .OrderByDescending(i=>i.Count>1).ThenByDescending(i=>i.Level).ThenBy(i=>i.Item).FirstOrDefault();
         var heat=ObjectManager.GetObjectsOfType<WoWGameObject>(true,false)
             .Where(o=>o.IsValid && o.Distance<=70 && fires.Value.Contains((int)o.Entry))
             .Select(o=>Observation.At(o.Location)).OrderBy(p=>p.Distance(Observation.At(me.Location))).ToArray();
         return cached=new(raw[1]=="1",opened,raw[0]=="1",raw.Length>2 && int.TryParse(raw[2],out int skill)?skill:0,
-            (int)(food?.Entry??0),(int)(food?.StackCount??0),heat,recipes.ToArray());
+            food?.Item??0,food?.Count??0,heat,recipes.ToArray());
     }
 
     private static bool SafeIngredient(LocalPlayer me,Snapshot s,int entry)=>entry>0 &&
@@ -126,7 +128,7 @@ internal sealed class Cooking
                 return 1
                 """;
         }
-        else if(a.Op==Op.EatBuff && !k.Open && !k.Fed && k.Food==a.Item && k.Count>1 && a.Item>0 && Bonus(a.Item) &&
+        else if(a.Op==Op.EatBuff && s.SpareMeal && k.Food==a.Item && a.Item>0 && Bonus(a.Item) &&
             s.Bag is {Eating:false,Drinking:false})
             code=prelude+$"if fed() or GetItemCount({a.Item})<2 then return 0 end UseItemByName({a.Item}) return 1";
         else return false;

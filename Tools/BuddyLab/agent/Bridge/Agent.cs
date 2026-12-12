@@ -29,9 +29,10 @@ public sealed class Agent : BotBase
     private Observation observation=new();
     private Process? worker;
     private Task<Answer>? inflight;
-    private Snapshot? sent;
+    private Snapshot? sent,lastSeen;
     private long seq;
     private ulong owner;
+    private string? characterKey;
     private int pid;
     private double until, nextReport, nextScan, nextTicket,returnAt;
     private bool returning,starting,interrupted;
@@ -51,9 +52,14 @@ public sealed class Agent : BotBase
     {
         if(Styx.Plugins.PluginManager.Plugins?.Any(p=>p.Enabled)==true ||
             !StyxWoW.IsInWorld || StyxWoW.Me is not {IsValid:true} me || !Druid(me))
-            throw new HonorbuddyUnableToStartException("BuddyLab needs a living Mulgore druid and no plugins.");
+            throw new HonorbuddyUnableToStartException("BuddyLab needs a living druid in a profiled zone and no plugins.");
         Directory.CreateDirectory(Data);
         owner=me.Guid;
+        var realm=me.RealmName;
+        characterKey=owner==0 || string.IsNullOrWhiteSpace(realm)?null:
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                Encoding.UTF8.GetBytes($"field-v1|{realm.Trim()}|{me.Class}|{owner}")));
+        lastSeen=null;
         session=Guid.NewGuid().ToString("N");
         originalHz=CharacterSettings.Instance.TicksPerSecond;
         pid=ObjectManager.WoWProcess!.Id;
@@ -80,6 +86,8 @@ public sealed class Agent : BotBase
         if(name!="hunt") info.ArgumentList.Add(name);
         info.Environment["BUDDYLAB_ROOT"]=Lab;
         info.Environment["BUDDYLAB_GAME"]=pid.ToString();
+        info.Environment.Remove("BUDDYLAB_OWNER");
+        if(name=="auto" && characterKey!=null) info.Environment["BUDDYLAB_OWNER"]=characterKey;
         info.Environment["BUDDYLAB_MAPS"]=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"terrain.txt")).Trim();
         worker=Process.Start(info) ?? throw new IOException("Player unavailable");
         CharacterSettings.Instance.TicksPerSecond=40;
@@ -192,9 +200,9 @@ public sealed class Agent : BotBase
         return JsonSerializer.Deserialize<Answer>(line)??throw new InvalidDataException("Empty reply");
     }
 
-    private void Report(Snapshot f,Answer? answer,double? age,string effect,double readMs)
+    private void Report(Snapshot f,Answer? answer,double? age,string effect,double readMs,string? sourceMode=null)
     {
-        string key=$"{mode}/{answer?.Action.Op}/{answer?.Action.Reason}/{f.Combat}/{f.Rite}/{f.Belts}/{f.Ui.Pane}/{f.Hp}/{f.Mana}/{effect}";
+        string key=$"{mode}/{answer?.Agenda?.Quest}/{answer?.Action.Quest}/{answer?.Action.Op}/{answer?.Action.Reason}/{f.Combat}/{f.Rite}/{f.Belts}/{f.Ui.Pane}/{f.Hp}/{f.Mana}/{effect}";
         bool quiet=mode=="guard" && (effect=="guard-ui" || !f.Combat && !f.Moving && !returning && answer?.Action.Op==Op.Wait);
         if(Now<nextReport && key==previous && (worker==null || quiet)) return;
         if(mode=="auto" && key==previous && Now<nextReport && effect is "idle" or "following" or "guard-ui") return;
@@ -202,7 +210,7 @@ public sealed class Agent : BotBase
         if(record) nextStandbyLog=Now+30;
         previous=key;
         nextReport=Now+(worker==null || quiet?1:f.Combat?.12:.45);
-        var row=JsonSerializer.Serialize(new {utc=DateTimeOffset.UtcNow,session,pid,mode,book=observation.Book,
+        var row=JsonSerializer.Serialize(new {utc=DateTimeOffset.UtcNow,session,pid,mode=sourceMode??mode,book=observation.Book,
             log=Path.GetFileName(trace),hostPid=Environment.ProcessId,hostStarted=HostStarted,hostPath=HostPath,
             lastReason,frame=f,answer,ageMs=age,readMs,effect});
         if(record) File.AppendAllText(trace,row+Environment.NewLine);
@@ -228,14 +236,25 @@ public sealed class Agent : BotBase
         }
     }
 
+    private void Terminal(Snapshot snapshot,double readMs)
+    {
+        // Release control immediately. Preserve the mode that produced this terminal
+        // frame so the history reader can distinguish play from manual observation.
+        var sourceMode=mode;
+        End("персонаж погиб");
+        paused=true;
+        try { Report(snapshot,null,null,readMs>0?"dead":"dead-last-known",readMs,sourceMode); }
+        finally { TreeRoot.Stop("BuddyLab: character dead"); }
+    }
+
     public override void Pulse()
     {
         if(paused || Now<nextScan) return;
         try
         {
             if(Now<controls.ReturningUntil && !StyxWoW.IsInWorld) return;
-            if(!Healthy() || !StyxWoW.IsInWorld || StyxWoW.Me is not { IsValid:true } me || !Druid(me) ||
-                me.Guid!=owner || pid!=ObjectManager.WoWProcess?.Id)
+            if(!Healthy() || !StyxWoW.IsInWorld || StyxWoW.Me is not { IsValid:true } me ||
+                me.Guid!=owner || pid!=ObjectManager.WoWProcess?.Id || !Druid(me) && !me.Dead && !me.IsGhost)
             {
                 End("character or world changed");
                 paused=true;
@@ -243,19 +262,21 @@ public sealed class Agent : BotBase
                 return;
             }
             double start=Now;
+            if(me.Dead || me.IsGhost)
+            {
+                // The identity check rejects another character. For the same dead character
+                // the remaining inventory and coordinates are the last known observation.
+                if(lastSeen is { } previousFrame)
+                    Terminal(previousFrame with {Time=start,Seq=++seq,Hp=0,Dead=true,Combat=false,Last=null},0);
+                else { End("character unavailable"); paused=true; TreeRoot.Stop("BuddyLab: character unavailable"); }
+                return;
+            }
             observation.CheckKitchen=mode is "village" or "auto";
             var s=observation.Read(me,++seq,start);
             s=s with {Motion=controls.Motion.Observe(s)};
             double readMs=(Now-start)*1000;
-            if(s.Dead)
-            {
-                // Persist the terminal snapshot even inside the normal publication interval.
-                End("персонаж погиб");
-                paused=true;
-                try { Report(s,null,null,"dead",readMs); }
-                finally { TreeRoot.Stop("BuddyLab: character dead"); }
-                return;
-            }
+            if(s.Dead){Terminal(s,readMs);return;}
+            lastSeen=s;
             Ticket(s);
             if(paused) return;
             nextScan=start+(worker==null?.2:mode=="guard" && !returning && !s.Combat?.095:.014);
@@ -298,7 +319,7 @@ public sealed class Agent : BotBase
                 starting=false;
                 var a=answer.Action;
                 bool stale=interrupted || age>250 || answer.Seq!=sent.Seq || s.Pos.Distance(sent.Pos)>2 ||
-                    sent.Chief!=s.Chief || sent.Blocked!=s.Blocked ||
+                    sent.Map!=s.Map || sent.Zone!=s.Zone || sent.Chief!=s.Chief || sent.Blocked!=s.Blocked ||
                     !(sent.Journal??[]).SequenceEqual(s.Journal??[]) ||
                     sent.Returning!=s.Returning || sent.Guarding!=s.Guarding || sent.Combat!=s.Combat || sent.Hunt!=s.Hunt || sent.Delivery!=s.Delivery || sent.Rite!=s.Rite ||
                     sent.Ui.Pane!=s.Ui.Pane || sent.Ui.Quest!=s.Ui.Quest;
@@ -320,7 +341,7 @@ public sealed class Agent : BotBase
                 }
                 else if(!stale && a.Op==Op.Stop && mode is "auto" or "level" or "village" or "camp" or "home" &&
                     s.Ui.Pane==Pane.None && answer.View is {AgeMs:<250} && s.Units.Length<=256 &&
-                    Pilot.Inside(s.Pos) && s.Journal!=null)
+                    Pilot.Inside(s.Map,s.Pos) && s.Journal!=null)
                 {
                     lastReason=a.Reason;
                     mode="guard";

@@ -119,18 +119,18 @@ internal sealed class CampServices
         return 'ok|'..table.concat(rows,'|')
         """;
     // Quantities and discounted prices are those shown by this merchant.
-    private const string WaterQuery="""
+    private static readonly string WaterQuery="""
         if UnitAffectingCombat('player') or not MerchantFrame or not MerchantFrame:IsVisible() then return '' end
         local function offer(i)
             local id=tonumber(string.match(GetMerchantItemLink(i) or '','item:(%d+)'))
-            if id~=159 and not (id==1179 and UnitLevel('player')>=5) then return end
+            if not (#isDrink#) then return end
             local name,_,price,quantity,left,usable,extended=GetMerchantItemInfo(i)
             if name and usable and not extended and price and quantity and left and left~=0 then
                 return id,price,quantity
             end
         end
 
-        """;
+        """.Replace("#isDrink#",WaterPack.EligibleLua);
     private static WaterPack[] ReadWater()
     {
         string result=Lua.GetReturnVal<string>(WaterQuery+"""
@@ -153,7 +153,7 @@ internal sealed class CampServices
         if(!pack.Fits(s) || s.Camp?.Water?.Contains(pack)!=true) return false;
         string code=WaterQuery+$"""
             local id,price,qty=offer({pack.Slot})
-            local have=GetItemCount(159)+(UnitLevel('player')>=5 and GetItemCount(1179) or 0)
+            local have={WaterPack.CountLua}
             if id~={pack.Item} or price~={pack.Price} or qty~={pack.Quantity} or have~={s.Bag!.Water} or
                 have+qty>{WaterPack.Target} or GetMoney()~={s.Camp.Coins} or CursorHasItem() then return 0 end
             BuyMerchantItem({pack.Slot},1)

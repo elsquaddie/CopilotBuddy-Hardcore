@@ -3,12 +3,33 @@ internal sealed class Druid
     private double lastSample,loss,rootAt=-20,decline,moonAt=-20;
     private ulong moonTarget;
     private ulong watched;
-    private bool exposed,escaping;
+    private bool exposed,escaping,cornered;
+    private double kiteUntil,soloSince=-1;
+    private ulong kiteEnemy;
+    private Point stride;
     private double stompAt=-100,stompBlocked,hotSent=-10,hotRetry,retreatSince;
     private readonly EscapeRoute exit=new();
+    public void Warm(Snapshot s)=>exit.Warm(s);
+    public bool Loading=>exit.Loading;
+    public Point[]? Prepare(Snapshot s,Actor enemy,IntentPlanner strategy)=>exit.Prepare(s,enemy,strategy);
     private readonly Queue<(double time,int hp,int enemy)> samples=new();
     public void Sent(Snapshot s,Receipt receipt)
     {
+        if(receipt.Command.Op==Op.Cast)
+        {
+            int spell=receipt.Command.Spell;
+            if(receipt.Issued)
+            {
+                if(receipt.Command.Forecast is { } plan){forecast=plan;forecastFor=receipt.Command.Id;opened=receipt.At;}
+                denied=0;
+            }
+            else if(receipt.Effect is "held" or "out-of-range" or "range" or "cooldown")
+            {
+                denied=deniedSpell==spell?denied+1:1;
+                deniedSpell=spell;
+                if(denied>=3){blockedSpell=spell;blockedUntil=receipt.At+1.5;denied=0;}
+            }
+        }
         if(receipt.Command.Op==Op.Stomp)
         {
             if(receipt.Issued) stompAt=receipt.At;
@@ -25,12 +46,21 @@ internal sealed class Druid
         {moonAt=receipt.At;moonTarget=receipt.Command.Id;}
     }
     private int oldHp=100;
-    private static Ability? Ready(Snapshot s,int id,int reserve=0)=>s.Vitals is not {Silenced:false,Stunned:false}?null:s.Vitals.Skills
-        .FirstOrDefault(k=>k.Base==id && k.Ready && k.Cost+reserve<=s.Vitals.Mana);
+    private Forecast? forecast;
+    private ulong forecastFor;
+    private double opened;
+    private int denied;
+    private int deniedSpell,blockedSpell;
+    private double blockedUntil;
+    private Ability? Ready(Snapshot s,int id,int reserve=0)=>s.Vitals is not {Silenced:false,Stunned:false}?null:s.Vitals.Skills
+        .FirstOrDefault(k=>k.Base==id && k.Ready && k.Cost+reserve<=s.Vitals.Mana &&
+            (s.Time>=blockedUntil || k.Rank!=blockedSpell));
     public Actor? Threat(Snapshot s)
     {
         exit.Observe(s);
         var target=s.Units.Where(a=>a.Attacker && !a.Dead).OrderBy(u=>u.Stunned)
+            .ThenBy(u=>u.Rooted && !u.Melee)
+            .ThenByDescending(u=>u.Hp<=15 && (u.Melee || u.Sight))
             .ThenByDescending(u=>u.Id==watched).ThenByDescending(u=>u.Id==s.Target)
             .ThenBy(u=>u.Hp*.25+u.Pos.Distance(s.Pos)).FirstOrDefault();
         if(target==null || target.Id!=watched || s.Time-lastSample>1.5)
@@ -55,7 +85,13 @@ internal sealed class Druid
             lastSample=s.Time;
             oldHp=s.Hp;
         }
-        if(!s.Combat && target==null) escaping=false;
+        if(!s.Combat && target==null)
+        {
+            escaping=cornered=false;
+            soloSince=-1;
+            kiteEnemy=0;
+            if(s.Time-opened>6) forecast=null;
+        }
         return target;
     }
 
@@ -78,6 +114,8 @@ internal sealed class Druid
             if(attackers.Count(u=>u.Hp>20)>=3 || overwhelmed || noReserve) return true;
         }
         if(!exposed && enemy.Hp<=12 && s.Hp>=35) return false;
+        if(forecast is { } planned && forecastFor==enemy.Id && s.Time-opened>planned.Seconds+2 && enemy.Hp>45 &&
+            (s.Hp<=70 || s.Vitals.Mana<planned.Reserve || exposed)) return true;
         if((enemy.Elite || enemy.Level>s.Level+1) && enemy.Hp>30 && s.Hp<=80) return true;
         if(s.Hp<=36 && (enemy.Hp>=34 || exposed) && Ready(s,5185)==null) return true;
         // An incoming stun temporarily suppresses Ready() for every spell. While no action is
@@ -93,6 +131,51 @@ internal sealed class Druid
             Ready(s,5185)==null && enemy.Hp>30) && remaining+2<finish;
     }
     public bool Retreating=>escaping;
+
+    // Use the global cooldown after a successful instant attack. A short
+    // reposition is not a retreat and must never defer the current objective.
+    public ActionPlan? Kite(Snapshot s,Actor enemy)
+    {
+        if(kiteEnemy!=0 && (s.Time>=kiteUntil || enemy.Id!=kiteEnemy || exposed || s.Hp<70 ||
+            !enemy.Sight || enemy.Pos.Distance(s.Pos)>15 || s.Vitals is not {Rooted:false,Gcd:true}))
+        {
+            kiteEnemy=0;
+            if(s.Moving) return new(Op.Halt,"вернуться к атаке после разрыва дистанции");
+            return null;
+        }
+        if(kiteEnemy==0)
+        {
+            if(escaping || exposed || enemy.Id!=moonTarget || s.Time-moonAt is <0 or >.3 ||
+                s.Hp<70 || s.Mana<45 || enemy.Hp<40 || !enemy.Melee || !enemy.Sight ||
+                s.Vitals is not {Rooted:false,Gcd:true} || s.Units.Count(u=>u.Attacker && !u.Dead)!=1) return null;
+            if(exit.Next(s) is not { } gap) return null;
+            // Click-to-move can finish its destination after releasing control.
+            // Fix a single endpoint rather than extending the stride every frame.
+            stride=s.Pos.Toward(gap,Math.Min(8,gap.Distance(s.Pos)));
+            if(!s.SafeEscape(stride,false) || stride.Flat(enemy.Pos)<enemy.Pos.Flat(s.Pos)+3) return null;
+            kiteEnemy=enemy.Id;
+            kiteUntil=moonAt+1.24;
+        }
+        if(s.Pos.Flat(stride)>1 && s.Motion?.State is not ("blocked" or "stalled") && s.SafeEscape(stride,false))
+            return new(Op.Kite,"отрыв на перезарядке",Id:enemy.Id,Point:stride);
+        kiteEnemy=0;
+        return s.Moving?new(Op.Halt,"путь для отрыва закрылся"):null;
+    }
+
+    private bool CanResume(Snapshot s,Actor enemy)
+    {
+        if(s.Vitals is not {MaxHealth:>0} life || life.Stunned || enemy.Elite || enemy.Level>s.Level ||
+            enemy.Health<=0 || enemy.Health>life.MaxHealth*.65 || s.Hp<72 || s.Mana<50 ||
+            loss>5 || !enemy.Sight || enemy.Pos.Distance(s.Pos)>27 ||
+            s.Units.Any(u=>u.Attacker && !u.Dead && u.Id!=enemy.Id) ||
+            s.Units.Any(u=>!u.Attacker && u.Hostile && !u.Dead &&
+                Math.Min(u.Pos.Flat(s.Pos),s.Ahead(u).Flat(s.Pos))<Passage.Buffer(u)) ||
+            Ready(s,5185) is not { } heal || Ready(s,5176,heal.Cost) is not { } hit ||
+            life.Mana<heal.Cost+hit.Cost*3)
+        {soloSince=-1;return false;}
+        if(soloSince<0) soloSince=s.Time;
+        return s.Time-soloSince>=.65;
+    }
     public ActionPlan? Disengage(Snapshot s,Actor? enemy,bool waiting)
     {
         if(!escaping)
@@ -100,11 +183,20 @@ internal sealed class Druid
             if(enemy==null || !Outmatched(s,enemy)) return null;
             escaping=true;
             retreatSince=s.Time;
+            soloSince=-1;
+            kiteEnemy=0;
+            cornered=false;
+        }
+        else if(enemy!=null && CanResume(s,enemy))
+        {
+            escaping=cornered=false;
+            return s.Moving?new(Op.Halt,"остался один посильный преследователь"):null;
         }
         if(s.Vitals is not { } v) return null;
         if(s.Casting)
         {
-            if(v.Skills.Any(k=>k.Base==5176 && k.Rank==v.CastingId) && s.Hp<80)
+            if(cornered) return DuringCast(s);
+            if(v.Skills.Any(k=>k.Base==5176 && k.Rank==v.CastingId) && (s.Hp<80 || exposed))
                 return new(Op.CancelCast,"прервать атаку для отхода",Spell:v.CastingId);
             return new(Op.Wait,"заканчиваю защитное заклинание");
         }
@@ -123,16 +215,24 @@ internal sealed class Druid
         if(!stunned && s.Time-stompAt<.7) return new(Op.Wait,"проверяю оглушение преследователя");
         if(close && fresh && !s.Moving && s.Hp>=45 && s.Time-hotSent<1.55 && v.StompReady && v.Gcd)
             return new(Op.Wait,"готовлю оглушение после омоложения");
+        if(!waiting && !v.Gcd && !s.Moving && s.Hp<44 &&
+           s.Units.Where(u=>u.Attacker && !u.Dead).All(u=>u.Stunned || u.Pos.Distance(s.Pos)>17) &&
+           Ready(s,5185) is { } direct)
+            return new(Op.Heal,"лечение под прикрытием на отходе",Spell:direct.Rank);
         if(exit.Next(s) is { } step)
-            return new(Op.Escape,stunned?"использую оглушение для отрыва":"разрываю дистанцию по свободному пути",Point:step);
-        // No safe heading is available. Never charge into a second pack.
-        if(!waiting && Recover(s,true) is { } heal) return heal;
-        if(!waiting && !s.Moving && !v.Gcd)
         {
-            var threat=s.Units.Where(u=>u.Attacker && !u.Dead && !u.Stunned && u.Melee).MinBy(u=>u.Hp);
-            if(threat!=null) return new(Op.Melee,"защищаюсь вблизи, ищу выход",Id:threat.Id);
+            cornered=false;
+            return new(Op.Escape,stunned?"использую оглушение для отрыва":"разрываю дистанцию по свободному пути",Point:step);
         }
-        return new(Op.Wait,"нет безопасного прохода, проверяю путь и лечение");
+        // A new attacker may close every exit. Continue the full defensive
+        // rotation while searching again, without starting another pull.
+        cornered=true;
+        if(s.Moving) return new(Op.Halt,"проход закрылся, защищаюсь на месте");
+        if(waiting) return new(Op.Wait,"жду подтверждения защиты");
+        if(Recover(s,true) is { } heal) return heal;
+        var foe=s.Units.Where(u=>!u.Dead && u.Attacker && (u.Melee || u.Sight))
+            .OrderBy(u=>u.Rooted && !u.Melee).ThenBy(u=>u.Health>0?u.Health:u.Hp).FirstOrDefault()??enemy;
+        return Fight(s,foe,true);
     }
     public ActionPlan? CoverHeal(Snapshot s,Actor enemy)
     {
@@ -201,6 +301,8 @@ internal sealed class Druid
             return new(s.Mana>=10 && unit.Sight?Op.Cast:Op.Melee,defend?"ответ на угрозу":"открытие боя",quest,unit.Id,Spell:5176);
         if(s.Vitals.Gcd) return new(Op.Wait,"общая перезарядка");
         int reserve=(Ready(s,5185)?.Cost??0)*(exposed || s.Hp<65?2:1);
+        if(defend && forecastFor==unit.Id && forecast!=null && unit.Hp>25)
+            reserve=Math.Max(reserve,forecast.Reserve);
         if(defend && s.Time-rootAt>5 && Ready(s,339,reserve) is { } root)
         {
             var add=s.Units.FirstOrDefault(x=>x.Attacker && !x.Rooted && !x.Stunned && !x.Dead && x.Sight &&

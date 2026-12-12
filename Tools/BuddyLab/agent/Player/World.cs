@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Xml.Linq;
 
-internal sealed record Place(int Entry, Point Pos,int Trade=0,bool Water=false,bool Druid=false,bool Bags=false);
+internal sealed record Place(int Entry, Point Pos,int Trade=0,bool Water=false,bool Druid=false,bool Bags=false,int Map=1,int EnemyGroups=0);
 internal sealed record TaskSpec(int Id, Place Giver, Place Receiver, int Mob, Point[] Sites);
 
 // Only the static content is imported. The order of the XML nodes never runs the character.

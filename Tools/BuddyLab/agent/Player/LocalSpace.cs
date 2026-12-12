@@ -53,7 +53,7 @@ internal sealed class LocalSpace
         var r=s.Motion;
         bool rejected=r!=null && r.Start!=lastIssue && r.State is "blocked" or "stalled" &&
             r.Requested.Flat(target)<1.5f;
-        var enemies=s.Units.Where(u=>!u.Dead && u.Hostile && u.Id!=path.Goal.Id).Select(u=>u.Pos);
+        var enemies=s.Units.Where(u=>!u.Dead && u.Hostile && u.Id!=path.Goal.Id).Select(u=>s.Ahead(u));
         bool danger=Passage.Unsafe(s,target,path.Goal.Id);
         var obstacles=Walls(s.Time).ToList();
         if(!rejected && !danger && !obstacles.Any(o=>Passage.Clearance(o,s.Pos,target)<Math.Min(.85f,o.Flat(s.Pos)*.94f) && Math.Abs(o.Z-target.Z)<2)) return (target,null);
