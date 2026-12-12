@@ -63,17 +63,25 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
     private int _rootTries;
     private bool _directApproved, _fresh, _paused;
     private int _gameReadFailures;
+    private double _worldLoadDeadline;
+    private bool _reloadWorldProfile;
     private readonly HardcoreModeSwitch _mode = new();
     private sealed record LootCandidate(double Expires, double? FirstSeenDead = null);
 
     public override string Name => "Hardcore - Balance Questing";
     protected override bool StopWhenQuestOrderCompletes => false;
     protected virtual bool StartsInExperienceMode => false;
-    private HardcoreMode InitialMode => StartsInExperienceMode ? HardcoreMode.NeutralExperience : HardcoreMode.Questing;
+    internal virtual HardcoreMode InitialMode => StartsInExperienceMode ? HardcoreMode.NeutralExperience : HardcoreMode.Questing;
     private bool ExperienceOnly => _mode.Current == HardcoreMode.NeutralExperience;
+    private bool UsePlayerbotsQuestPlanner => _mode.Current == HardcoreMode.PlayerbotsQuesting;
+    private int LevelLimit => UsePlayerbotsQuestPlanner ? _options.PlayerbotsStopLevel : _options.StopLevel;
+    private bool AllowsExperienceGrind => UsePlayerbotsQuestPlanner
+        ? _options.EnablePlayerbotsGrinding : _options.EnableNeutralExperience && _options.AllowNeutralPulls;
     public override Composite Root => _root ??= new PreemptiveRoot(TickGuarded, new PrioritySelector(
-        new Decorator(_ => ExperienceOnly, new PrioritySelector(Grind.LevelBot.CreateLootBehavior(), Grind.LevelBot.CreateVendorBehavior())),
-        new Decorator(_ => !ExperienceOnly, CreateHardcoreQuestActions())));
+        new Decorator(_ => ExperienceOnly, new PrioritySelector(Grind.LevelBot.CreateLootBehavior(), Grind.LevelBot.CreateVendorBehavior(AllowStockSelling))),
+        new Decorator(_ => !ExperienceOnly, CreateHardcoreQuestActions(AllowStockSelling))));
+
+    private bool AllowStockSelling() => !_bagSaleBudget.Deferred;
 
     internal void QueueMode(HardcoreQuestBot selection)
     {
@@ -83,8 +91,9 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     public override void Start()
     {
-        if (!StyxWoW.IsInWorld || StyxWoW.Me is not { Class: WoWClass.Druid, Dead: false, IsGhost: false })
-            throw new HonorbuddyUnableToStartException("Hardcore requires a living Druid in the world.");
+        if (!StyxWoW.IsInWorld || StyxWoW.Me is not { Class: WoWClass.Druid } player ||
+            ((player.Dead || player.IsGhost) && InitialMode != HardcoreMode.PlayerbotsQuesting))
+            throw new HonorbuddyUnableToStartException("Start in the world on a Druid. Corpse recovery requires Playerbots Questing.");
         if (PluginManager.Plugins?.Any(p => p.Enabled) == true)
             throw new HonorbuddyUnableToStartException("Disable all other plugins before starting Hardcore mode.");
         _outerProfile = ProfileManager.CurrentOuterProfile;
@@ -108,6 +117,11 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         _book = _options.LoadBook();
         _combat = new FightPolicy(_options.StopLevel);
         _scene = new();
+        _corpseRecovery = null;
+        ClearWorldTravel();
+        _worldTravelBackoff.Clear();
+        _taxiBoardBy = _nextTaxiAttempt = 0;
+        _wasOnTaxi = false;
         _jumpTrial = null;
         _slopeTrial = null;
         _nextSlopeTrial = 0;
@@ -123,6 +137,8 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         _nextTravelJump = _scene.Now + 45;
         _lastStatus = ""; _paused = _fresh = _directApproved = false;
         _gameReadFailures = 0;
+        _worldLoadDeadline = 0;
+        _reloadWorldProfile = false;
         ResetTownTraining();
         ResetEquipmentCheck();
         ResetReadyTurnIn();
@@ -130,7 +146,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         _prioritizedLoot = 0;
         base.Start();
         LoadQuestCatalog(catalog);
-        if (_options.EnableLevelingDecisions) StartLevelingAdvisor();
+        if (_options.EnableLevelingDecisions && !UsePlayerbotsQuestPlanner) StartLevelingAdvisor();
         WoWChat.Whisper += OnWhisper;
         Targeting.Instance.WeighTargetsFilter += RemoveUnavailableTargets;
         Active = this;
@@ -212,20 +228,51 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
     {
         _fresh = false;
         if (_paused) return RunStatus.Success;
+        if (UsePlayerbotsQuestPlanner && !StyxWoW.IsInWorld)
+        {
+            if (_worldLoadDeadline == 0) _worldLoadDeadline = _scene.Now + 45;
+            if (_scene.Now >= _worldLoadDeadline) return Halt("game world did not return after loading");
+            Status("waiting for the game world to load");
+            return RunStatus.Success;
+        }
         if (!_scene.Read()) return RecheckAfterGameError("game state unreadable");
         var me = _scene.Me;
         _fresh = true;
+        _worldLoadDeadline = 0;
+        if (_scene.ChangedMap && _outerProfile?.ContinentId == -1) _reloadWorldProfile = true;
         if (_scene.ChangedMap) { ResetTravel(); ResetCapitalSale(); _unavailableDatabaseMerchants.Clear(); _merchantRouteBackoff.Clear(); _breadcrumbs.Clear(); _pullBackoff.Clear(); _recentLoot.Clear(); _hotspotArea = null; _jumpTrial = null; _slopeTrial = null; _lastBodyCheck = null; _pendingPull = _repositionTarget = _openerTarget = _prioritizedLoot = 0; }
-        if (me.Dead || me.IsGhost) return Halt("death: no release or resurrection");
-        if (me.IsInInstance || me.IsSwimming || me.Transport != null || me.IsFlying)
+        if (me.Dead || me.IsGhost)
+        {
+            ClearWorldTravel();
+            return UsePlayerbotsQuestPlanner ? RecoverAtCorpse() : Halt("death: no release or resurrection");
+        }
+        if (_corpseRecovery != null)
+        {
+            _corpseRecovery = null;
+            ResetTravel();
+            _combat = new FightPolicy(_options.StopLevel);
+            Status("resurrected at corpse; resuming leveling");
+            return RunStatus.Success;
+        }
+        if (UsePlayerbotsQuestPlanner && ObserveLevelingTaxi())
+        {
+            if (_worldTravel is { } travel) travel.ProgressAt = _scene.Now;
+            return RunStatus.Success;
+        }
+        if (UsePlayerbotsQuestPlanner && TickMammothDelivery() is { } mammothStatus) return mammothStatus;
+        if (me.IsInInstance || me.IsSwimming) return Halt("unsupported terrain/transport");
+        if (_worldTravel != null && (me.IsOnTransport || me.MapId != _worldTravel.Route.SourceMap))
+            return TickWorldTravel();
+        if (me.IsOnTransport || me.IsFlying)
             return Halt("unsupported terrain/transport");
-        if (!ReferenceEquals(_outerProfile, ProfileManager.CurrentOuterProfile) || _scene.ChangedMap && _outerProfile?.ContinentId == -1)
+        if (!ReferenceEquals(_outerProfile, ProfileManager.CurrentOuterProfile) || _reloadWorldProfile)
         {
             try
             {
                 _profileHotspots = HardcoreSettings.CheckProfile(ProfileManager.CurrentOuterProfile?.FilePath, me.MapId, out var catalog, out _grindWaypoints);
                 ResetReadyTurnIn();
                 LoadQuestCatalog(catalog);
+                _reloadWorldProfile = false;
             }
             catch (Exception e) { return Halt(e.Message); }
             _outerProfile = ProfileManager.CurrentOuterProfile;
@@ -236,7 +283,11 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         }
         HandleWhisper();
         bool busy = _scene.Busy;
-        if (ApplyQueuedMode(busy)) return RunStatus.Success;
+        if (ApplyQueuedMode(busy))
+        {
+            if (!UsePlayerbotsQuestPlanner) ClearWorldTravel();
+            return RunStatus.Success;
+        }
         ObserveJumpLanding();
         ObserveSlopeStep();
         if (!busy) ConfirmTownTraining();
@@ -282,9 +333,10 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             if (me.FreeNormalBagSlots < 2 && TryWearUpgrade(allowTurnIn: true)) return RunStatus.Success;
             if (TryCapitalSale()) return RunStatus.Success;
         }
-        if (!busy && PrioritizeLoot() is { } lootStatus) return lootStatus;
-        var target = !busy && BotPoi.Current.Type == PoiType.Kill ? BotPoi.Current.AsObject as WoWUnit : null;
-        if (!busy && BotPoi.Current.Type == PoiType.Kill && (target is not { IsValid: true } || target.Dead))
+        bool waitingForBagSpace = _bagSaleBudget.WaitForSpace;
+        if (!busy && !waitingForBagSpace && PrioritizeLoot() is { } lootStatus) return lootStatus;
+        var target = !busy && !waitingForBagSpace && BotPoi.Current.Type == PoiType.Kill ? BotPoi.Current.AsObject as WoWUnit : null;
+        if (!busy && !waitingForBagSpace && BotPoi.Current.Type == PoiType.Kill && (target is not { IsValid: true } || target.Dead))
         {
             BotPoi.Clear("Hardcore: objective target is no longer available");
             target = null;
@@ -307,17 +359,20 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             GetUnit(_pendingPull) is { IsValid: true, Dead: false },
             _healthLossPerSecond, heal?.CastTime ?? 0, StyxWoW.WoWClient.Latency,
             _scene.Engaged.Length == 0 ? null : _scene.Engaged.Min(unit => unit.Distance), emergencyExit.HasValue);
-        var choice = _combat.Decide(frame);
+        var choice = _combat.Decide(frame, LevelLimit);
         LogCombatSnapshot(frame, choice);
         switch (choice.Action)
         {
             case CombatAction.YieldToQuest:
+                if (waitingForBagSpace) return RunStatus.Success;
+                if (_taxiBoardBy > 0 && BotPoi.Current.Type == PoiType.Fly) return RunStatus.Failure;
+                if (_worldTravel != null) return TickWorldTravel();
                 if (Buff()) return RunStatus.Success;
                 if (!ExperienceOnly && TryDeferCatalogGoal()) return RunStatus.Success;
                 if (!ExperienceOnly && !_zoneRoute && Quest.QuestState.Instance.Order.CurrentNode == null && TryPrepareReadyTurnIn()) return RunStatus.Success;
                 if (TryWearUpgrade()) return RunStatus.Success;
                 if (CurrentDecisionsPriority() == "check_class_training" && TryQueueTownTraining()) return RunStatus.Success;
-                if (TryCapitalSale()) return RunStatus.Success;
+                if (me.FreeNormalBagSlots >= 2 && TryCapitalSale()) return RunStatus.Success;
                 if (TryQueueTownTraining()) return RunStatus.Success;
                 if (ExperienceOnly && ContinueExperienceAfterProfile()) return RunStatus.Success;
                 if (!ExperienceOnly && Quest.QuestState.Instance.Order.CurrentNode == null && BotPoi.Current.Type == PoiType.None)
@@ -371,9 +426,10 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     private bool ApplyQueuedMode(bool busy)
     {
+        bool usedPlayerbotsPlanner = UsePlayerbotsQuestPlanner;
         if (!_mode.Pending || busy || _pendingPull != 0 || _capitalVendor != 0 || _bagVendor != null ||
             _scene.Me.IsCasting || _scene.Me.IsFalling ||
-            BotPoi.Current.Type is PoiType.Loot or PoiType.Sell or PoiType.Train ||
+            BotPoi.Current.Type is PoiType.Loot or PoiType.Sell or PoiType.Train or PoiType.Fly ||
             QuestFrame.Instance.IsVisible || GossipFrame.Instance.IsVisible || MerchantFrame.Instance.IsVisible ||
             TrainerFrame.Instance.IsVisible || !_mode.Apply(ready: true)) return false;
         WoWMovement.MoveStop();
@@ -385,7 +441,17 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         _experienceGoal = null;
         _repositionTarget = _openerTarget = 0;
         _blockedSince = 0;
-        Status(ExperienceOnly ? "switched to Neutral Experience" : "switched to Balance Questing");
+        if (_options.EnableLevelingDecisions && usedPlayerbotsPlanner != UsePlayerbotsQuestPlanner)
+        {
+            if (UsePlayerbotsQuestPlanner) StopLevelingAdvisor();
+            else StartLevelingAdvisor();
+        }
+        Status(_mode.Current switch
+        {
+            HardcoreMode.PlayerbotsQuesting => "switched to Playerbots Questing",
+            HardcoreMode.NeutralExperience => "switched to Neutral Experience",
+            _ => "switched to Balance Questing"
+        });
         return true;
     }
 
@@ -394,31 +460,39 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         unit.Level <= _scene.Me.Level + 1 && unit.Attackable && !unit.Elite && !unit.IsFriendly &&
         !_options.NeverPullEntries.Contains(unit.Entry);
 
-    private bool TrySelectNeutralExperience()
+    private bool TrySelectExperienceTarget()
     {
-        if (!_options.EnableNeutralExperience || !_options.AllowNeutralPulls || !_fresh || _paused || _scene.Busy ||
+        if (!AllowsExperienceGrind || !_fresh || _paused || _scene.Busy ||
             BotPoi.Current.Type != PoiType.None || _scene.Now < _nextExperienceScan) return false;
         var me = _scene.Me;
-        if (me.Level >= _options.StopLevel || me.HealthPercent < 90 || me.ManaPercent < 65 || me.IsCasting ||
+        if (me.Level >= LevelLimit || me.HealthPercent < 90 || me.ManaPercent < 65 || me.IsCasting ||
             me.IsFalling || me.IsResting || TravelStep.IsCapital(me.ZoneId) || LootTargeting.Instance.FirstObject != null) return false;
         _nextExperienceScan = _scene.Now + 1;
-        var candidates = _scene.PotentialAssistants.Where(unit => unit.Distance is >= 6 and <= 29 &&
-            unit.IsNeutral && !unit.IsHostile && !unit.Elite && !unit.IsPet && !unit.IsCritter &&
+        var maxDistance = UsePlayerbotsQuestPlanner ? 60 : 29;
+        var candidates = _scene.PotentialAssistants.Where(unit => unit.Distance >= 6 && unit.Distance <= maxDistance &&
+            (unit.IsNeutral ? _options.AllowNeutralPulls && !unit.IsHostile : UsePlayerbotsQuestPlanner && unit.IsHostile) &&
+            !unit.Elite && !unit.IsPet && !unit.IsCritter &&
             !unit.IsQuestGiver && !unit.IsVendor && !unit.IsTrainer &&
             unit.CreatureType is not (WoWCreatureType.Totem or WoWCreatureType.NonCombatPet or WoWCreatureType.GasCloud) &&
-            ExperienceTarget.Eligible(me.Level, me.MaxHealth, unit.Level, unit.MaxHealth));
-        var target = candidates.OrderBy(unit => unit.Level).ThenBy(unit => unit.Distance).Take(8)
-            .FirstOrDefault(unit => AssessPull(unit) == null);
+            ExperienceTarget.Eligible(me.Level, me.MaxHealth, unit.Level, unit.MaxHealth, _mode.Current));
+        var target = candidates.OrderBy(unit => unit.Distance > 29).ThenBy(unit => unit.IsHostile)
+            .ThenBy(unit => unit.Level).ThenBy(unit => unit.Distance).Take(8)
+            .FirstOrDefault(unit => AssessPull(unit) switch
+            {
+                null => true,
+                { Movement: PullMovement.Approach } when UsePlayerbotsQuestPlanner => TryStep(CastingApproachPoint(unit), NoTarget, out _),
+                _ => false
+            });
         if (target == null) return false;
         BotPoi.Current = new BotPoi(target, PoiType.Kill);
-        Status($"selecting neutral experience target NPC {target.Entry}, level {target.Level}, {target.Distance:0.0} yd");
+        Status($"selecting {(target.IsNeutral ? "neutral" : "hostile")} experience target NPC {target.Entry}, level {target.Level}, {target.Distance:0.0} yd");
         return true;
     }
 
     private bool ContinueExperienceAfterProfile(bool waitWhenEmpty = true)
     {
-        if (!_options.EnableNeutralExperience || !_options.AllowNeutralPulls || BotPoi.Current.Type != PoiType.None) return false;
-        if (TrySelectNeutralExperience()) return true;
+        if (!AllowsExperienceGrind || BotPoi.Current.Type != PoiType.None) return false;
+        if (TrySelectExperienceTarget()) return true;
         var me = _scene.Me;
         if (_outerProfile?.ContinentId != -1 && _outerProfile?.ContinentId != me.MapId) return false;
         if (_grindWaypoints.Length != 0 && _experienceBracket != (me.ZoneId, me.Level))
@@ -509,12 +583,12 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
     internal bool CanChooseQuestMob(WoWUnit unit) => _scene.Me is { } me &&
         unit is { IsValid: true, Dead: false } && !unit.TaggedByOther && SafeTarget(unit) &&
         (_options.AllowNeutralPulls || !unit.IsNeutral) &&
-        _pullBackoff.CanHunt(unit.Guid, _scene.Now, me.Level, me.MaxHealth, unit.Level, unit.MaxHealth);
+        _pullBackoff.CanHunt(unit.Guid, _scene.Now, me.Level, me.MaxHealth, unit.Level, unit.MaxHealth, _mode.Current);
 
     private RunStatus? PrioritizeLoot()
     {
         var me = _scene.Me;
-        if (!LootTargeting.LootMobs || me.Level >= _options.StopLevel || me.IsCasting || me.IsFalling || me.HealthPercent < 65) return null;
+        if (!LootTargeting.LootMobs || me.Level >= LevelLimit || me.IsCasting || me.IsFalling || me.HealthPercent < 65) return null;
         var position = HardcoreTelemetry.XY(me.Location);
         if (_prioritizedLoot != 0)
         {
@@ -602,15 +676,17 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         if (_pullBackoff.Contains(unit.Guid, _scene.Now)) return new("target is deferred");
         if (!_options.AllowNeutralPulls && unit.IsNeutral) return new("neutral pulls are disabled");
         if (!SafeTarget(unit)) return new("target is unsafe, prohibited, or too high-level");
-        if (!EasyContent.WeakEnemy(_scene.Me.Level, _scene.Me.MaxHealth, unit.Level, unit.MaxHealth))
-            return new($"NPC {unit.Entry} exceeds the weak-target limit (level {unit.Level}, max HP {unit.MaxHealth})");
+        var me = _scene.Me;
+        var mode = _mode.Current;
+        if (!PullPolicy.AllowsTarget(mode, me.Level, me.MaxHealth, unit.Level, unit.MaxHealth))
+            return new($"NPC {unit.Entry} is outside the target limits for {mode} (level {unit.Level}, max HP {unit.MaxHealth})");
         if (!unit.GetCachedInfo(out var creature) || creature.Rank != (int)WoWUnitClassificationType.Normal)
             return new("target has no confirmed normal creature rank");
         if (unit.TaggedByOther) return new("target is tagged by someone else");
         if (!Navigator.IsNavigatorLoaded) return new("navigation is unavailable");
         if (_scene.Engaged.Length > 0) return new("another enemy is already engaged");
-        if (unit.Distance < 6) return new($"target is too close ({unit.Distance:0.0} yd)", PullMovement.FallBack);
-        var me = _scene.Me;
+        if (unit.Distance < 6 && PullPolicy.RequiresRetreatStep(mode))
+            return new($"target is too close ({unit.Distance:0.0} yd)", PullMovement.FallBack);
         if (SocialAggro.Find(HardcoreTelemetry.ReadSocialMob(unit), _scene.SocialMobs,
                 me.MapId, _options.ConfirmedAssistLinks) is { } risk)
         {
@@ -624,12 +700,13 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         var pos = HardcoreTelemetry.XY(me.Location);
         var blocker = Corridor.Blocker([new(pos, 0), new(pos, 2)], _scene.Tracks,
             _book, me.MapId, me.Level, ignored, _options.UnknownRadius);
+        if (PullPolicy.AllowsCastingPosition(mode, blocker.HasValue, () => EscapePoint(ignored, unit).HasValue)) return null;
         if (blocker is { } guid)
         {
             var mob = _scene.Tracks.First(t => t.Guid == guid);
             return new($"patrol NPC {mob.Entry} threatens the casting position");
         }
-        return EscapePoint(ignored, unit) == null ? new("no verified local retreat step") : null;
+        return new("no verified local retreat step");
     }
 
     private void RepositionOrReselect(WoWUnit target, PullVeto veto)
@@ -663,12 +740,16 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         DeferPull(target.Guid, $"NPC {target.Entry}: {reason}");
     }
 
-    private bool TryApproach(WoWUnit target)
+    private WoWPoint CastingApproachPoint(WoWUnit target)
     {
         var loc = _scene.Me.Location;
         var delta = loc - target.Location;
-        var point = target.Location + delta * (27f / (float)target.Distance);
-        if (!StepTo(point, NoTarget, trace: true, allowJump: false)) return false;
+        return target.Location + delta * (27f / (float)target.Distance);
+    }
+
+    private bool TryApproach(WoWUnit target)
+    {
+        if (!StepTo(CastingApproachPoint(target), NoTarget, trace: true, allowJump: false)) return false;
         _blockedSince = 0;
         return true;
     }
@@ -1027,11 +1108,32 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
         return false;
     }
 
-    private bool StepTo(WoWPoint destination, IReadOnlySet<ulong> ignore, bool trace = false, bool allowJump = true)
+    private bool StepTo(WoWPoint destination, IReadOnlySet<ulong> ignore, bool trace = false, bool allowJump = true,
+        bool keepTravelWaypoint = false)
     {
-        if (TryStep(destination, ignore, out var next, trace)) return MoveVerifiedStep(next, trace, allowJump);
+        var me = _scene.Me;
+        if (keepTravelWaypoint && _travelWaypoint is { } waypoint)
+        {
+            var click = WoWMovement.ClickToMoveInfo;
+            if (click.IsClickMoving && waypoint.IsActive(me.MapId, ToVector(destination), ToVector(me.Location),
+                    ToVector(click.ClickPos), _scene.Now))
+            {
+                if (VerifyStep(me.Location, destination, waypoint.Point, ignore, out var checkedStep, trace) &&
+                    Vector3.DistanceSquared(ToVector(checkedStep), waypoint.Point) <= .04f) return true;
+                WoWMovement.MoveStop();
+            }
+            _travelWaypoint = null;
+        }
+        if (TryStep(destination, ignore, out var next, trace))
+        {
+            if (!MoveVerifiedStep(next, trace, allowJump)) return false;
+            if (keepTravelWaypoint) _travelWaypoint = new(me.MapId, ToVector(destination), ToVector(next), _scene.Now + 2);
+            return true;
+        }
         return trace && allowJump && _movementBlockKind == "body" && TryMeasuredObstacleJump(next);
     }
+
+    private static Vector3 ToVector(WoWPoint point) => new(point.X, point.Y, point.Z);
 
     private bool MoveVerifiedStep(WoWPoint next, bool trace = false, bool allowJump = true)
     {
@@ -1058,7 +1160,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
 
     internal MoveResult RequestMove(WoWPoint destination, float precision, GrindArea? hotspotArea = null, int? merchantEntry = null)
     {
-        if (!_fresh || _paused || !_scene.Me.IsValid || _scene.Busy || _scene.Me.Level >= _options.StopLevel)
+        if (!_fresh || _paused || !_scene.Me.IsValid || _scene.Busy || _scene.Me.Level >= LevelLimit)
             return MoveResult.Failed;
         if (!HardcoreTelemetry.Valid(destination)) return MoveResult.Failed;
         if (_questRouteRetry is { } retry && retry.Goal.Distance(destination) <= 2 && _scene.Now < retry.Until)
@@ -1086,7 +1188,7 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
                 _blockedSince = 0;
                 return MoveResult.Moved;
             }
-            if (StepTo(_travelDetour ?? destination, NoTarget, trace: true))
+            if (StepTo(_travelDetour ?? destination, NoTarget, trace: true, keepTravelWaypoint: UsePlayerbotsQuestPlanner))
             {
                 _blockedSince = 0;
                 return MoveResult.Moved;
@@ -1135,13 +1237,13 @@ public partial class HardcoreQuestBot : Bots.Quest.QuestBot
             WoWMovement.ClickToMoveType.ConstantFace or WoWMovement.ClickToMoveType.None) return true;
         if (type == WoWMovement.ClickToMoveType.Move) return _directApproved;
         if (type == WoWMovement.ClickToMoveType.Skin) return false;
-        return _fresh && !_paused && !_scene.Busy && _scene.Me.Level < _options.StopLevel &&
+        return _fresh && !_paused && !_scene.Busy && _scene.Me.Level < LevelLimit &&
             type is (WoWMovement.ClickToMoveType.NpcInteract or WoWMovement.ClickToMoveType.ObjInteract or WoWMovement.ClickToMoveType.Loot) &&
             ObjectManager.GetObjectByGuid<WoWObject>(guid) is { IsValid: true } obj && obj.WithinInteractRange;
     }
 
     internal bool AllowInteract(WoWObject obj) => _fresh && !_paused && !_scene.Busy && !_scene.Me.IsCasting &&
-        _scene.Me.Level < _options.StopLevel && obj.IsValid && obj.WithinInteractRange;
+        _scene.Me.Level < LevelLimit && obj.IsValid && obj.WithinInteractRange;
 
     private RunStatus Wait(string reason, bool preserveQuest = false)
     {
@@ -1197,4 +1299,10 @@ public sealed class HardcoreNeutralExperienceBot : HardcoreQuestBot
 {
     public override string Name => "Hardcore - Neutral Experience";
     protected override bool StartsInExperienceMode => true;
+}
+
+public sealed class HardcorePlayerbotsQuestBot : HardcoreQuestBot
+{
+    public override string Name => "Hardcore - Playerbots Questing";
+    internal override HardcoreMode InitialMode => HardcoreMode.PlayerbotsQuesting;
 }

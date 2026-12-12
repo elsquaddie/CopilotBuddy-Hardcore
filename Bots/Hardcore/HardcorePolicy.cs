@@ -16,6 +16,7 @@ internal readonly record struct CatalogVisit(CatalogGiver Giver, uint Zone, int 
 
 internal sealed class CatalogSweep
 {
+    public const int ApproachChecks = 3;
     private readonly Dictionary<CatalogGiver, double> _checkedUntil = [];
     private (int Level, int Completed) _epoch;
 
@@ -29,17 +30,25 @@ internal sealed class CatalogSweep
     }
 
     public void Checked(CatalogGiver giver, double until = double.PositiveInfinity) => _checkedUntil[giver] = until;
+    public bool CanVisit(CatalogGiver giver, double now) => _checkedUntil.GetValueOrDefault(giver) <= now;
 
     public CatalogGiver? Next(IEnumerable<CatalogVisit> visits, uint? zone, int level, int journalCount, double now,
-        CatalogGiver? current = null)
+        CatalogGiver? current = null, Func<CatalogGiver, bool>? canApproach = null)
     {
         if (journalCount >= 25) return null;
-        return visits.Where(v => (zone.HasValue ? v.Zone == zone : v.Distance <= 1500) &&
-                v.RequiredLevel <= level && v.MinimumLevel <= level && _checkedUntil.GetValueOrDefault(v.Giver) <= now)
+        var ordered = visits.Where(v => (zone.HasValue ? v.Zone == zone : v.Distance <= 1500) &&
+                v.RequiredLevel <= level && v.MinimumLevel <= level && CanVisit(v.Giver, now))
             .OrderByDescending(v => v.Giver == current)
             .ThenBy(v => v.Distance <= CatalogQuestSelection.LocalRange ? v.PickupOrder : int.MaxValue)
             .ThenBy(v => v.Distance)
-            .Select(v => (CatalogGiver?)v.Giver).FirstOrDefault();
+            .Select(v => v.Giver);
+        if (canApproach == null) return ordered.Select(giver => (CatalogGiver?)giver).FirstOrDefault();
+        foreach (var giver in ordered.Distinct().Take(ApproachChecks))
+        {
+            if (giver == current || canApproach(giver)) return giver;
+            Checked(giver, now + 600);
+        }
+        return null;
     }
 }
 
@@ -88,6 +97,10 @@ internal sealed class RadiusBook(IEnumerable<RadiusSample> samples, int minimum 
 {
     private readonly List<RadiusSample> _samples = samples.Where(s => s.IsValid).ToList();
     public IReadOnlyList<RadiusSample> Samples => _samples;
+
+    public static bool CanEstimate(double distance, int playerLevel, int creatureLevel, bool elite, bool stealthed) =>
+        distance <= 80 && playerLevel > 0 && creatureLevel > 0 && creatureLevel - playerLevel <= 5 && !elite && !stealthed;
+
     public bool Add(RadiusSample sample)
     {
         if (!sample.IsValid) return false;
@@ -255,8 +268,9 @@ internal sealed class PullBackoff
     public void Defer(ulong guid, double now) => _until.AddOrUpdate(guid, now + 25, (_, until) => until > now ? until : now + 25);
     public void Clear() => _until.Clear();
 
-    public bool CanHunt(ulong guid, double now, int playerLevel, int playerHealth, int enemyLevel, int enemyHealth) =>
-        EasyContent.WeakEnemy(playerLevel, playerHealth, enemyLevel, enemyHealth) && !Contains(guid, now);
+    public bool CanHunt(ulong guid, double now, int playerLevel, int playerHealth, int enemyLevel, int enemyHealth,
+        HardcoreMode mode = HardcoreMode.Questing) =>
+        PullPolicy.AllowsTarget(mode, playerLevel, playerHealth, enemyLevel, enemyHealth) && !Contains(guid, now);
 
     public bool Contains(ulong guid, double now)
     {
@@ -351,19 +365,34 @@ internal static class EasyContent
     // Starter quests begin at level two, and there are no mobs below level one.
     public static bool QuestAllowed(int playerLevel, int questLevel) =>
         playerLevel > 0 && questLevel > 0 && questLevel <= Math.Max(2, playerLevel);
+}
 
-    public static bool WeakEnemy(int playerLevel, int playerHealth, int enemyLevel, int enemyHealth) =>
+internal static class PullPolicy
+{
+    public static bool AllowsTarget(HardcoreMode mode, int playerLevel, int playerHealth, int enemyLevel, int enemyHealth) =>
         playerLevel > 0 && enemyLevel > 0 && enemyLevel <= playerLevel &&
-        enemyHealth > 0 && enemyHealth * 10L <= playerHealth * 9L;
+        playerHealth > 0 && enemyHealth > 0 &&
+        (mode == HardcoreMode.PlayerbotsQuesting || enemyHealth * 10L <= playerHealth * 9L);
+
+    public static bool RequiresRetreatStep(HardcoreMode mode) => mode != HardcoreMode.PlayerbotsQuesting;
+
+    public static bool AllowsCastingPosition(HardcoreMode mode, bool patrolThreat, Func<bool> hasRetreatStep) =>
+        !patrolThreat && (!RequiresRetreatStep(mode) || hasRetreatStep());
 }
 
 internal static class ExperienceTarget
 {
-    public static bool Eligible(int playerLevel, int playerHealth, int enemyLevel, int enemyHealth)
+    public static bool Eligible(int playerLevel, int playerHealth, int enemyLevel, int enemyHealth,
+        HardcoreMode mode = HardcoreMode.Questing)
     {
-        // The Hardcore leveling cap is 30. The WotLK grey-level rule here covers that range.
-        int greyLevel = playerLevel <= 5 ? 0 : playerLevel - 5 - playerLevel / 10;
-        return enemyLevel > greyLevel && EasyContent.WeakEnemy(playerLevel, playerHealth, enemyLevel, enemyHealth);
+        int greyLevel = playerLevel switch
+        {
+            <= 5 => 0,
+            <= 39 => playerLevel - 5 - playerLevel / 10,
+            <= 59 => playerLevel - 1 - playerLevel / 5,
+            _ => playerLevel - 9
+        };
+        return enemyLevel > greyLevel && PullPolicy.AllowsTarget(mode, playerLevel, playerHealth, enemyLevel, enemyHealth);
     }
 }
 
@@ -393,7 +422,7 @@ internal sealed class CastingPositionHold
 }
 
 internal enum CombatAction { YieldToQuest, RepositionOrReselect, AwaitContact, Attack, Heal, Root, Finish, Retreat, Stop, Recover, Defend }
-internal enum HardcoreMode { Questing, NeutralExperience }
+internal enum HardcoreMode { Questing, NeutralExperience, PlayerbotsQuesting }
 
 internal sealed class HardcoreModeSwitch
 {
@@ -525,12 +554,14 @@ internal sealed class FightPolicy(int stopLevel = 30)
     private ulong? _rated;
     public FightOutlook Outlook { get; private set; }
 
-    public FightDecision Decide(FightFrame frame)
+    public FightDecision Decide(FightFrame frame) => Decide(frame, stopLevel);
+
+    public FightDecision Decide(FightFrame frame, int levelLimit)
     {
         bool busy = frame.InCombat || frame.Engaged.Count != 0;
         if (!frame.Alive) _dead = true;
         if (_dead) return new(CombatAction.Stop, null, "death: no release or restart");
-        if (frame.Level >= stopLevel)
+        if (frame.Level >= levelLimit)
             return busy ? Retreat("level cap; leave combat") : new(CombatAction.Stop, null, "level cap reached");
         if (!busy)
         {

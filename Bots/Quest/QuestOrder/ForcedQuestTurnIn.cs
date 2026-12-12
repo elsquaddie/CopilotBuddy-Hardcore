@@ -30,6 +30,7 @@ public class ForcedQuestTurnIn : ForcedBehavior
     private readonly Frame QuestTitleButton = new Frame("QuestTitleButton1");
     private static readonly Frame QuestFrameCompleteButton = new Frame("QuestFrameCompleteButton");
     private int completeQuestAttempts;
+    private bool _rewardRequested;
 
     public ForcedQuestTurnIn(uint questId, string questName, uint npcId, string npcName, WoWPoint location)
     {
@@ -49,7 +50,20 @@ public class ForcedQuestTurnIn : ForcedBehavior
     {
     }
 
-    public override bool IsDone => !ObjectManager.Me.QuestLog.ContainsQuest(this.QuestId);
+    public override bool IsDone
+    {
+        get
+        {
+            var journal = ObjectManager.Me.QuestLog;
+            if (journal.ContainsQuest(QuestId)) return false;
+            if (_rewardRequested)
+            {
+                _rewardRequested = false;
+                journal.InvalidateCompletedQuestCache();
+            }
+            return true;
+        }
+    }
 
     public uint QuestId { get; private set; }
 
@@ -60,11 +74,6 @@ public class ForcedQuestTurnIn : ForcedBehavior
     public string NpcName { get; private set; }
 
     public WoWPoint Location { get; private set; }
-
-    public override void Dispose()
-    {
-        StyxWoW.Me.QuestLog.AddCompletedQuest(this.QuestId);
-    }
 
     public override void OnStart()
     {
@@ -276,6 +285,7 @@ public class ForcedQuestTurnIn : ForcedBehavior
             }
             Logging.WriteDebug("[CompleteQuest] CompleteQuest attempt {0}/5", this.completeQuestAttempts);
             QuestFrame.Instance.CompleteQuest();
+            _rewardRequested = true;
             StyxWoW.Sleep(500);
             Logging.WriteDebug("[CompleteQuest] After CompleteQuest - QuestFrame.IsVisible: {0}", QuestFrame.Instance.IsVisible);
             return RunStatus.Running;

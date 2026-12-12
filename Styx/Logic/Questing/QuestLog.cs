@@ -17,9 +17,7 @@ namespace Styx.Logic.Questing
 		// WoW 3.3.5a Quest Log Offsets
 		private const int OFFSET_COMPLETED_QUEST_LIST = 5005;  // Completed quest linked list head
 
-		private static readonly List<uint> _completedQuestIds = new List<uint>();
-		private static DateTime _completedQuestCacheTime = DateTime.MinValue;
-		private static readonly TimeSpan CompletedQuestCacheDuration = TimeSpan.FromMinutes(1);
+		private readonly CompletedQuestHistory _completedQuests = new();
 
 		/// <summary>
 		/// Number of quests in the log.
@@ -197,27 +195,21 @@ namespace Styx.Logic.Questing
 		/// </summary>
 		public ReadOnlyCollection<uint> GetCompletedQuests()
 		{
-			if (ShouldRefreshCompletedQuestCache())
-			{
-				if (!TryRefreshCompletedQuestCache())
-					return _completedQuestIds.AsReadOnly();
-			}
-			return _completedQuestIds.AsReadOnly();
+			if (_completedQuests.TryBeginRefresh(DateTime.UtcNow) && !RefreshCompletedQuestCache())
+				_completedQuests.RefreshFailed(DateTime.UtcNow);
+			return _completedQuests.Ids;
 		}
 
 		/// <summary>
-		/// Checks if the completed quest cache should be refreshed.
+		/// Request an updated history after a reward request changes the journal.
 		/// </summary>
-		private static bool ShouldRefreshCompletedQuestCache()
-		{
-			return _completedQuestIds.Count == 0 || DateTime.Now - _completedQuestCacheTime > CompletedQuestCacheDuration;
-		}
+		internal void InvalidateCompletedQuestCache() => _completedQuests.Invalidate();
 
 		/// <summary>
 		/// Refreshes the completed quest cache using Lua QueryQuestsCompleted().
 		/// Waits for QUEST_QUERY_COMPLETE event, then reads memory.
 		/// </summary>
-		private static bool TryRefreshCompletedQuestCache()
+		private bool RefreshCompletedQuestCache()
 		{
 			try
 			{
@@ -231,7 +223,8 @@ namespace Styx.Logic.Questing
 					}
 				}
 
-				PopulateCompletedQuestCacheFromMemory();
+				if (ReadCompletedQuestIds() is not { } ids) return false;
+				_completedQuests.Confirm(DateTime.UtcNow, ids);
 				return true;
 			}
 			catch (Exception ex)
@@ -245,35 +238,36 @@ namespace Styx.Logic.Questing
 		/// Reads completed quest IDs from the WoW memory linked list.
 		/// Structure: CompletedQuestNode { padding, next_ptr, quest_id }
 		/// </summary>
-		private static void PopulateCompletedQuestCacheFromMemory()
+		private static List<uint> ReadCompletedQuestIds()
 		{
 			Memory wow = ObjectManager.Wow;
 			if (wow == null)
-				return;
+				return null;
 
 			uint completedQuestListHead = StyxWoW.Offsets.GetOffsetByIndex(OFFSET_COMPLETED_QUEST_LIST);
 			if (completedQuestListHead == 0)
 			{
 				Styx.Helpers.Logging.Write("[QuestLog] COMPLETED_QUEST_LIST offset is 0");
-				return;
+				return null;
 			}
 
 			// Read the head pointer of the linked list
 			uint nodeAddress = wow.Read<uint>(completedQuestListHead);
 
-			_completedQuestIds.Clear();
+			var ids = new List<uint>();
+			var seenNodes = new HashSet<uint>();
 
 			// Traverse the linked list
 			while (nodeAddress != 0 && (nodeAddress & 1U) == 0U)
 			{
+				if (!seenNodes.Add(nodeAddress)) return null;
 				var node = wow.Read<CompletedQuestNode>(nodeAddress);
 				if (node.QuestId != 0)
-					_completedQuestIds.Add(node.QuestId);
+					ids.Add(node.QuestId);
 				nodeAddress = node.Next;
 			}
 
-			_completedQuestCacheTime = DateTime.Now;
-			// Debug log removed - not in HB 4.3.4
+			return ids;
 		}
 
 		/// <summary>
@@ -281,8 +275,7 @@ namespace Styx.Logic.Questing
 		/// </summary>
 		public void AddCompletedQuest(uint questId)
 		{
-			if (questId != 0 && !_completedQuestIds.Contains(questId))
-				_completedQuestIds.Add(questId);
+			_completedQuests.Add(questId);
 		}
 
 		/// <summary>

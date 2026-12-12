@@ -53,6 +53,8 @@ internal sealed class HardcoreTelemetry
         var nearby = new List<WoWUnit>();
         var tracks = new List<ThreatTrack>();
         var position = me.Location;
+        int playerLevel = me.Level;
+        bool stealthed = me.IsStealthed;
         for (int i = 0; i < PotentialAssistants.Length; i++)
         {
             var mob = SocialMobs[i];
@@ -72,7 +74,7 @@ internal sealed class HardcoreTelemetry
             double? range = null;
             double expires = 0;
             int level = u.Level;
-            if (distance <= 80 && level > 0 && level <= me.Level + 1 && !u.Elite)
+            if (RadiusBook.CanEstimate(distance, playerLevel, level, u.Elite, stealthed))
             {
                 if (old != null && now < old.RangeExpires)
                 {
@@ -81,7 +83,7 @@ internal sealed class HardcoreTelemetry
                 }
                 else
                 {
-                    if (u.GetCachedInfo(out var info) && info.Rank == (int)WoWUnitClassificationType.Normal && !me.IsStealthed)
+                    if (u.GetCachedInfo(out var info) && info.Rank == (int)WoWUnitClassificationType.Normal)
                         range = u.MyAggroRange;
                     expires = now + 2;
                 }

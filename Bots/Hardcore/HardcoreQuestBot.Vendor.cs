@@ -7,6 +7,7 @@ using Styx.Logic.Inventory;
 using Styx.Logic.Inventory.Frames.Gossip;
 using Styx.Logic.Inventory.Frames.Merchant;
 using Styx.Logic.Inventory.Frames.Quest;
+using Styx.Logic.Pathing;
 using Styx.Logic.POI;
 using Styx.Logic.Profiles;
 using Styx.WoWInternals;
@@ -18,10 +19,11 @@ public partial class HardcoreQuestBot
 {
     private uint _visitedCapital;
     private ulong _capitalVendor;
-    private ulong? _copperBeforeSale;
+    private (ulong Copper, uint FreeSlots)? _beforeSale;
     private double _vendorCheckAt, _vendorDeadline, _saleVerifyAt;
-    private bool _capitalSaleAttempted, _openedVendor;
+    private bool _openedVendor;
     private NpcResult? _bagVendor;
+    private readonly BagSaleBudget _bagSaleBudget = new();
     private readonly HashSet<int> _unavailableDatabaseMerchants = [];
     private readonly Dictionary<int, double> _merchantRouteBackoff = new();
     private int _lastMissingMerchant;
@@ -70,9 +72,10 @@ public partial class HardcoreQuestBot
         _bagVendor = null;
         _lastMissingMerchant = 0;
         _bagBlockReason = null;
-        _copperBeforeSale = null;
+        _beforeSale = null;
         _vendorCheckAt = _vendorDeadline = _saleVerifyAt = 0;
-        _capitalSaleAttempted = _openedVendor = false;
+        _openedVendor = false;
+        _bagSaleBudget.Reset();
     }
 
     private int TryRepairAtOpenMerchant(WoWUnit vendor)
@@ -123,7 +126,7 @@ public partial class HardcoreQuestBot
         bool bagsFull = me.FreeNormalBagSlots < 2;
         bool inTown = TravelStep.IsCapital(city) || me.IsResting;
         string? priority = CurrentDecisionsPriority();
-        bool servicingVendor = _capitalVendor != 0 || _bagVendor != null || _copperBeforeSale.HasValue;
+        bool servicingVendor = _capitalVendor != 0 || _bagVendor != null || _beforeSale.HasValue;
         bool nearVendor = _lastBags?.VendorYards is <= 14 || _capitalVendor != 0 ||
             (priority == "visit_vendor_now" && _lastBags?.VendorYards is <= 35);
         if (!inTown && !nearVendor && !bagsFull && !servicingVendor)
@@ -136,7 +139,10 @@ public partial class HardcoreQuestBot
             if (!servicingVendor) ResetCapitalSale();
             _visitedCapital = city;
         }
-        if (_scene.Busy || me.IsCasting || me.IsFalling || me.HealthPercent < 65 || me.Level >= _options.StopLevel ||
+        bool wasDeferred = _bagSaleBudget.Deferred;
+        _bagSaleBudget.Observe(me.FreeNormalBagSlots, city);
+        if (wasDeferred && !_bagSaleBudget.Deferred) _vendorCheckAt = 0;
+        if (_scene.Busy || me.IsCasting || me.IsFalling || me.HealthPercent < 65 || me.Level >= LevelLimit ||
             ProfileManager.CurrentProfile?.SellGrey != true || (!bagsFull && QuestFrame.Instance.IsVisible)) return false;
         if (!bagsFull && _capitalVendor == 0 && BotPoi.Current.Type == PoiType.QuestTurnIn) return false;
         if (!bagsFull && !servicingVendor && priority == "defer_vendor_visit") return false;
@@ -151,25 +157,43 @@ public partial class HardcoreQuestBot
             Status(reason);
             return true;
         }
-        if (_copperBeforeSale is { } before)
+        if (_beforeSale is { } before)
         {
             if (_scene.Now < _saleVerifyAt) return true;
-            Status(me.Coinage > before ? $"vendor sold items (+{me.Coinage - before} copper, {me.FreeNormalBagSlots} free slots)" :
+            Status(me.Coinage > before.Copper ? $"vendor sold items (+{me.Coinage - before.Copper} copper, {me.FreeNormalBagSlots} free slots)" :
                 "town vendor sale produced no confirmed proceeds");
+            _beforeSale = null;
             if (merchant.IsVisible && merchant.Merchant is { } currentVendor && currentVendor.Guid == _capitalVendor)
             {
                 int repairCost = TryRepairAtOpenMerchant(currentVendor);
                 RestockAtOpenMerchant(merchant, repairCost);
                 merchant.Close();
             }
-            _capitalSaleAttempted = bagsFull;
+            if (bagsFull && me.FreeNormalBagSlots <= before.FreeSlots && GetUnit(_capitalVendor) is { Entry: > 0 } seller)
+            {
+                DeferMerchantApproach((int)seller.Entry, "sale freed no normal bag slots");
+                return true;
+            }
             _vendorCheckAt = _scene.Now + 20;
-            _copperBeforeSale = null;
             _capitalVendor = 0;
             return true;
         }
-        if (_capitalSaleAttempted && bagsFull) return HoldForBags("bags still full after selling junk and inferior clothes");
-        _capitalSaleAttempted = false;
+
+        WoWUnit? newVendor = null;
+        if (_bagSaleBudget.Deferred)
+        {
+            if (_scene.Now >= _vendorCheckAt)
+            {
+                _vendorCheckAt = _scene.Now + 8;
+                newVendor = FindReachableVendor(65);
+            }
+            if (!_bagSaleBudget.TryResume(_scene.Now, newVendor != null))
+                return _bagSaleBudget.WaitForSpace && HoldForBags("waiting for bag space; scheduled another merchant route check");
+            if (newVendor == null) Status("bags full; retrying merchant routes from the current position");
+            _vendorCheckAt = 0;
+        }
+        if (bagsFull && !servicingVendor && !_bagSaleBudget.CanContinue(_scene.Now))
+            return DeferBagSale("vendor service timed out without freeing bag space");
 
         if (_bagVendor is { } destination)
         {
@@ -210,36 +234,26 @@ public partial class HardcoreQuestBot
                 priority is "scan_local_vendors" or "check_vendor_database" && TryApplyDecisionsRecovery(priority);
             if (_scene.Now < _vendorCheckAt && !recover) return _bagBlockReason != null && HoldForBags(_bagBlockReason);
             _vendorCheckAt = _scene.Now + 8;
+            if (bagsFull && !_bagSaleBudget.TryBeginSearch(_scene.Now))
+                return DeferBagSale(_bagBlockReason ?? "merchant search budget exhausted");
             if (!me.BagItems.Any(GreyVendorCandidate) && InferiorClothes().Count == 0)
-                return HoldForBags("bags full; no junk or inferior clothes available to sell");
-            bool widerScan = bagsFull && _lastMissingMerchant != 0 && !(recover && priority == "check_vendor_database");
-            var nearby = FindReachableVendor(widerScan ? 65 : 35);
+                return bagsFull && DeferBagSale("no junk or inferior clothes available to sell");
+            bool widerScan = me.FreeNormalBagSlots == 0 ||
+                bagsFull && _lastMissingMerchant != 0 && !(recover && priority == "check_vendor_database");
+            var nearby = newVendor ?? FindReachableVendor(widerScan ? 65 : 35);
             if (nearby == null)
             {
-                if (!bagsFull || me.FactionTemplate is not { } faction) return false;
-                var exclusions = new HashSet<int>(_unavailableDatabaseMerchants);
-                exclusions.UnionWith(_merchantRouteBackoff.Where(pair => pair.Value > _scene.Now).Select(pair => pair.Key));
-                NpcResult? merchantLocation = null;
-                for (int check = 0; check < 3; check++)
-                {
-                    var candidate = NpcQueries.GetNearestNpc(faction, me.MapId, me.Location, UnitNPCFlags.Vendor, exclusions);
-                    if (candidate == null || candidate.Location.Distance(me.Location) > 250) break;
-                    if (TryStep(candidate.Location, NoTarget, out _))
-                    {
-                        merchantLocation = candidate;
-                        break;
-                    }
-                    exclusions.Add(candidate.Entry);
-                }
-                if (merchantLocation == null)
-                    return HoldForBags("bags full; no nearby merchant with a verified approach");
+                if (!bagsFull) return false;
+                var merchantLocation = FindBagServiceDestination();
+                if (merchantLocation == null) return HoldForBags("bags full; no verified merchant route");
+                double distance = me.Location.Distance(merchantLocation.Location);
                 if (QuestFrame.Instance.IsVisible) QuestFrame.Instance.Close();
                 if (GossipFrame.Instance.IsVisible) GossipFrame.Instance.Close();
                 _bagVendor = merchantLocation;
                 _bagBlockReason = null;
-                _vendorDeadline = _scene.Now + 60;
+                _vendorDeadline = _scene.Now + BagSaleBudget.VisitTimeout(distance);
                 _openedVendor = false;
-                Status($"bags full; diverting to vendor NPC {merchantLocation.Entry} before resuming the quest");
+                Status($"bags full; diverting to vendor NPC {merchantLocation.Entry} at {distance:0} yd before resuming work");
                 RequestMove(merchantLocation.Location, 3, merchantEntry: merchantLocation.Entry);
                 return true;
             }
@@ -274,8 +288,7 @@ public partial class HardcoreQuestBot
         if (merchant.IsVisible)
         {
             if (!_openedVendor || merchant.Merchant?.Guid != vendor.Guid || !AllowInteract(vendor)) return false;
-            _capitalSaleAttempted = true;
-            _copperBeforeSale = me.Coinage;
+            _beforeSale = (me.Coinage, me.FreeNormalBagSlots);
             _saleVerifyAt = _scene.Now + 1.5;
             Vendors.SellGreyItems();
             SellInferiorClothes();
@@ -310,6 +323,50 @@ public partial class HardcoreQuestBot
         _openedVendor = true;
         _vendorCheckAt = _scene.Now + 2;
         return true;
+    }
+
+    private NpcResult? FindBagServiceDestination()
+    {
+        var me = _scene.Me;
+        if (me.FactionTemplate is not { } faction) return null;
+        var origin = me.Location;
+        int radius = BagSaleBudget.SearchRadius(me.FreeNormalBagSlots);
+        int checks = me.FreeNormalBagSlots == 0 ? 8 : 3;
+        var exclusions = new HashSet<int>(_unavailableDatabaseMerchants);
+        exclusions.UnionWith(_merchantRouteBackoff.Where(pair => pair.Value > _scene.Now).Select(pair => pair.Key));
+        for (int check = 0; check < checks; check++)
+        {
+            // Verify from the current position instead of reusing the NPC navigation cache.
+            var candidate = NpcQueries.GetNearestNpc(faction, me.MapId, origin, UnitNPCFlags.Vendor, exclusions, requireNavigable: false);
+            if (candidate == null || candidate.Location.Distance(origin) > radius) break;
+            if (TryStep(candidate.Location, NoTarget, out _)) return candidate;
+            exclusions.Add(candidate.Entry);
+        }
+        return null;
+    }
+
+    private bool DeferBagSale(string reason)
+    {
+        if (_capitalVendor != 0 || _bagVendor != null)
+        {
+            if (_openedVendor && MerchantFrame.Instance is { IsVisible: true } merchant && merchant.Merchant?.Guid == _capitalVendor)
+                merchant.Close();
+            WoWMovement.MoveStop();
+            ResetTravel();
+        }
+        _capitalVendor = 0;
+        _bagVendor = null;
+        _openedVendor = false;
+        _bagBlockReason = null;
+        _bagSaleBudget.Defer(_scene.Now);
+        _vendorCheckAt = _scene.Now + 8;
+        if (BotPoi.Current.Type == PoiType.Sell)
+            BotPoi.Clear("Hardcore: bag service deferred");
+        if (BotPoi.Current.Type == PoiType.Loot && !Grind.LevelBot.CanLoot())
+            BotPoi.Clear("Hardcore: loot requires more bag space");
+        if (_bagSaleBudget.WaitForSpace && _scene.Me.IsMoving) WoWMovement.MoveStop();
+        Status($"bag service deferred: {reason}; {(_bagSaleBudget.WaitForSpace ? "waiting for bag space" : "resuming quest work")}");
+        return _bagSaleBudget.WaitForSpace;
     }
 
     private WoWUnit? FindReachableVendor(int radius) => ObjectManager.CachedUnits

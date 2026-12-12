@@ -497,7 +497,7 @@ namespace Styx.Logic
                 if (Reason == FlightPathReason.Use && TakingPathTo != null)
                 {
                     Logging.Write("Taking flight path to {0} from {1}", TakingPathTo.Name, TakingPathFrom?.Name ?? StyxWoW.Me.Location.ToString());
-                    var target = frameNodes?.FirstOrDefault(n => n.Name == TakingPathTo.Name);
+                    var target = frameNodes?.FirstOrDefault(n => n.Name == TakingPathTo.Name && n.Reachable && !n.IsCurrent);
                     target?.TakeNode();
                     StyxWoW.SleepForLagDuration();
                 }

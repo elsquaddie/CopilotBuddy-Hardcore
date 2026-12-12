@@ -82,6 +82,20 @@ Check(Corridor.Blocker(seedStep, [prairieMob], book, 1, 5, none, 60) == null &&
 Check(book.ForTrack(stationary with { EstimatedAggroRange = 5 }, 1, 12, 60).Source == "measured" &&
     book.ForTrack(prairieMob with { EstimatedAggroRange = double.NaN }, 1, 5, 60) == (60, "unknown"),
     "prefer the server calibration and fall back conservatively on an invalid stock estimate");
+var cougarStep = new TravelPoint[] { new(new(-3083.66f, -.41f), 0), new(new(-3089.48f, -7.11f), 1.5) };
+var wolfPosition = new Vector2(-3144.265f, 5.312f);
+double wolfDistance = Vector2.Distance(cougarStep[0].Position, wolfPosition);
+var wolf = new ThreatTrack(8, 2958, 6, wolfPosition, null,
+    RadiusBook.CanEstimate(wolfDistance, 3, 6, elite: false, stealthed: false) ? 20 : null);
+Check(book.ForTrack(wolf, 1, 3, 60) == (25, "CopilotBuddy") &&
+    Corridor.Blocker(cougarStep, [wolf], book, 1, 3, none, 60) == null &&
+    Corridor.Blocker(cougarStep, [wolf with { Position = cougarStep[1].Position + new Vector2(-20, 0) }], book, 1, 3, none, 60) == 8,
+    "a normal Prairie Wolf three levels higher blocks a close path but not the recorded cougar approach");
+Check(!RadiusBook.CanEstimate(wolfDistance, 3, 6, elite: true, stealthed: false) &&
+    !RadiusBook.CanEstimate(wolfDistance, 3, 6, elite: false, stealthed: true) &&
+    !RadiusBook.CanEstimate(wolfDistance, 3, 0, elite: false, stealthed: false) &&
+    !RadiusBook.CanEstimate(wolfDistance, 3, 9, elite: false, stealthed: false),
+    "keep the fallback for elite, stealth, unknown-level, and much stronger encounters");
 
 var pulled = new SocialMob(1, 2961, 20, Vector2.Zero, true);
 var yellow = new SocialMob(2, 2956, 20, new(9, 0), false);
@@ -188,6 +202,28 @@ trackedSweep.Refresh(4, 1);
 Check(trackedSweep.Next(shiftingDistances, 215, 4, 2, 2, current: nearbyGiver) == secondGiver &&
     trackedSweep.Next(shiftingDistances, 215, 4, 2, 10, current: nearbyGiver) == nearbyGiver,
     "turning in another quest keeps an unreachable giver deferred until the retry time");
+var alternateSweep = new CatalogSweep();
+var thirdGiver = new CatalogGiver(3338, false);
+CatalogVisit[] crossZoneOffers = [new(nearbyGiver, 215, 1, 100), new(nearbyGiver, 215, 1, 101),
+    new(secondGiver, 17, 1, 150), new(thirdGiver, 17, 1, 175)];
+var checkedApproaches = new List<CatalogGiver>();
+Check(alternateSweep.Next(crossZoneOffers, null, 12, 0, 0, canApproach: giver =>
+    {
+        checkedApproaches.Add(giver);
+        return giver == secondGiver;
+    }) == secondGiver && checkedApproaches.SequenceEqual([nearbyGiver, secondGiver]) &&
+    alternateSweep.Next(crossZoneOffers, null, 12, 0, 1) == secondGiver,
+    "try a verified alternative immediately and temporarily defer the unreachable giver");
+Check(alternateSweep.Next(crossZoneOffers, null, 12, 0, 2, current: secondGiver,
+    canApproach: _ => throw new InvalidOperationException("the active route is already under navigation")) == secondGiver &&
+    alternateSweep.Next(crossZoneOffers, null, 12, 0, 600) == nearbyGiver,
+    "keep an eligible current route and reconsider the blocked offer when its deferral expires");
+var cappedSweep = new CatalogSweep();
+int failedApproaches = 0;
+CatalogVisit[] manyOffers = [.. crossZoneOffers, new(new(3339, false), 17, 1, 190)];
+Check(cappedSweep.Next(manyOffers, null, 12, 0, 0, canApproach: _ => { failedApproaches++; return false; }) == null &&
+    failedApproaches == 3 && cappedSweep.Next(manyOffers, null, 12, 0, 1)?.Entry == 3339,
+    "check at most three distinct approaches per catalog scan");
 var visits = new[] { new CatalogVisit(nearbyGiver, 215, 1, 35), new CatalogVisit(secondGiver, 215, 3, 80),
     new CatalogVisit(new(3338, false), 17, 10, 5) };
 sweep.Refresh(5, 4);
@@ -212,8 +248,9 @@ Check(CatalogQuestSelection.Choose(12, crossroads) == 1492 &&
 Check(EasyContent.QuestAllowed(1, 2) && !EasyContent.QuestAllowed(1, 3) && !EasyContent.QuestAllowed(8, -1) &&
     EasyContent.QuestAllowed(15, 2) && EasyContent.QuestAllowed(15, 13) && !EasyContent.QuestAllowed(15, 16),
     "permit starter and grey quests and reject unknown or higher levels after the start");
-Check(EasyContent.WeakEnemy(20, 100, 12, 80) && !ExperienceTarget.Eligible(20, 100, 12, 80) &&
-    !EasyContent.WeakEnemy(20, 100, 17, 91), "allow grey quest targets, reserve farming for XP, and check maximum health");
+Check(PullPolicy.AllowsTarget(HardcoreMode.Questing, 20, 100, 12, 80) && !ExperienceTarget.Eligible(20, 100, 12, 80) &&
+    !PullPolicy.AllowsTarget(HardcoreMode.Questing, 20, 100, 17, 91),
+    "allow grey quest targets, reserve farming for XP, and check maximum health");
 
 var corner = new Vector3(.284f, .3982f, .084f);
 var route = new[] { new Vector3(.01f, .01f, .08f), corner, new Vector3(25, 21, 2) };
@@ -556,6 +593,12 @@ allowed = true;
 root.Tick(context);
 Check(runningQuest.Ticks == 2 && runningQuest.Starts == 2, "quest starts a fresh tick after the guard clears");
 root.Stop(context);
+BagSaleBudgetTests.Run(Check);
+PlayerbotsQuestPlannerTests.Run(Check);
+CatalogQuestMechanicTests.Run(Check);
+IntercontinentalTravelTests.Run(Check);
+MammothDeliveryTests.Run(Check);
+CompletedQuestHistoryTests.Run(Check);
 LevelingDecisionClientTests.Run(Check);
 Console.WriteLine($"{count} passed");
 

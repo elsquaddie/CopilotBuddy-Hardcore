@@ -56,8 +56,10 @@ public class QuestBot : BotBase
     }
 
     // No stock corpse release, autonomous targeting, combat routine or unrestricted roaming.
-    protected static Composite CreateHardcoreQuestActions() => new PrioritySelector(
-        LevelBot.CreateLootBehavior(), LevelBot.CreateVendorBehavior(), CreateQuestOrderBehavior());
+    protected static Composite CreateHardcoreQuestActions() => CreateHardcoreQuestActions(null);
+
+    protected static Composite CreateHardcoreQuestActions(Func<bool>? allowSelling) => new PrioritySelector(
+        LevelBot.CreateLootBehavior(), LevelBot.CreateVendorBehavior(allowSelling), CreateQuestOrderBehavior());
 
     public override Composite Root
     {
