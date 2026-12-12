@@ -70,6 +70,23 @@ class RouteTest(unittest.TestCase):
         self.assertEqual({"4808", "4809"}, {n.get("ItemId") for n in order.findall("Objective[@QuestId='771']")})
         self.assertFalse(any(n.tag in {"If", "RunCode", "CustomBehavior", "UseTransport"} for n in order.iter()))
 
+    def test_world_catalog_has_solo_work_at_expansion_entry_and_late_levels(self):
+        order = ET.parse(PROFILE).getroot().find("QuestOrder")
+        pickups = {pickup.get("QuestId"): pickup for pickup in order.findall("PickUp")}
+        for quest, game_map, zone, level in (
+            ("747", "1", "215", 1),
+            ("10450", "530", "3483", 58),
+            ("11182", "571", "495", 69),
+            ("12818", "571", "67", 77),
+        ):
+            with self.subTest(quest=quest):
+                pickup = pickups[quest]
+                self.assertEqual(game_map, pickup.get("HardcoreMap"))
+                self.assertEqual(zone, pickup.get("HardcoreZone"))
+                self.assertLessEqual(max(int(pickup.get("HardcoreRequiredLevel")), int(pickup.get("HardcoreMinLevel"))), level)
+                self.assertIn(pickup.get("HardcorePrevious"), (None, "0"))
+                self.assertTrue(order.findall(f"Objective[@QuestId='{quest}']"))
+
 
     def test_circle_pickup_stops_before_level_thirty(self):
         pickup = ET.Element("PickUp", {

@@ -15,6 +15,7 @@ internal sealed class HardcoreSettings
 {
     public string CalibrationId { get; init; } = "local-realm";
     public int StopLevel { get; init; } = 30;
+    public int PlayerbotsStopLevel { get; init; } = 80;
     public double UnknownRadius { get; init; } = 60;
     public SocialAssistLink[] ConfirmedAssistLinks { get; init; } = [];
     public uint[] RootableMeleeEntries { get; init; } = [];
@@ -27,6 +28,7 @@ internal sealed class HardcoreSettings
     public bool EnableDecisionsDetours { get; init; }
     public bool EnableLevelingDecisions { get; init; }
     public bool EnableNeutralExperience { get; init; } = true;
+    public bool EnablePlayerbotsGrinding { get; init; } = true;
     public bool AllowNeutralPulls { get; init; } = true;
     public bool SellGreyOnCapitalVisit { get; init; }
     public bool RestockAtVendor { get; init; }
@@ -41,7 +43,8 @@ internal sealed class HardcoreSettings
         if (!File.Exists(path)) Write(path, new HardcoreSettings());
         var settings = JsonSerializer.Deserialize<HardcoreSettings>(File.ReadAllText(path)) ?? throw new InvalidDataException(path);
         if (!Regex.IsMatch(settings.CalibrationId ?? "", @"\A[A-Za-z0-9_-]{1,40}\z") ||
-            settings.StopLevel is < 2 or > 30 || !double.IsFinite(settings.UnknownRadius) ||
+            (settings.StopLevel is < 2 or > 30) || (settings.PlayerbotsStopLevel is < 2 or > 80) ||
+            !double.IsFinite(settings.UnknownRadius) ||
             settings.UnknownRadius is < 45 or > 150 || settings.ConfirmedAssistLinks == null ||
             settings.ConfirmedAssistLinks.Any(link => link.CallerEntry == 0 || link.HelperEntry == 0) ||
             settings.RootableMeleeEntries == null ||

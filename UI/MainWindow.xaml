@@ -179,6 +179,7 @@
                           SelectionChanged="cmbHardcoreMode_SelectionChanged">
                     <ComboBoxItem Content="Квесты"/>
                     <ComboBoxItem Content="Опыт на нейтральных"/>
+                    <ComboBoxItem Content="Квесты Playerbots"/>
                 </ComboBox>
             </StackPanel>
             <TabControl x:Name="tabControl" TabStripPlacement="Bottom">

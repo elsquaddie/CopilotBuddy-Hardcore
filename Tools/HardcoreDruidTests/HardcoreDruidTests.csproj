@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Bots/Hardcore/HardcorePolicy.cs" Link="HardcorePolicy.cs" />
+    <Compile Include="../../Bots/Hardcore/BagSaleBudget.cs" Link="BagSaleBudget.cs" />
     <Compile Include="../../Bots/Hardcore/SocialAggro.cs" Link="SocialAggro.cs" />
     <Compile Include="../../Bots/Hardcore/DetourExchange.cs" Link="DetourExchange.cs" />
     <Compile Include="../../Bots/Hardcore/HardcoreQuestBot.NavigationMemory.cs" Link="HardcoreQuestBot.NavigationMemory.cs" />
@@ -14,6 +15,12 @@
     <Compile Include="../../Bots/Hardcore/CharacterHistory.cs" Link="CharacterHistory.cs" />
     <Compile Include="../../Bots/Hardcore/LevelingDecisionClient.cs" Link="LevelingDecisionClient.cs" />
     <Compile Include="../../Bots/Hardcore/LevelingGoal.cs" Link="LevelingGoal.cs" />
+    <Compile Include="../../Bots/Hardcore/PlayerbotsQuestPlanner.cs" Link="PlayerbotsQuestPlanner.cs" />
+    <Compile Include="../../Bots/Hardcore/CorpseRecovery.cs" Link="CorpseRecovery.cs" />
+    <Compile Include="../../Bots/Hardcore/CatalogQuestMechanics.cs" Link="CatalogQuestMechanics.cs" />
+    <Compile Include="../../Bots/Hardcore/IntercontinentalTravel.cs" Link="IntercontinentalTravel.cs" />
+    <Compile Include="../../Bots/Hardcore/MammothDelivery.cs" Link="MammothDelivery.cs" />
+    <Compile Include="../../Styx/Logic/Questing/CompletedQuestHistory.cs" Link="CompletedQuestHistory.cs" />
     <Compile Include="../../Bots/Hardcore/PreemptiveRoot.cs" Link="PreemptiveRoot.cs" />
     <Compile Include="../../TreeSharp/Composite.cs" Link="TreeSharp/Composite.cs" />
     <Compile Include="../../TreeSharp/RunStatus.cs" Link="TreeSharp/RunStatus.cs" />

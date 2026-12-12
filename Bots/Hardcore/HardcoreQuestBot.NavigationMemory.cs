@@ -2,6 +2,13 @@ using System.Numerics;
 
 namespace Bots.Hardcore;
 
+internal readonly record struct TravelWaypoint(uint Map, Vector3 Goal, Vector3 Point, double Until)
+{
+    public bool IsActive(uint map, Vector3 goal, Vector3 position, Vector3 click, double now) =>
+        map == Map && now < Until && Vector3.DistanceSquared(goal, Goal) <= 1 &&
+        Vector3.DistanceSquared(position, Point) > 1 && Vector3.DistanceSquared(click, Point) <= .25f;
+}
+
 // Short-lived observations of steps that ended back where they began.
 internal sealed class FailedDetourMemory
 {

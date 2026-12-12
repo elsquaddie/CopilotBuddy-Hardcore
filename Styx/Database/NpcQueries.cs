@@ -158,6 +158,10 @@ namespace Styx.Database
         /// <param name="npcFlags">The NPC flags to search for.</param>
         /// <returns>The nearest NPC, or null if not found.</returns>
         public static NpcResult GetNearestNpc(WoWFactionTemplate myFaction, uint mapId, WoWPoint searchLocation, UnitNPCFlags npcFlags, ISet<int>? excludedEntries = null)
+            => GetNearestNpc(myFaction, mapId, searchLocation, npcFlags, excludedEntries, requireNavigable: true);
+
+        internal static NpcResult GetNearestNpc(WoWFactionTemplate myFaction, uint mapId, WoWPoint searchLocation,
+            UnitNPCFlags npcFlags, ISet<int>? excludedEntries, bool requireNavigable)
         {
             EnsureInitialized();
             if (_getNearestNpcCmd == null) return null;
@@ -196,6 +200,7 @@ namespace Styx.Database
                 if (((npcFlags & UnitNPCFlags.ClassTrainer) == UnitNPCFlags.None || result.TrainerClass == (int)myClass) &&
                     myFaction.GetReactionTowards(WoWFactionTemplate.FromId(result.Faction)) >= WoWUnitReaction.Neutral)
                 {
+                    if (!requireNavigable) return result;
                     if (_npcNavCache.TryGetValue(result, out bool cached))
                     {
                         if (!cached) continue;

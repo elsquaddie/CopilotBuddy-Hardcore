@@ -890,11 +890,18 @@ namespace Bots.Grind
         /// <summary>
         /// HB 4.3.4 CreateVendorBehavior - handles selling, repairing, mailing, training
         /// </summary>
-        public static PrioritySelector CreateVendorBehavior()
+        public static PrioritySelector CreateVendorBehavior() => CreateVendorBehavior(null);
+
+        internal static PrioritySelector CreateVendorBehavior(Func<bool>? allowSelling)
         {
             return new PrioritySelector(
                 // Handle vendor POI types
-                new DecoratorIsPoiType(new[] { PoiType.Sell, PoiType.Repair, PoiType.Mail, PoiType.Buy, PoiType.Train, PoiType.Fly },
+                new Decorator(_ => BotPoi.Current.Type switch
+                    {
+                        PoiType.Sell => allowSelling?.Invoke() != false,
+                        PoiType.Repair or PoiType.Mail or PoiType.Buy or PoiType.Train or PoiType.Fly => true,
+                        _ => false
+                    },
                     new PrioritySelector(
                         // Move to vendor
                         new Decorator(
@@ -1064,7 +1071,7 @@ namespace Bots.Grind
                 ),
                 // Check if need to sell
                 new Decorator(
-                    ctx => NeedToSell(),
+                    ctx => allowSelling?.Invoke() != false && NeedToSell(),
                     new ActionSetPoi(ctx => new BotPoi(
                         ProfileManager.CurrentProfile.VendorManager.GetClosestVendor(Vendor.VendorType.Sell), 
                         PoiType.Sell))

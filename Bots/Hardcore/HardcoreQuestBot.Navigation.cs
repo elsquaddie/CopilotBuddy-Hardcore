@@ -20,6 +20,7 @@ public partial class HardcoreQuestBot
     private readonly FailedDetourMemory _failedDetours = new();
     private (uint Map, WoWPoint Origin, WoWPoint Destination, double Started)? _issuedDetour;
     private WoWPoint? _travelGoal, _travelDetour;
+    private TravelWaypoint? _travelWaypoint;
     private double _recoveryDistance;
     private double _lastDetourStartDistance;
     private int _recoveryAttempts;
@@ -38,6 +39,7 @@ public partial class HardcoreQuestBot
         ObserveReturnedDetour();
         _issuedDetour = null;
         _travelGoal = _travelDetour = null;
+        _travelWaypoint = null;
         _pendingDetour = null;
         _recoveryAttempts = 0;
         _lastDetourSide = null;

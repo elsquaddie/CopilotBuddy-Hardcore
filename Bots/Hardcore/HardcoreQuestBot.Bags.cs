@@ -34,7 +34,7 @@ public partial class HardcoreQuestBot
         }
 
         if (_scene.Now < _nextBagScan || _pendingEquip != null || me.IsMoving || me.IsCasting || me.IsFalling ||
-            WoWMovement.ClickToMoveInfo.IsClickMoving || me.Level >= _options.StopLevel)
+            WoWMovement.ClickToMoveInfo.IsClickMoving || me.Level >= LevelLimit)
             return false;
         _nextBagScan = _scene.Now + 2;
         var position = HardcoreTelemetry.XY(me.Location);

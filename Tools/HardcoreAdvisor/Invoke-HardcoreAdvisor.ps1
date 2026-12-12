@@ -6,6 +6,8 @@ param(
     [switch]$Watch,
     [switch]$Continuous,
     [switch]$ChooseDetours,
+    [switch]$DetoursOnly,
+    [ValidateRange(1, 2147483647)][int]$RuntimePid,
     [ValidateRange(1, 20)]
     [int]$MaxDecisions = 3
 )
@@ -18,6 +20,7 @@ if (-not $DryRun -and [string]::IsNullOrWhiteSpace($env:OPENAI_API_KEY)) {
 
 if ($ChooseDetours -and -not $Watch) { throw '-ChooseDetours requires -Watch.' }
 if ($Continuous -and -not $Watch) { throw '-Continuous requires -Watch.' }
+if ($DetoursOnly -and -not $ChooseDetours) { throw '-DetoursOnly requires -ChooseDetours.' }
 $detourFolder = Join-Path $directory.Parent.FullName 'Hardcore'
 $detourDirections = @('forward','front_left','left','back_left','back','back_right','right','front_right')
 $questRouteTasks = @('QuestPickUp','QuestTurnIn','QuestObjective')
@@ -535,6 +538,7 @@ $previousOffer = [Guid]::Empty
 $nextLogRead = [DateTimeOffset]::MinValue
 $runtimeAbsentSince = $null
 do {
+    if ($RuntimePid -and -not (Get-Process -Id $RuntimePid -ErrorAction SilentlyContinue)) { return }
     $now = [DateTimeOffset]::UtcNow
     if ($ChooseDetours -and $now -ge $run.nextApiAt) {
         $offer = Get-DetourOffer
@@ -547,6 +551,10 @@ do {
                 if (-not $Continuous -and $run.completed -ge $MaxDecisions) { return }
             }
         }
+    }
+    if ($DetoursOnly) {
+        Start-Sleep -Milliseconds 400
+        continue
     }
     if ($now -lt $nextLogRead) {
         Start-Sleep -Milliseconds 400

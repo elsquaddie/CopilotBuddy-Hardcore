@@ -971,7 +971,7 @@ namespace CopilotBuddy.UI
 
                 hardcoreModePanel.Visibility = bot is HardcoreQuestBot ? Visibility.Visible : Visibility.Collapsed;
                 _syncingBotSelection = true;
-                try { cmbHardcoreMode.SelectedIndex = bot is HardcoreNeutralExperienceBot ? 1 : 0; }
+                try { cmbHardcoreMode.SelectedIndex = bot is HardcoreQuestBot hardcore ? (int)hardcore.InitialMode : -1; }
                 finally { _syncingBotSelection = false; }
                 
                 // Show Bot Config button — always visible when a bot is selected.
@@ -987,9 +987,9 @@ namespace CopilotBuddy.UI
         {
             if (_syncingBotSelection || cmbHardcoreMode.SelectedIndex < 0) return;
 
-            bool experience = cmbHardcoreMode.SelectedIndex == 1;
-            string? selection = BotManager.Instance.Bots.FirstOrDefault(pair => pair.Value is HardcoreQuestBot &&
-                (pair.Value is HardcoreNeutralExperienceBot) == experience).Key;
+            var mode = (HardcoreMode)cmbHardcoreMode.SelectedIndex;
+            string? selection = BotManager.Instance.Bots.FirstOrDefault(pair => pair.Value is HardcoreQuestBot hardcore &&
+                hardcore.InitialMode == mode).Key;
             if (selection != null) cmbBotSelector.SelectedItem = selection;
         }
 
