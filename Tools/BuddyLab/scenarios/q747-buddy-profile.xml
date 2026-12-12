@@ -1,0 +1,45 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<HBProfile>
+  <Name>BuddyLab quest 747</Name>
+  <MinLevel>1</MinLevel>
+  <MaxLevel>81</MaxLevel>
+  <ContinentID>-1</ContinentID>
+  <Quest Id="747" Name="The Hunt Begins" HardcoreMap="1">
+    <Objective Type="CollectItem" ItemId="4739" CollectCount="7">
+      <CollectFrom>
+        <Mob Name="Plainstrider" Id="2955" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2983.85" Y="-286.65" Z="50.99" />
+        <Hotspot X="-2994.89" Y="-205.62" Z="56.83" />
+        <Hotspot X="-2859.2" Y="-176.42" Z="60.52" />
+        <Hotspot X="-2810.97" Y="-243.62" Z="55.71" />
+        <Hotspot X="-2951.82" Y="-350.5" Z="55.86" />
+        <Hotspot X="-2894.14" Y="-154.51" Z="69.76" />
+        <Hotspot X="-2852.77" Y="-355.05" Z="52.91" />
+        <Hotspot X="-3028.44" Y="-309.71" Z="46.02" />
+      </Hotspots>
+    </Objective>
+    <Objective Type="CollectItem" ItemId="4740" CollectCount="7">
+      <CollectFrom>
+        <Mob Name="Plainstrider" Id="2955" />
+      </CollectFrom>
+      <Hotspots>
+        <Hotspot X="-2983.85" Y="-286.65" Z="50.99" />
+        <Hotspot X="-2994.89" Y="-205.62" Z="56.83" />
+        <Hotspot X="-2859.2" Y="-176.42" Z="60.52" />
+        <Hotspot X="-2810.97" Y="-243.62" Z="55.71" />
+        <Hotspot X="-2951.82" Y="-350.5" Z="55.86" />
+        <Hotspot X="-2894.14" Y="-154.51" Z="69.76" />
+        <Hotspot X="-2852.77" Y="-355.05" Z="52.91" />
+        <Hotspot X="-3028.44" Y="-309.71" Z="46.02" />
+      </Hotspots>
+    </Objective>
+  </Quest>
+  <QuestOrder HardcoreCatalog="true">
+    <PickUp QuestId="747" QuestName="The Hunt Begins" GiverId="2980" GiverType="Npc" X="-2912.7" Y="-257.54" Z="53.0241" HardcoreMap="1" HardcoreZone="215" HardcoreTurnInMap="1" HardcoreTurnInZone="215" HardcoreRequiredLevel="1" HardcoreMinLevel="1" />
+    <Objective QuestId="747" QuestName="The Hunt Begins" Type="CollectItem" ItemId="4739" CollectCount="7" />
+    <Objective QuestId="747" QuestName="The Hunt Begins" Type="CollectItem" ItemId="4740" CollectCount="7" />
+    <TurnIn QuestId="747" QuestName="The Hunt Begins" TurnInId="2980" TurnInType="Npc" X="-2912.7" Y="-257.54" Z="53.0241" />
+  </QuestOrder>
+</HBProfile>
