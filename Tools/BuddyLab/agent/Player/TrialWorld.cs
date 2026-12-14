@@ -95,6 +95,7 @@ internal sealed partial class TrialWorld
     public double Distance {get;private set;}
 
     public TrialInventory? Inventory {get;}
+    public VillageWorld? Village {get;}
     // TrialWorld has one actor. Every spawned cache is initially unclaimed.
     public ulong[] FreeCaches()=>resources.Where(r=>r.Cache).Select(r=>r.Id).ToArray();
 
@@ -113,6 +114,11 @@ internal sealed partial class TrialWorld
         {
             Inventory=new(data);
             coins=Spec.Market?.StartCoins??0;
+            if(Spec.Village is { } profile)
+            {
+                Village=new(data);
+                coins=profile.Cases.Single(c=>c.Level==Spec.Level).Coins;
+            }
         }
         counts=new int[data.Goals.Length];
         paid=new(Spec.Prerequisites??[]);
@@ -190,10 +196,11 @@ internal sealed partial class TrialWorld
         var town=new CampFrame(Spec.Merchant && camp.Distance(pos)<60?[new(1,2,camp,Near(camp),true,false)]:[],
             junk?[new(7,8,0,0,1,15)]:[],coins,[],true,ClassReviewed:Spec.Level);
         Inventory?.Observe(pos,ui,ref bag,ref town);
+        Village?.Observe(pos,ui,ref bag,ref town);
         Tour?.Observe(pos,slots,water);
         return observations.Update(new(tick,now,pos,Stage.Absent,Stage.Absent,units,ui,Slots:slots,
             Level:Spec.Level,Hp:Percent(hp,Spec.Hp),Mana:Percent(mana,Spec.Mana),Combat:Fighting,Moving:destination!=null,
-            Casting:casting!=null,Dead:Dead,Map:Spec.Map,Zone:Tour?.Zone??Spec.Zone,Vitals:life,Journal:book,Sources:sources,
+            Casting:casting!=null || Village?.Casting==true,Dead:Dead,Map:Spec.Map,Zone:Tour?.Zone??Spec.Zone,Vitals:life,Journal:book,Sources:sources,
             Motion:movement,Completed:paid.Order().ToArray(),Bag:bag,Target:target,Last:receipt,Camp:town,Work:work,Resources:sites));
     }
 
@@ -256,6 +263,7 @@ internal sealed partial class TrialWorld
     public void Advance(double time,double dt)
     {
         now=time;
+        Village?.Advance(time,ref pos);
         while(due.TryPeek(out var nextSpawn,out double when) && when<=now)
         {
             due.Dequeue();

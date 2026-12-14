@@ -57,6 +57,8 @@ internal sealed class TrialTour
 
     public Spawn[] Caches {get;}
     public Point Start=>points[0];
+    public bool FinalLeg=>visited==points.Length-1;
+    public int NextEntry=>data.Spec.Tour!.Residents.ElementAtOrDefault(visited);
     public bool Complete=>(Ride==null || Ride.Arrived) && reached.Count==points.Length && confirmed==Caches.Length && pending==null;
     public TourStats Stats=>new(reached.Count,points.Length,confirmed,collected.ToArray(),items,low,high,
         reached.Order().Select(i=>zones[i]).Distinct().ToArray(),missing.Select(i=>i+1).ToArray(),
@@ -78,6 +80,10 @@ internal sealed class TrialTour
             var at=QuestCatalog.Known(spec.Map).Where(c=>c.Zone==zone && c.Start?.Entry==entry)
                 .Select(c=>(Point?)c.Start!.Pos).FirstOrDefault();
             var locations=map.Sources(entry).Where(s=>!s.Optional).ToArray();
+            // A return exercise can start beside the closest indexed member
+            // of a group, even when that entry is not a unique landmark.
+            if(spec.Village!=null && points.Count>0 && locations.Length>1)
+                at=locations.MinBy(x=>x.Pos.Distance(points[0])).Pos;
             if(at==null && locations.Length!=1) throw new InvalidDataException($"Missing unique landmark {entry}");
             points.Add(at??locations[0].Pos);
         }
@@ -93,7 +99,7 @@ internal sealed class TrialTour
         zones=input.Spec.Tour!.Zones??Enumerable.Repeat(input.Spec.Zone,points.Length).ToArray();
         if(input.Spec.Tour.Caches is not {Length:>0} entries)
         {
-            if((seed&1)!=0)
+            if((seed&1)!=0 && input.Spec.Village==null)
             {
                 points=points.Reverse().ToArray();
                 zones=zones.Reverse().ToArray();

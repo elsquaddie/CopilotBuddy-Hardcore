@@ -1,0 +1,21 @@
+{
+  "Map": 1, "Zone": 1638, "Inn": 6746, "Name": "Таверна Палы",
+  "Residents": [6746,3033,2798,3009,3013,3026,3028,3029,-160426],
+  "Teachers": {"3033":0,"2798":129,"3009":171,"3013":182,"3026":185,"3028":356},
+  "Primary": [182,171],
+  "Packs": [{"Slot":1,"Item":159,"Price":25,"Quantity":5},{"Slot":2,"Item":1179,"Price":125,"Quantity":5}],
+  "Pattern": {"Vendor":3029,"Item":6325,"Spell":7751,"Skill":185,"Required":1,"Rank":1,"Price":40,"Slot":1},
+  "TaughtDish": 6290,
+  "Dishes": [
+    {"Index":1,"Item":6888,"Available":3,"Owned":0,"Bonus":true,"Trains":true,"Materials":[6889]},
+    {"Index":2,"Item":6290,"Available":1,"Owned":0,"Bonus":false,"Trains":true,"Materials":[6291]}
+  ],
+  "Cases": [
+    {"Level":6,"Coins":1500,"Water":10,"Talents":0,"Last":3084,"Hearth":false},
+    {"Level":10,"Coins":5000,"Water":15,"Talents":1,"Hearth":true},
+    {"Level":16,"Coins":25000,"Water":5,"Talents":7,"Last":8363,"Hearth":true},
+    {"Level":20,"Coins":35000,"Water":0,"Talents":0,"Hearth":true},
+    {"Level":30,"Coins":85000,"Water":20,"Talents":21,"Hearth":true},
+    {"Level":8,"Coins":2310,"Water":10,"Talents":0,"Last":3084,"Hearth":false}
+  ]
+}

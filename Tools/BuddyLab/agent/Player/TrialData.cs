@@ -38,7 +38,7 @@ internal sealed record TrialSpec(string Name,int Map,int Zone,int Level,int Hp,i
     int[] Delivery,Ability[] Skills,int Hit,int Damage,int[]? Prerequisites=null,Dictionary<int,Choice[]>? Rewards=null,
     Point? Start=null,bool Attack=false,bool Restart=false,bool Block=false,bool DropCommand=false,
     int Water=20,int InitialMana=100,int BagSlots=14,bool Merchant=false,bool Patrol=false,TrialEncounter? Encounter=null,TourSpec? Tour=null,
-    MarketSpec? Market=null);
+    MarketSpec? Market=null,VillageProfile? Village=null);
 internal sealed class TrialData
 {
     public readonly TrialSpec Spec;

@@ -2,6 +2,7 @@ internal sealed partial class TrialWorld
 {
     public string Apply(Snapshot s,ActionPlan a)
     {
+        if(Village?.Casting==true && a.Op==Op.Wait) return "idle";
         receipt=null;
         if(a.Op is Op.Wait or Op.Done or Op.Stop) return "idle";
         // The client releases its movement request but does not hard-stop
@@ -56,6 +57,7 @@ internal sealed partial class TrialWorld
             ui.Pane is Pane.Gossip or Pane.Offer or Pane.Progress or Pane.Reward)
         {ui=new();providerId=0;return "close";}
         if(Fighting || s.Moving || s.Casting) return "held";
+        if(Village?.Dispatch(s,a,ref ui,ref coins,ref water,ref slots) is { } service) return service;
         if(Spec.Market!=null && a.Op is Op.VisitVendor or Op.Sell or Op.BuyBag or Op.EquipBag or Op.Equip)
             return Inventory!.Trade(s,a,ref ui,ref coins,ref slots);
         switch(a.Op)

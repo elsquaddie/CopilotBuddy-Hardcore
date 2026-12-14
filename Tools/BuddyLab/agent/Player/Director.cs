@@ -2,6 +2,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
 {
     internal TrialIntent? TrialIntent {get;init;}
     internal TrialEconomy? Economy {get;init;}
+    internal TrialGrowth? Growth {get;init;}
     public QuestAgenda Agenda {get;init;}=new();
 
     // The local simulator supplies a catalogue and a preloaded index. It runs the
@@ -61,7 +62,9 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
                 travel.Complete();
             }
             rejected=null;
-            discovery.Dispatched(s,r);
+            // TrialGrowth owns the timed transfer and verifies the actual inn.
+            // Do not start a second tracker based on minimum travel distance.
+            if(Growth==null || action.Op!=Op.Hearth) discovery.Dispatched(s,r);
             if(s.Returning && action.Op==Op.Hearth) homeAttempts++;
             camp.Dispatched(s,r);
             if(action.Op is Op.VisitTrainer or Op.VisitVendor or Op.VisitInn or Op.Gather or Op.Hearth) travel.Complete();
@@ -267,6 +270,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
                 if(s.Slots>1 && !Agenda.Deliver && !Discovery.NeedsBagSpace(s) && Treasure(s) is { } cache)
                     return cache;
             }
+            if(itinerary!=null && Growth!=null) return Growth.Plan(s,travel,camp,itinerary)??itinerary.Next(s,travel);
             if(itinerary!=null && Economy?.AtShop(s,travel,camp) is { } service) return service;
             return itinerary?.Next(s,travel)??Field(s);
         }

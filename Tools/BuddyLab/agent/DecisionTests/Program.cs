@@ -9,6 +9,21 @@ if(args is ["--economy-replay",..var stockLogs])
     return;
 }
 
+if(args is ["--growth-replay",..var growthLogs])
+{
+    GrowthReplay.Run(growthLogs);
+    return;
+}
+
+if(args is ["--growth"])
+{
+    StudyPlanTests.Run();
+    HomeChoiceTests.Run();
+    GrowthTests.Run();
+    Console.WriteLine("D4 study, home and service checks passed");
+    return;
+}
+
 if(args is ["--economy"])
 {
     EconomyTests.Run();
