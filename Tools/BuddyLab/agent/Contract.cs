@@ -12,7 +12,8 @@ internal enum Op
     VisitVendor, VisitTrainer, ChooseService, Sell, Learn, LeaveService, Gather, VisitInn, ConfirmHome, BuyRecipe, StudyRecipe, InspectBook, Stomp, Escape, StockWater, OpenKitchen, Cook, CloseKitchen, EatBuff, BuyBag, EquipBag, Kite
 }
 
-internal sealed record Ability(int Base,int Rank,int Cost,int CastMs,float Range,bool Ready=true)
+internal sealed record Ability(int Base,int Rank,int Cost,int CastMs,float Range,bool Ready=true,
+    string? RankLabel=null,int? RequiredForm=null,int? CooldownMs=null,double? CooldownAt=null)
 {
     // Leave a small margin when starting a fight. In defense use the actual range.
     public float Reach(bool opening)=>Math.Max(0,Range-(opening?.5f:0));
@@ -253,7 +254,8 @@ internal sealed record Snapshot(
     Vision? View=null,float Facing=0,bool Blocked=false,Source[]? Sources=null,
     JournalEntry[]? Journal=null,int[]? Completed=null,Minimap? Radar=null,
     Supplies? Bag=null,ulong Target=0,Receipt? Last=null,CampFrame? Camp=null,
-    QuestPart[]? Work=null,Resource[]? Resources=null,bool Returning=false,bool Guarding=false,int GroupMask=5)
+    QuestPart[]? Work=null,Resource[]? Resources=null,bool Returning=false,bool Guarding=false,int GroupMask=5,
+    int? Form=null,SpellSignal[]? Signals=null)
 {
     [JsonIgnore] public IReadOnlyDictionary<ulong,Point>? ForecastPositions {get;init;}
     public Point Ahead(Actor u)=>ForecastPositions?.GetValueOrDefault(u.Id,u.Pos)??u.Pos;
@@ -361,10 +363,11 @@ internal sealed record Forecast(double Seconds,int DamagePct,int Mana,int Reserv
 internal sealed record ActionPlan(Op Op, string Reason, int Quest=0, ulong Id=0, Point? Point=null,
     int Spell=0,int Reward=0,int Item=0,Junk? Sale=null,Lesson? Training=null,Recipe? Book=null,WaterPack? Pack=null,BagState? Pouch=null,Point? JumpExit=null,Forecast? Forecast=null);
 // Dispatch and world effects are separate. A receipt reports only what the adapter did.
-internal sealed record Receipt(long Seq,ActionPlan Command,string Effect,double At)
+internal sealed record Receipt(long Seq,ActionPlan Command,string Effect,double At,double? AgeMs=null)
 {
     [JsonIgnore] public bool Issued=>Command.Op switch
     {
+        Op.Halt=>Effect=="halt",Op.CancelCast=>Effect=="cancel",
         Op.Interact=>Effect is "provider" or "interact",
         Op.SelectOffer=>Effect=="offer",Op.SelectTurnIn=>Effect=="turn-in",
         Op.Accept=>Effect=="accept",Op.Continue=>Effect=="continue",Op.Claim=>Effect=="claim",

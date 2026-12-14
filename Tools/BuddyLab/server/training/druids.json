@@ -1,0 +1,7 @@
+[
+  {"level":10, "build":"balance", "spawn":25294, "zone":215, "role":"caster", "points":[[762,1]]},
+  {"level":15, "build":"bear", "spawn":18659, "zone":17, "role":"bear", "points":[[796,5],[794,1]]},
+  {"level":20, "build":"cat", "spawn":15011, "zone":17, "role":"cat", "points":[[796,5],[805,2],[799,3],[807,1]]},
+  {"level":25, "build":"restoration", "spawn":15178, "zone":17, "role":"caster", "points":[[821,2],[823,3],[824,5],[829,3],[827,1],[822,1],[830,1]]},
+  {"level":30, "build":"feral-hybrid", "spawn":21652, "zone":400, "role":"cat", "points":[[796,5],[805,2],[799,3],[807,2],[798,3],[1162,1],[822,5]]}
+]

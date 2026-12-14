@@ -12,10 +12,13 @@ import sys
 
 root = Path('/opt/buddylab/playerbots')
 work = root / 'build'
-hardcore = sys.argv[1:] == ['--hardcore']
+training = sys.argv[1:] == ['--training']
+hardcore = training or sys.argv[1:] == ['--hardcore']
 if sys.argv[1:] and not hardcore:
-    raise SystemExit('Expected --hardcore or no arguments')
+    raise SystemExit('Expected --training, --hardcore or no arguments')
 overlay = root / 'runtime' / ('hardcore-build' if hardcore else 'leveling-bin')
+if training:
+    overlay = root / 'runtime/training-build'
 source = root / 'source/modules/mod-playerbots/src/Bot/RandomPlayerbotMgr.cpp'
 overlay.mkdir(exist_ok=True)
 overlay.chmod(0o755)
@@ -32,6 +35,9 @@ changed = original[:start] + block[:block.index(marker)] + '    // BuddyLab keep
 from hardcore_patch import sources, write_if_changed
 module = source.parents[1]
 units = list(sources(module, overlay, changed)) if hardcore else [(source, changed)]
+if training:
+    from training_build import specialize
+    units = specialize(units, module, overlay)
 graph = (work / 'build.ninja').read_text()
 replacements = {
     'modules/libmodules.a': str(overlay / 'libmodules.a'),

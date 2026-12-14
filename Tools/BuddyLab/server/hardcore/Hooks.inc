@@ -36,10 +36,16 @@
             BuddyHardcore::Record(player, "created", item->GetEntry(), 0, count);
     }
 
-    void OnPlayerLootItem(Player* player, Item* item, uint32 count, ObjectGuid) override
+    void OnPlayerLootItem(Player* player, Item* item, uint32 count, ObjectGuid source) override
     {
         if (item && count && BuddyHardcore::Find(player))
-            BuddyHardcore::Record(player, "loot", item->GetEntry(), 0, count);
+        {
+            BuddyHardcore::Record(player, "loot", item->GetEntry(), source.GetEntry(), count);
+            if (source.IsGameObject())
+                BuddyHardcore::Record(player, "loot_object_item", source.GetEntry(), item->GetEntry(), count);
+            else if (source.IsCreature())
+                BuddyHardcore::Record(player, "loot_creature_item", source.GetEntry(), item->GetEntry(), count);
+        }
     }
 
     void OnPlayerQuestAccept(Player* player, Quest const* quest) override

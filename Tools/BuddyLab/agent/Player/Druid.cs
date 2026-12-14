@@ -23,7 +23,7 @@ internal sealed class Druid
                 if(receipt.Command.Forecast is { } plan){forecast=plan;forecastFor=receipt.Command.Id;opened=receipt.At;}
                 denied=0;
             }
-            else if(receipt.Effect is "held" or "out-of-range" or "range" or "cooldown")
+            else if(receipt.Effect is "held" or "out-of-range" or "range" or "cooldown" or "cast-rejected" or "no_los")
             {
                 denied=deniedSpell==spell?denied+1:1;
                 deniedSpell=spell;

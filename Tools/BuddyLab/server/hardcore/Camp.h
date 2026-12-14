@@ -40,21 +40,26 @@ inline bool Relevant(Player* p, Trainer::Spell const& lesson)
     return false;
 }
 
-inline uint32 AvailableLesson(Player* p, Creature* npc)
+inline uint32 TrainerLesson(Player* p, uint32 entry, bool affordableOnly)
 {
-    if (!npc->HasNpcFlag(UNIT_NPC_FLAG_TRAINER) || !npc->IsFriendlyTo(p))
-        return 0;
-    auto* trainer = sObjectMgr->GetTrainer(npc->GetEntry());
+    auto* trainer = sObjectMgr->GetTrainer(entry);
     if (!trainer || !trainer->IsTrainerValidForPlayer(p))
         return 0;
     bool job = trainer->GetTrainerType() == Trainer::Type::Tradeskill;
     if (!job && trainer->GetTrainerType() != Trainer::Type::Class)
         return 0;
     for (auto const& lesson : trainer->GetSpells())
-        if (lesson.MoneyCost <= p->GetMoney() && (!job || Relevant(p, lesson))
+        if ((!affordableOnly || lesson.MoneyCost <= p->GetMoney()) && (!job || Relevant(p, lesson))
             && p->IsSpellFitByClassAndRace(lesson.SpellId) && trainer->CanTeachSpell(p, &lesson))
             return lesson.SpellId;
     return 0;
+}
+
+inline uint32 AvailableLesson(Player* p, Creature* npc)
+{
+    if (!npc->HasNpcFlag(UNIT_NPC_FLAG_TRAINER) || !npc->IsFriendlyTo(p))
+        return 0;
+    return TrainerLesson(p, npc->GetEntry(), true);
 }
 
 inline bool Teach(Player* p, Creature* npc, uint32 id)

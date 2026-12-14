@@ -13,7 +13,19 @@ struct Danger
     float damagePerSecond;
     float pressure;
     float finishTime;
+    bool outmatched = false;
 };
+
+inline bool Outmatched(int delta, bool elite)
+{
+    return delta >= 3 || (elite && delta >= -1);
+}
+
+inline bool SafeFinish(float health, float damagePerSecond, float finishTime)
+{
+    return finishTime <= 1.8f && health >= 35.f
+        && health > (finishTime + 3.f) * std::max(.1f, damagePerSecond);
+}
 
 inline bool NeedEscape(Danger d)
 {
@@ -22,10 +34,20 @@ inline bool NeedEscape(Danger d)
     float remaining = d.health / std::max(.1f, d.damagePerSecond);
     if (d.attackers >= 3)
         return true;
-    if (d.finishTime <= 1.8f && remaining > d.finishTime + 3.f && d.health >= 35.f)
+    if (SafeFinish(d.health, d.damagePerSecond, d.finishTime))
         return false;
+    // A full-health start gives no evidence of low incoming DPS. Leave
+    // before the first heavy hit unless a safe finish was actually measured.
+    if (d.outmatched && d.finishTime + 4.f > std::min(9.f, remaining))
+        return true;
     if (d.attackers == 2)
         return d.pressure >= 1.35f || d.health < 88.f || remaining < 14.f;
+    // Allow enough time to break pursuit against a stronger opponent.
+    // Keep fighting when measured damage shows we can finish comfortably.
+    if (d.pressure >= 1.1f && d.health <= 84.f && d.finishTime + 4.f > std::min(18.f, remaining))
+        return true;
+    if (d.health <= 75.f && remaining < 19.f && d.finishTime + 4.f > remaining)
+        return true;
     return (d.health <= 40.f && d.pressure >= .75f)
         || (d.health <= 70.f && remaining < 9.f && d.finishTime + 2.f > remaining);
 }

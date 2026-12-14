@@ -15,7 +15,7 @@ namespace BuddyHardcore
 {
 constexpr char Root[] = "/opt/buddylab/playerbots/runtime/core/hardcore/";
 constexpr unsigned Goal = 30;
-constexpr size_t Size = 5;
+constexpr size_t Size = 10;
 
 inline std::string Retired(uint32 id)
 {

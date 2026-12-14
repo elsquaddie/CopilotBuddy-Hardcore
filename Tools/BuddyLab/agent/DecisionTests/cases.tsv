@@ -1,0 +1,17 @@
+# age_ms same connected stopped blocked visible sent accepted confirmed failure gate result
+250 1 1 0 0 1 1 1 1 0 ready confirmed
+251 1 1 0 0 1 0 0 0 0 stale stale
+-1 1 1 0 0 1 0 0 0 0 stale stale
+0 0 1 0 0 1 0 0 0 0 stale stale
+15 1 0 0 0 1 0 0 0 0 disconnected disconnected
+15 1 0 1 0 1 0 0 0 0 stopped stopped
+22 1 1 0 1 1 0 0 0 0 obstacle obstacle
+22 1 1 0 0 0 0 0 0 0 no_los no_los
+22 1 1 0 0 1 0 0 0 0 ready dropped
+22 1 1 0 0 1 1 0 0 0 ready rejected
+22 1 1 0 0 1 1 1 0 0 ready pending
+22 1 1 0 0 1 1 1 0 1 ready immune
+22 1 1 0 0 1 1 1 0 2 ready resisted
+22 1 1 0 0 1 1 1 0 3 ready interrupted
+22 1 1 0 0 1 1 1 0 4 ready obstacle
+22 1 1 0 0 1 1 1 0 5 ready no_los

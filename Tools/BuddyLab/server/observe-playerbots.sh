@@ -24,6 +24,15 @@ SELECT JSON_OBJECT(
         'skills', (SELECT JSON_OBJECTAGG(CAST(s.skill AS CHAR), JSON_ARRAY(s.value, s.max))
           FROM acore_characters.character_skills s WHERE s.guid=c.guid
           AND s.skill IN (129,164,165,171,182,185,186,197,202,333,356,393,755,773)),
+        'freeNormal', 16 + (SELECT COALESCE(SUM(t.ContainerSlots),0)
+          FROM acore_characters.character_inventory b JOIN acore_characters.item_instance i ON b.item=i.guid
+          JOIN acore_world.item_template t ON i.itemEntry=t.entry WHERE b.guid=c.guid AND b.bag=0
+          AND b.slot BETWEEN 19 AND 22 AND t.class=1 AND t.subclass=0)
+          - (SELECT COUNT(*) FROM acore_characters.character_inventory s
+          WHERE s.guid=c.guid AND ((s.bag=0 AND s.slot BETWEEN 23 AND 38)
+          OR s.bag IN (SELECT b.item FROM acore_characters.character_inventory b
+          JOIN acore_characters.item_instance i ON b.item=i.guid JOIN acore_world.item_template t ON i.itemEntry=t.entry
+          WHERE b.guid=c.guid AND b.bag=0 AND b.slot BETWEEN 19 AND 22 AND t.class=1 AND t.subclass=0))),
         'activeQuests', (SELECT COUNT(*) FROM acore_characters.character_queststatus s WHERE s.guid=c.guid),
         'ready', (SELECT COUNT(*) FROM acore_characters.character_queststatus s WHERE s.guid=c.guid AND s.status=1),
         'rewarded', (SELECT COUNT(*) FROM acore_characters.character_queststatus_rewarded r WHERE r.guid=c.guid),

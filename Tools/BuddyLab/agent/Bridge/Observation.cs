@@ -37,6 +37,21 @@ internal sealed class Observation
     }
     private readonly Dictionary<int,WoWSpell> known=[];
     private Ability[] skills=[];
+    private static readonly int[] SpellKeys=[5176,5185,8921,774,467,339,1126,8936,20549];
+    private readonly Dictionary<int,int> cooldowns=[];
+    private double sampled;
+    private void ReadCooldowns(string? values,double time)
+    {
+        sampled=time;
+        cooldowns.Clear();
+        var parts=values?.Split(',');
+        if(parts?.Length==SpellKeys.Length)
+            for(int i=0;i<parts.Length;i++)
+                if(int.TryParse(parts[i],out int ms) && ms>=0) cooldowns.Add(SpellKeys[i],ms);
+        skills=skills.Select(WithCooldown).ToArray();
+    }
+    private Ability WithCooldown(Ability k)=>cooldowns.TryGetValue(k.Base,out int ms)
+        ?k with {CooldownMs=ms,CooldownAt=sampled}:k with {CooldownMs=null,CooldownAt=null};
     private Objective[] objectives=[];
     private QuestPart[] work=[];
     private Resource[] resources=[];
@@ -78,9 +93,25 @@ internal sealed class Observation
     // a sequence number from the adapter alone cannot prove that the game is advancing.
     // This client SDK measures scripts in characters but transmits UTF-8 bytes.
     // Escape non-ASCII literals to keep both lengths identical on localized clients.
-    private static readonly string ReadUi=string.Concat(System.Text.Encoding.UTF8.GetBytes(Query.Replace("#waterCount#",WaterPack.CountLua))
+    private static readonly string ReadUi=string.Concat(System.Text.Encoding.UTF8.GetBytes(BindSpells(Query).Replace("#waterCount#",WaterPack.CountLua))
         .Select(b=>b<128?((char)b).ToString():"\\"+b.ToString("D3",CultureInfo.InvariantCulture)));
+    private static string BindSpells(string body)=>body.Replace("#spells#",string.Join(",",SpellKeys));
     private const string InterfaceState="""
+        local function spellClocks()
+            local values={}
+            for _,key in ipairs({#spells#}) do
+                local name=GetSpellInfo(key)
+                local ms=-1
+                if name then
+                    local start,duration,enabled=GetSpellCooldown(name)
+                    if start and duration and enabled==1 then
+                        ms=math.max(0,math.ceil((start+duration-GetTime())*1000))
+                    end
+                end
+                table.insert(values,ms)
+            end
+            return table.concat(values,',')
+        end
         local pane=0
         if LootFrame and LootFrame:IsVisible() then pane=1
         elseif QuestFrame and QuestFrame:IsVisible() then
@@ -127,7 +158,7 @@ internal sealed class Observation
         local ss,sd,se=GetSpellCooldown(20549)
         local stomp=ss and sd and se==1 and (ss==0 or ss+sd<=GetTime())
         local water=#waterCount#
-        table.insert(fields,table.concat({GetBindLocation() or '',GetSubZoneText() or '',bindPrompt and 1 or 0,stomp and 1 or 0,water,UnitFactionGroup('player')=='Alliance' and 3 or 5},'~'))
+        table.insert(fields,table.concat({GetBindLocation() or '',GetSubZoneText() or '',bindPrompt and 1 or 0,stomp and 1 or 0,water,UnitFactionGroup('player')=='Alliance' and 3 or 5,spellClocks()},'~'))
         local drinking,eating=0,0
         for i=1,40 do
             local name,_,_,_,_,_,_,_,_,_,id=UnitBuff("player",i)
@@ -186,11 +217,11 @@ internal sealed class Observation
     // crafting and quest-log rescan. Refresh the full snapshot on the first peaceful pulse.
     private readonly PatrolModel patrols=new();
     private bool previousCombat;
-    private const string CombatQuery=InterfaceState+"\n"+"""
+    private static readonly string CombatQuery=BindSpells(InterfaceState+"\n"+"""
         local ss,sd,se=GetSpellCooldown(20549)
         local ready=ss and sd and se==1 and (ss==0 or ss+sd<=GetTime())
-        return table.concat({math.floor(GetTime()*1000)%100000000,pane,locked,bindPrompt and 1 or 0,ready and 1 or 0},'|')
-        """;
+        return table.concat({math.floor(GetTime()*1000)%100000000,pane,locked,bindPrompt and 1 or 0,ready and 1 or 0,spellClocks()},'|')
+        """);
 
     private void PulseClock(string token,double time)
     {
@@ -203,10 +234,11 @@ internal sealed class Observation
     {
         if(ui.Pane!=Pane.None || supplies==null || supplies.BindPrompt) return false;
         var f=Lua.GetReturnVal<string>(CombatQuery,0)?.Split('|');
-        if(f is not {Length:5} || f[1]!="0") return false;
+        if(f is not {Length:6} || f[1]!="0") return false;
         PulseClock(f[0],time);
         blocked=f[2]!="0" || f[3]!="0";
         stompReady=f[4]=="1";
+        ReadCooldowns(f[5],time);
         nextSample=time+.18;
         return true;
     }
@@ -224,6 +256,7 @@ internal sealed class Observation
         var bind=fields[10].Split('~');
         bool prompt=bind.ElementAtOrDefault(2)=="1";
         stompReady=bind.ElementAtOrDefault(3)=="1";
+        ReadCooldowns(bind.ElementAtOrDefault(6),time);
         groupMask=bind.ElementAtOrDefault(5)=="3"?3:5;
         int water=bind.Length>=5 && int.TryParse(bind[4],out var count)?count:-1;
         blocked=fields[2]!="0" || prompt && !Services.Binding(time);
@@ -392,7 +425,7 @@ internal sealed class Observation
         if(time<nextSkills) return;
         var book=me.KnownSpells;
         known.Clear();
-        foreach(int key in new[]{5176,5185,8921,774,467,339,1126,8936,20549})
+        foreach(int key in SpellKeys)
         {
             var name=WoWSpell.FromId(key)?.Name;
             var spell=book.Where(s=>s.Id==key || !string.IsNullOrEmpty(name) && s.Name==name)
@@ -400,7 +433,8 @@ internal sealed class Observation
             if(spell!=null) known[key]=spell;
         }
         skills=known.Select(pair=>new Ability(pair.Key,pair.Value.Id,Math.Max(0,pair.Value.PowerCost),
-            (int)pair.Value.CastTime,pair.Value.MaxRange)).ToArray();
+            (int)pair.Value.CastTime,pair.Value.MaxRange,RankLabel:pair.Value.Rank is {Length:>0} rank?rank:null,
+            RequiredForm:pair.Key==20549?null:0)).Select(WithCooldown).ToArray();
         nextSkills=time+8;
     }
 
@@ -461,6 +495,6 @@ internal sealed class Observation
             combat,me.IsMoving,me.IsCasting,known.ContainsKey(5185),
             me.Dead || me.IsGhost,(int)me.MapId,(int)me.ZoneId,Rite:phases[757],Belts:belts,
             Chief:phases[3376],Heads:heads,Vitals:life,Objectives:objectives,Facing:me.Rotation,Blocked:blocked,
-            Sources:sources,Journal:journal,Completed:rewards.ToArray(),Radar:radar,Bag:supplies,Target:me.CurrentTargetGuid,Camp:camp,Work:work,Resources:resources,GroupMask:groupMask));
+            Sources:sources,Journal:journal,Completed:rewards.ToArray(),Radar:radar,Bag:supplies,Target:me.CurrentTargetGuid,Camp:camp,Work:work,Resources:resources,GroupMask:groupMask,Form:(int)me.Shapeshift));
     }
 }

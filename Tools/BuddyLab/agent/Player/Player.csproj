@@ -12,12 +12,13 @@
     <RecastDir>../../repositories\navigation\ikpil--DotRecast\src\DotRecast.Detour\bin\Release\net10.0</RecastDir>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="DecisionTests" />
     <Reference Include="Microsoft.Windows.SDK.NET" HintPath="$(WindowsRef)/Microsoft.Windows.SDK.NET.dll"/>
     <Reference Include="WinRT.Runtime" HintPath="$(WindowsRef)/WinRT.Runtime.dll"/>
     <SupportedPlatform Include="windows"/>
     <Reference Include="DotRecast.Core" HintPath="$(RecastDir)/DotRecast.Core.dll" />
     <Reference Include="DotRecast.Detour" HintPath="$(RecastDir)/DotRecast.Detour.dll" />
     <EmbeddedResource Include="../FieldWorld.json" LogicalName="BuddyLab.FieldWorld" />
-    <Compile Include="../Contract.cs;../PatrolModel.cs;../../experiments/TrailCoach/Point.cs;../../experiments/TrailCoach/Terrain.cs;../../experiments/NavigationProbe/MmapV6.cs" />
+    <Compile Include="../Contract.cs;../DecisionV2.cs;../EffectLedger.cs;../PatrolModel.cs;../../experiments/TrailCoach/Point.cs;../../experiments/TrailCoach/Terrain.cs;../../experiments/NavigationProbe/MmapV6.cs" />
   </ItemGroup>
 </Project>

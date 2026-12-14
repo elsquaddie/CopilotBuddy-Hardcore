@@ -22,8 +22,12 @@ if [[ ( $profile == leveling || $profile == hardcore ) && $variant == playerbots
         'Playerbots.MinRandomBotRandomizeTime=2592000' 'Playerbots.MaxRandomBotRandomizeTime=2592000'
     )
     if [[ $profile == hardcore ]]; then
+        campaign_slots=$(sed -nE 's/^constexpr size_t Size = ([0-9]+);$/\1/p' "$(dirname "$0")/hardcore/Hardcore.h")
+        [[ $campaign_slots =~ ^[1-9][0-9]*$ ]]
+        botsettings+=("Playerbots.MinRandomBots=$campaign_slots" "Playerbots.MaxRandomBots=$campaign_slots")
         # Lab calibration, separate from the external game and baseline realm.
-        worldsettings+=('MapUpdate.Threads=2')
+        # One map worker per potential starting continent on the accelerated lab.
+        worldsettings+=('MapUpdate.Threads=3')
         for kind in Normal Elite.Elite Elite.RARE Elite.RAREELITE Elite.WORLDBOSS; do
             worldsettings+=("Rate.Creature.$kind.Damage=1.5" "Rate.Creature.$kind.SpellDamage=1.5")
         done
@@ -249,6 +253,12 @@ if [[ $variant == playerbots ]]; then
                     chown "$user:$user" "$index.next"
                     mv -T "$index.next" "$index"
                 fi
+                index="$run/core/hardcore/quest-sources.tsv"
+                sql -BN acore_world < "$(dirname "$0")/quest-catalog.sql" |
+                    python3 -B "$(dirname "$0")/quest-catalog.py" "$assets" > "$index.next"
+                [[ -s "$index.next" ]]
+                chown "$user:$user" "$index.next"
+                mv -T "$index.next" "$index"
             elif [[ ! -x $worldbin ]]; then
                 python3 -B "$(dirname "$0")/build-leveling.py"
             fi
