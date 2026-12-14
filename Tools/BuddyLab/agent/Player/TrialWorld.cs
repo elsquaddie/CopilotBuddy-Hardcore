@@ -48,7 +48,7 @@ internal sealed partial class TrialWorld
     }
 
     private readonly TrialData data;
-    private TrialSpec Spec=>data.Spec;
+    private TrialSpec Spec=>Journey?.Profile??data.Spec;
     private readonly Random random;
     private readonly Pathfinder physics;
     private readonly List<Unit> enemies=[];
@@ -190,17 +190,18 @@ internal sealed partial class TrialWorld
             Stunned=now<u.StunnedUntil,Hp=Percent(u.State.Health,u.Full)
         }).ToArray();
         var sites=resources.Where(r=>r.Pos.Distance(pos)<(r.Cache?45:85)).Select(r=>r with {Reach=Near(r.Pos)}).ToArray();
-        var bag=new Supplies(false,"",water>0?159:0,now<drinkUntil,null,0,117,now<foodUntil,Water:water);
+        var bag=new Supplies(false,"",water>0?159:0,now<drinkUntil,null,0,Journey==null?117:0,now<foodUntil,Water:water);
         var life=new Vital((int)mana,Spec.Mana,Spec.Skills,now<gcd,now<hotUntil,thorns,
             casting?.spell.Rank??0,false,Mark:mark,MaxHealth:Spec.Hp,StompReady:now>=stompUntil);
         var town=new CampFrame(Spec.Merchant && camp.Distance(pos)<60?[new(1,2,camp,Near(camp),true,false)]:[],
             junk?[new(7,8,0,0,1,15)]:[],coins,[],true,ClassReviewed:Spec.Level);
-        Inventory?.Observe(pos,ui,ref bag,ref town);
+        if(Journey==null) Inventory?.Observe(pos,ui,ref bag,ref town);
+        else Journey.Observe(pos,ui,Inventory!,ref town);
         Village?.Observe(pos,ui,ref bag,ref town);
         Tour?.Observe(pos,slots,water);
         return observations.Update(new(tick,now,pos,Stage.Absent,Stage.Absent,units,ui,Slots:slots,
             Level:Spec.Level,Hp:Percent(hp,Spec.Hp),Mana:Percent(mana,Spec.Mana),Combat:Fighting,Moving:destination!=null,
-            Casting:casting!=null || Village?.Casting==true,Dead:Dead,Map:Spec.Map,Zone:Tour?.Zone??Spec.Zone,Vitals:life,Journal:book,Sources:sources,
+            Casting:casting!=null || Village?.Casting==true,Dead:Dead,Map:Spec.Map,Zone:Journey?.Plan.Zone??Tour?.Zone??Spec.Zone,Vitals:life,Journal:book,Sources:sources,
             Motion:movement,Completed:paid.Order().ToArray(),Bag:bag,Target:target,Last:receipt,Camp:town,Work:work,Resources:sites));
     }
 
@@ -221,7 +222,17 @@ internal sealed partial class TrialWorld
     {
         if(u.State.Dead) return;
         int left=Math.Max(0,u.State.Health-damage);
-        if(left==0){Credit(u.State.Entry,false);Kills++;ScheduleRespawn(u.State.Id);}
+        if(left==0)
+        {
+            if(Journey!=null && hp>0)
+            {
+                if(!origins.ContainsKey(u.State.Id)) throw new InvalidDataException("Kill without spawn");
+                Journey.Kill(u.State,pos,(int)Math.Ceiling(hp),coins);
+            }
+            Credit(u.State.Entry,false);
+            Kills++;
+            ScheduleRespawn(u.State.Id);
+        }
         if(!u.State.Attacker) u.NextHit=now+u.Swing;
         if(damage>0) u.RootUntil=0;
         u.State=u.State with {Health=left,Dead=left==0,Attacker=left>0,OwnLoot=left==0};
@@ -238,7 +249,7 @@ internal sealed partial class TrialWorld
             case 5185: hp=Math.Min(Spec.Hp,hp+Spec.Hp*.48);break;
             case 339 when u!=null: u.RootUntil=now+7;break;
             case 8921 when u!=null: Strike(u,Spec.Hit);u.State=u.State with {Dotted=true};break;
-            case 5176 when u!=null: Strike(u,Spec.Hit+random.Next(-2,3));break;
+            case 5176 when u!=null: Strike(u,Journey==null?Spec.Hit+random.Next(-2,3):CampaignStats.Hit(Spec.Level,spell.Rank,random));break;
         }
     }
 
@@ -275,6 +286,7 @@ internal sealed partial class TrialWorld
         {
             rewards.Dequeue();
             paid.Add(reward.quest);
+            Journey?.Reward(reward.quest,pos,(int)Math.Ceiling(hp),ref coins);
         }
         if(Tour?.Ride is {Active:true} ride)
         {
@@ -346,7 +358,7 @@ internal sealed partial class TrialWorld
             if(d<=4.5 && now>=unit.NextHit)
             {
                 unit.NextHit=now+unit.Swing;
-                hp-=Spec.Damage+Math.Max(0,mob.Level-Spec.Level);
+                hp-=Journey==null?Spec.Damage+Math.Max(0,mob.Level-Spec.Level):CampaignStats.Damage(mob.Entry,mob.Level);
                 HitsTaken++;
                 if(thorns) Strike(unit,3);
             }

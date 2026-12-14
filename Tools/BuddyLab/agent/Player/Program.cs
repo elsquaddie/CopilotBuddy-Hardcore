@@ -8,6 +8,7 @@ Console.OutputEncoding=new UTF8Encoding(false);
 Console.InputEncoding=new UTF8Encoding(false);
 try
 {
+    if(args is ["campaign",..]) return Campaign.Run(args[1..]);
     if(args is ["expedition",..]) return Expedition.Run(args[1..]);
     if(args is ["recheck",var report]) return Expedition.Recheck(report);
     if(args is ["lifts",var file]) return LiftTrials.Run(file);

@@ -2,6 +2,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
 {
     internal TrialIntent? TrialIntent {get;init;}
     internal TrialEconomy? Economy {get;init;}
+    internal CampaignPlan? Campaign {get;init;}
     internal TrialGrowth? Growth {get;init;}
     public QuestAgenda Agenda {get;init;}=new();
 
@@ -272,6 +273,8 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
             }
             if(itinerary!=null && Growth!=null) return Growth.Plan(s,travel,camp,itinerary)??itinerary.Next(s,travel);
             if(itinerary!=null && Economy?.AtShop(s,travel,camp) is { } service) return service;
+            if(Campaign is {Active:true} && Agenda.Primary==0)
+                return Campaign.Next(s,travel,mob=>Engage(s,mob,[]));
             return itinerary?.Next(s,travel)??Field(s);
         }
         if(s.Mana<12) return Hold(s,"восстановление");
@@ -577,6 +580,51 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         travel.Interrupt();
         return new(s.Moving?Op.Halt:Op.Wait,reason,quest);
     }
+    private ActionPlan Engage(Snapshot s,Actor near,int[] unfinished)
+    {
+        if(s.Work!=null && s.SpareMeal)
+            return readiness.Break(s,travel,true)??Hold(s,"жду безопасной возможности поесть");
+        travel.Interrupt();
+        if(s.Moving) return new(Op.Halt,"остановка перед применением");
+        if(s.Work!=null && s.MissingBuff) return Hold(s,"перед боем проверяю защитные эффекты");
+        if(s.Work!=null && druid.Loading) return Hold(s,"проверяю поверхность для отхода");
+        pulls.TryAdd(near.Id,s.Time);
+        if(s.Time-pulls[near.Id]>5)
+        {
+            travel.Defer("hunt"+near.Id,s.Time+20);
+            pulls.Remove(near.Id);
+            return new(Op.Wait,"нет контакта, меняю цель");
+        }
+        var cmd=druid.Fight(s,near,false);
+        if(s.Work!=null) cmd=cmd with {Quest=IntentPlanner.For(near,s,unfinished)};
+        if(cmd.Op==Op.Cast)
+        {
+            if(s.Work!=null)
+            {
+                var forecast=BattleForecast.Estimate(s,near,Memory);
+                var problem=BattleForecast.Refuse(s,near,forecast);
+                if(problem==null)
+                {
+                    forecast=forecast with {Exit=druid.Prepare(s,near,strategy)};
+                    if(forecast.Exit==null) problem="нет проверенного пути отхода";
+                    else if(!forecast.Fits(s,near)) problem="нужно подготовиться к бою";
+                }
+                if(problem!=null)
+                {
+                    travel.Defer("hunt"+near.Id,s.Time+45);
+                    pulls.Remove(near.Id);
+                    pull=0;
+                    return new(Op.Wait,problem,cmd.Quest,near.Id,Forecast:forecast);
+                }
+                cmd=cmd with {Forecast=forecast};
+            }
+            TrialIntent?.Bind(s,cmd.Quest,near.Entry,false);
+            if(pull==0){pull=near.Id;pullExpires=s.Time+6;}
+            nextContact=s.Time+.15;
+        }
+        return cmd;
+    }
+
     private ActionPlan Hunt(Snapshot s,int[] unfinished)
     {
         var targets=strategy.Targets(s,unfinished,travel);
@@ -607,50 +655,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         var near=targets.FirstOrDefault(u=>(s.Work==null || pull!=0 || preferred==null || u.Level<=s.Level || u.Level<=preferred.Level) &&(pull==0 || pull==u.Id) && (locked==null || u.Id==locked.Id) &&
             u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange);
         if(pull!=0 && near==null) return Hold(s,"жду уже выбранную цель после потери видимости");
-        if(near!=null)
-        {
-            if(s.Work!=null && s.SpareMeal)
-                return readiness.Break(s,travel,true)??Hold(s,"жду безопасной возможности поесть");
-            travel.Interrupt();
-            if(s.Moving) return new(Op.Halt,"остановка перед применением");
-            if(s.Work!=null && s.MissingBuff) return Hold(s,"перед боем проверяю защитные эффекты");
-            if(s.Work!=null && druid.Loading) return Hold(s,"проверяю поверхность для отхода");
-            pulls.TryAdd(near.Id,s.Time);
-            if(s.Time-pulls[near.Id]>5)
-            {
-                travel.Defer("hunt"+near.Id,s.Time+20);
-                pulls.Remove(near.Id);
-                return new(Op.Wait,"нет контакта, меняю цель");
-            }
-            var cmd=druid.Fight(s,near,false);
-            if(s.Work!=null) cmd=cmd with {Quest=IntentPlanner.For(near,s,unfinished)};
-            if(cmd.Op==Op.Cast)
-            {
-                if(s.Work!=null)
-                {
-                    var forecast=BattleForecast.Estimate(s,near,Memory);
-                    var problem=BattleForecast.Refuse(s,near,forecast);
-                    if(problem==null)
-                    {
-                        forecast=forecast with {Exit=druid.Prepare(s,near,strategy)};
-                        if(forecast.Exit==null) problem="нет проверенного пути отхода";
-                        else if(!forecast.Fits(s,near)) problem="нужно подготовиться к бою";
-                    }
-                    if(problem!=null)
-                    {
-                        travel.Defer("hunt"+near.Id,s.Time+45);
-                        pulls.Remove(near.Id);
-                        pull=0;
-                        return new(Op.Wait,problem,cmd.Quest,near.Id,Forecast:forecast);
-                    }
-                    cmd=cmd with {Forecast=forecast};
-                }
-                TrialIntent?.Bind(s,cmd.Quest,near.Entry,false);
-                if(pull==0){pull=near.Id;pullExpires=s.Time+6;}
-                nextContact=s.Time+.15;
-            }
-            return cmd;
-        }
+        if(near!=null) return Engage(s,near,unfinished);
         if(targets.Length>0)
             return travel.Go(s,targets.Take(4).Select(u=>new Goal(Job.Hunt,IntentPlanner.For(u,s,unfinished),u.Pos,u.Id,"hunt"+u.Id,3.5f,s.Work==null?0:AreaIndex.LevelCost(u.Level,s.Level)+(District?.Cost(s,u.Pos,u.Id)??0))));
         // This pilot's live movement boundary is separate from the multi-map area index.

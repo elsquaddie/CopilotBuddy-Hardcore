@@ -56,7 +56,7 @@ internal sealed class TrialData
     public float Chance(int entry,int item)=>chances.TryGetValue((Types[entry].Loot,item),out var chance)
         ? chance : throw new InvalidDataException($"Missing loot rate for {entry}/{item}");
 
-    public TrialData(TrialSpec spec,TrialTables tables,QuestPart[] goals,AreaIndex map)
+    public TrialData(TrialSpec spec,TrialTables tables,QuestPart[] goals,AreaIndex map,CampaignAreas? campaign=null)
     {
         Spec=spec;
         Map=map;
@@ -73,7 +73,7 @@ internal sealed class TrialData
                 .Where(l=>requested.Contains(l.Cache)).ToArray():[];
         if(spec.Quests.Intersect(spec.Prerequisites??[]).Any() || spec.Delivery.Except(spec.Quests).Any() ||
             (spec.Tour==null && !Pilot.Supported(spec.Map,spec.Zone)) || spec.Level is <1 or >30 ||
-            spec.Tour==null && spec.Quests.Length==0 && (spec.Start==null || spec.Encounter==null) ||
+            spec.Tour==null && spec.Quests.Length==0 && (spec.Start==null || spec.Encounter==null && campaign==null) ||
             spec.InitialMana is <0 or >100 || spec.Encounter is {InitialHp:<1 or >100} or {Enemies.Length:0} ||
             spec.Quests.Distinct().Count()!=spec.Quests.Length || spec.Hp<1 || spec.Mana<1 || spec.Hit<=0 || spec.Damage<=0)
             throw new InvalidDataException("Invalid trial profile or character");
@@ -87,6 +87,11 @@ internal sealed class TrialData
         var entries=units.Concat(Goals.SelectMany(g=>g.Objects).Select(e=>-e)).Distinct();
         Spawns=entries.SelectMany(map.Sources).Where(p=>!p.Optional && Pilot.Inside(spec.Map,p.Pos))
             .OrderBy(p=>p.Entry).ThenBy(p=>p.Pos.X).ThenBy(p=>p.Pos.Y).ToArray();
+        if(campaign!=null)
+        {
+            Spawns=Spawns.Union(campaign.Spawns).ToArray();
+            units=units.Union(campaign.Spawns.Select(m=>m.Entry)).ToArray();
+        }
         Types=tables.Mobs.Where(t=>units.Contains(t.Entry)).ToDictionary(t=>t.Entry);
         Health=tables.Stats.ToDictionary(t=>(t.Class,t.Level),t=>t.Health);
         chances=tables.Drops.GroupBy(d=>(d.Loot,d.Item)).ToDictionary(g=>g.Key,g=>g.Max(t=>t.Chance));

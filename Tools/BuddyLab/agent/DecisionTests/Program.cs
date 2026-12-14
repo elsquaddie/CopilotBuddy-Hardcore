@@ -15,6 +15,16 @@ if(args is ["--growth-replay",..var growthLogs])
     return;
 }
 
+if(args is ["--campaign"])
+{
+    CampaignExperienceTests.Run();
+    CampaignLootTests.Run();
+    CampaignAreasTests.Run();
+    CampaignStatsTests.Run();
+    CampaignTests.Run();
+    return;
+}
+
 if(args is ["--growth"])
 {
     StudyPlanTests.Run();

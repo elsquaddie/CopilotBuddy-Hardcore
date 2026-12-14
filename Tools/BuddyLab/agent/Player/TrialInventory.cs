@@ -44,17 +44,69 @@ internal sealed class TrialInventory
         Items=initial.Where(i=>!i.Equipped).ToArray();
     }
 
-    public void Receive(int item)
+    private readonly Dictionary<Junk,int> stored=[];
+    private ulong nextGuid;
+
+    // An empty backpack without a market fixture.
+    internal TrialInventory()=>Items=initial=[];
+
+    public void Receive(int item,int count=1)
     {
-        questItems[item]=questItems.GetValueOrDefault(item)+1;
+        questItems[item]=questItems.GetValueOrDefault(item)+count;
+    }
+
+    public void Store(CampaignDrop drop,ref int slots)
+    {
+        if(drop is not {Item:>0,Count:>0,UnitPrice:>0,StackSize:>0}) return;
+        int left=drop.Count;
+        for(int i=0;i<Items.Length && left>0;i++)
+        {
+            var old=Items[i].Stack;
+            if(old.Item!=drop.Item || old.Price!=drop.UnitPrice || old.Count>=drop.StackSize ||
+                !stored.TryGetValue(old,out int limit) || limit!=drop.StackSize) continue;
+            int count=Math.Min(left,limit-old.Count);
+            var merged=old with {Count=old.Count+count};
+            stored.Remove(old);
+            stored.Add(merged,limit);
+            Items[i]=Items[i] with {Stack=merged};
+            left-=count;
+        }
+        while(left>0 && slots>0)
+        {
+            int slot=Enumerable.Range(1,16).FirstOrDefault(n=>!Items.Any(i=>i.Stack.Bag==0 && i.Stack.Slot==n));
+            if(slot==0) break;
+            do nextGuid++; while(initial.Any(i=>i.Stack.Guid==nextGuid));
+            int count=Math.Min(left,drop.StackSize);
+            var stack=new Junk(nextGuid,drop.Item,0,slot,count,drop.UnitPrice);
+            stored.Add(stack,drop.StackSize);
+            Items=[..Items,new BagItem(stack,Evaluated:true)];
+            slots--;
+            left-=count;
+        }
+        if(left<drop.Count) Receive(drop.Item,drop.Count-left);
+    }
+
+    // Only the exact stack last issued by Store can be sold. Reusing a
+    // backpack slot never authorizes a stale sale or a market fixture.
+    public bool Sell(Junk sale,ref int slots,ref int coins)
+    {
+        if(!stored.ContainsKey(sale) || !Items.Contains(new BagItem(sale,Evaluated:true))) return false;
+        long balance=coins+(long)sale.Count*sale.Price;
+        if(balance>int.MaxValue) return false;
+        stored.Remove(sale);
+        Items=Items.Where(i=>i.Stack!=sale).ToArray();
+        coins=(int)balance;
+        slots++;
+        return true;
     }
 
     public void Observe(Point pos,Dialog ui,ref Supplies bag,ref CampFrame town)
     {
         if(offer==null)
         {
-            if(town.Junk.Length==0) Items=[];
-            else town=town with {Junk=Items.Select(x=>x.Stack).ToArray()};
+            if(town.Junk.Length==0 && initial.Length>0)
+                Items=Items.Where(i=>stored.ContainsKey(i.Stack)).ToArray();
+            town=town with {Junk=Items.Select(x=>x.Stack).ToArray()};
             return;
         }
         bool near=counter.Distance(pos)<=4.2f;

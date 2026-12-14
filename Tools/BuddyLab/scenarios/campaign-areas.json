@@ -1,0 +1,13 @@
+[
+  {"Map":1,"Zone":215,"Name":"Red Cloud Mesa","From":1,"To":3,"X":-2990,"Y":-420,"Radius":230,"Entries":[2955]},
+  {"Map":1,"Zone":215,"Name":"Red Cloud Mesa foothills","From":3,"To":5,"X":-3270,"Y":-160,"Radius":185,"Entries":[2961]},
+  {"Map":1,"Zone":215,"Name":"Bloodhoof Village","From":6,"To":9,"X":-2460,"Y":-460,"Radius":410,"Entries":[2956,2958]},
+  {"Map":1,"Zone":215,"Name":"Mulgore eastern pass","From":8,"To":12,"X":-2300,"Y":-1220,"Radius":340,"Entries":[2957,2960]},
+  {"Map":1,"Zone":17,"Name":"Central Barrens","From":12,"To":16,"X":-935,"Y":-2240,"Radius":375,"Entries":[3246,3242]},
+  {"Map":1,"Zone":17,"Name":"Stagnant Oasis outskirts","From":15,"To":18,"X":-1240,"Y":-2040,"Radius":450,"Entries":[3248]},
+  {"Map":1,"Zone":17,"Name":"Northern Gold Road","From":17,"To":21,"X":-1750,"Y":-2130,"Radius":515,"Entries":[3426,3463]},
+  {"Map":1,"Zone":17,"Name":"Camp Taurajo","From":20,"To":23,"X":-2620,"Y":-2070,"Radius":545,"Entries":[3466]},
+  {"Map":1,"Zone":17,"Name":"Southern Gold Road","From":22,"To":30,"X":-3490,"Y":-2000,"Radius":310,"Entries":[3238,4128,3249]},
+  {"Map":1,"Zone":17,"Name":"Southern Barrens","From":24,"To":30,"X":-3815,"Y":-1580,"Radius":200,"Entries":[3459]},
+  {"Map":1,"Zone":17,"Name":"Bael Modan","From":26,"To":30,"X":-4050,"Y":-2350,"Radius":150,"Entries":[3378]}
+]

@@ -1,0 +1,7 @@
+{
+  "Openings": ["starter", "district-well"],
+  "Vendors": [3072, 3883, 3884, 6747, 7714, 3934],
+  "Trainers": [3064],
+  "Priorities": [5177, 5178, 5179, 5180, 1126, 467, 774, 339],
+  "Water": {"Slot": 1, "Item": 159, "Price": 25, "Quantity": 5}
+}

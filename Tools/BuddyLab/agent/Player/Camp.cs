@@ -170,7 +170,9 @@ internal sealed class Camp
                 if(s.Bag is {Water:>=0 and <WaterPack.Target} bagState && !s.Guarding)
                 {
                     var pack=WaterPack.Choose(s);
-                    if(pack!=null && !dry.Contains(merchant.Entry))
+                    // A fresh affordable offer supersedes a previous failed search.
+                    // The dry cache only prevents another speculative trip.
+                    if(pack!=null)
                     {
                         beforeWater=bagState.Water;
                         return new(Op.StockWater,$"пополнить запас воды · {beforeWater}/{WaterPack.Target}",

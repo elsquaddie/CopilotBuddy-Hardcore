@@ -57,13 +57,16 @@ internal sealed partial class TrialWorld
             ui.Pane is Pane.Gossip or Pane.Offer or Pane.Progress or Pane.Reward)
         {ui=new();providerId=0;return "close";}
         if(Fighting || s.Moving || s.Casting) return "held";
+        if(Journey?.Dispatch(s,a,Inventory!,ref ui,ref coins,ref slots,ref water) is { } trade) return trade;
         if(Village?.Dispatch(s,a,ref ui,ref coins,ref water,ref slots) is { } service) return service;
         if(Spec.Market!=null && a.Op is Op.VisitVendor or Op.Sell or Op.BuyBag or Op.EquipBag or Op.Equip)
             return Inventory!.Trade(s,a,ref ui,ref coins,ref slots);
         switch(a.Op)
         {
             case Op.Drink when water>0 && now>=drinkUntil && a.Item==s.Bag!.Drink:
-                drinkUntil=now+Math.Min(10,(Spec.Mana-mana)/(.095*Spec.Mana));water--;return "Drink";
+                drinkUntil=now+Math.Min(10,(Spec.Mana-mana)/(.095*Spec.Mana));water--;
+                if(Journey!=null && water==0) slots++;
+                return "Drink";
             case Op.Eat when now>=foodUntil && a.Item==s.Bag!.Food:
                 foodUntil=now+Math.Min(9,(Spec.Hp-hp)/(.12*Spec.Hp));return "Eat";
             case Op.VisitVendor when Spec.Merchant && a.Id==1 && Near(camp):
@@ -81,7 +84,9 @@ internal sealed partial class TrialWorld
             case Op.TakeLoot when ui.Pane==Pane.Loot && ui.LootId==a.Id && slots>0:
                 if(unit?.State is {Dead:true,OwnLoot:true} dead)
                 {
-                    Credit(dead.Entry,true);enemies.Remove(unit);
+                    Credit(dead.Entry,true);
+                    Journey?.Loot(dead,Inventory!,random,ref coins,ref slots);
+                    enemies.Remove(unit);
                 }
                 else if(resources.Find(r=>r.Id==a.Id) is { } site)
                 {
@@ -109,7 +114,7 @@ internal sealed partial class TrialWorld
             var observed=s.Units.FirstOrDefault(x=>x.Id==a.Id);
             if(unit==null || observed==null || observed.Dead || !observed.Sight ||
                 !spell.InRange(observed.Pos.Distance(pos),!Fighting)) return "out-of-range";
-            if(Fighting?!observed.Attacker:!s.Wants(a.Quest,observed.Entry) ||
+            if(Fighting?!observed.Attacker:!(s.Wants(a.Quest,observed.Entry) || Journey?.Plan.Authorized(a.Id)==true) ||
                !s.CanEngage(observed) || a.Forecast?.Fits(s,observed)!=true)
             {
                 BadCommands++;
