@@ -8,16 +8,17 @@ internal static class QuestRanking
         foreach(var u in planner.Targets(s,work,travel))
             foreach(int id in work.Where(q=>s.Wants(q,u.Entry)))
                 yield return new(id,u.Pos,planner.Cost(s,u));
-        foreach(var r in (s.Resources??[]).Where(r=>CanGather(s,r,travel)))
+        foreach(var r in (s.Resources??[]).Where(r=>CanGather(s,r,travel,planner.District)))
             foreach(int id in work.Where(q=>s.Wants(q,r.Entry,true)))
-                yield return new(id,r.Pos,s.Pos.Distance(r.Pos));
+                yield return new(id,r.Pos,s.Pos.Distance(r.Pos)+(planner.District?.Cost(s,r.Pos)??0));
         foreach(var site in planner.Areas(s,work))
             if(travel.Allowed(site.Key,s.Time) && Pilot.Inside(s.Map,site.Target,30))
                 yield return new(site.Quest,site.Target,s.Pos.Distance(site.Target)+site.Priority);
     }
 
-    public static bool CanGather(Snapshot s,Resource r,Travel travel)=>travel.Allowed("resource"+r.Id,s.Time) &&
-        !s.Units.Any(e=>e.Hostile && !e.Dead && Math.Min(e.Pos.Flat(r.Pos),s.Ahead(e).Flat(r.Pos))<Passage.Buffer(e));
+    public static bool CanGather(Snapshot s,Resource r,Travel travel,QuestDistrict? district=null)=>travel.Allowed("resource"+r.Id,s.Time) &&
+        (district?.Safe(s,r.Pos) ??
+         !s.Units.Any(e=>e.Hostile && !e.Dead && Math.Min(e.Pos.Flat(r.Pos),s.Ahead(e).Flat(r.Pos))<Passage.Buffer(e)));
 
     public static (int quest,string reason) Choose(Snapshot s,int[] work,Travel travel,IntentPlanner planner)
     {

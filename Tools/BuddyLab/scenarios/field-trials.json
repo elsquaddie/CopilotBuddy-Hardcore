@@ -112,5 +112,9 @@
     "Rewards":{},"Tour":{"Residents":[6746,2987],"Lift":4171}},
   {"Name":"bluff-return","Map":1,"Zone":1638,"Level":30,"Hp":139,"Mana":178,"Quests":[],"Delivery":[],
     "Skills":[{"Base":5176,"Rank":5177,"Cost":9,"CastMs":1800,"Range":30},{"Base":5185,"Rank":5185,"Cost":13,"CastMs":1500,"Range":40},{"Base":1126,"Rank":1126,"Cost":8,"CastMs":0,"Range":30},{"Base":8921,"Rank":8921,"Cost":14,"CastMs":0,"Range":30},{"Base":774,"Rank":774,"Cost":14,"CastMs":0,"Range":40},{"Base":20549,"Rank":20549,"Cost":0,"CastMs":0,"Range":8}],"Hit":31,"Damage":8,"Prerequisites":[],
-    "Rewards":{},"Tour":{"Residents":[3057,4721],"Lift":47297}}
+    "Rewards":{},"Tour":{"Residents":[3057,4721],"Lift":47297}},
+  {"Name":"district-well","Map":1,"Zone":215,"Level":1,"Hp":55,"Mana":100,"Quests":[752,753,755],"Delivery":[752,755],
+    "Skills":[{"Base":5176,"Rank":5176,"Cost":6,"CastMs":1500,"Range":30}],"Hit":18,"Damage":4},
+  {"Name":"district-caravan","Map":1,"Zone":215,"Level":8,"Hp":139,"Mana":178,"Quests":[749,751],"Delivery":[749,751],
+    "Skills":[{"Base":5176,"Rank":5177,"Cost":9,"CastMs":1800,"Range":30},{"Base":5185,"Rank":5185,"Cost":13,"CastMs":1500,"Range":40},{"Base":1126,"Rank":1126,"Cost":8,"CastMs":0,"Range":30},{"Base":8921,"Rank":8921,"Cost":14,"CastMs":0,"Range":30},{"Base":774,"Rank":774,"Cost":14,"CastMs":0,"Range":40},{"Base":20549,"Rank":20549,"Cost":0,"CastMs":0,"Range":8}],"Hit":31,"Damage":8}
 ]

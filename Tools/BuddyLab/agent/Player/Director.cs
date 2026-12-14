@@ -6,11 +6,12 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     // The local simulator supplies a catalogue and a preloaded index. It runs the
     // Auto decision path without advancing game time during background queries.
     private readonly TrialTour? itinerary;
-    internal Director(int map,Listing[] catalog,AreaIndex index,QuestAgenda agenda,CombatExperience memory,TrialTour? tour)
+    internal Director(int map,Listing[] catalog,AreaIndex index,QuestAgenda agenda,CombatExperience memory,TrialTour? tour,QuestDistrict? district=null)
         :this(false,true,true,autonomous:true,experience:memory)
     {
         itinerary=tour;
-        discovery=new(catalog);
+        discovery=new(catalog,district);
+        strategy.District=district;
         strategy.Prime(map,index);
         Agenda=agenda;
     }
@@ -21,6 +22,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     private readonly Readiness readiness=new();
     private readonly FieldProgress progress=new();
     private readonly Discovery discovery=new();
+    private QuestDistrict? District=>strategy.District;
     private readonly Camp camp=new();
     private Opportunity? provider;
     private ulong pull,gathered;
@@ -358,7 +360,14 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         if(s.Completed!.Length==0 && s.Level>1 && s.Hunt==Stage.Unknown)
             return Hold(s,"жду истории заданий");
         bool managed=autonomous && s.Work!=null;
+        if(District!=null && Agenda.Primary>0 && !Agenda.Deliver &&
+            District.BlockedWork(s,Agenda.Primary) is { } blocked)
+        {
+            Agenda.Defer(s,blocked,90);
+            travel.Complete();
+        }
         var unfinished=s.Work?.Where(p=>p.Current<p.Need && !s.CanTurnIn(p.Quest) &&
+                District?.BlockedWork(s,p.Quest)==null &&
                 (!managed || !Agenda.Cooling(p.Quest,s.Time))).Select(t=>t.Quest).Distinct().ToArray() ??
             s.Journal!.Where(j=>j.Phase==Stage.Active && World.CombatQuest(j.Id)).Select(j=>j.Id).ToArray();
         campOrigin??=s.Pos;
@@ -458,6 +467,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     {
         if(action.Op!=Op.Stop || Agenda.Primary==0) return action;
         int blocked=Agenda.Primary;
+        District?.Defer(blocked,action.Reason);
         Agenda.Defer(s,action.Reason,90);
         travel.Complete();
         if(unfinished.Any(id=>id!=blocked) || s.Journal!.Any(j=>j.Id!=blocked && s.CanTurnIn(j.Id)))
@@ -489,11 +499,14 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
             return new(Op.Wait,"обновить предложения");
         }
         attempts.Remove(contact.Key+":"+Op.Interact);
-        if(s.Sources!.All(p=>p.Id!=contact.Live!.Id || !p.Reach))
+        if(s.Sources!.All(p=>p.Id!=contact.Live!.Id || !p.Reach || District!=null && !contact.At.Matches(p)))
             return new(Op.Stop,"источник диалога исчез");
         int id=ui.Pane==Pane.Gossip ? (ui.TurnIns??[]).Where(s.CanTurnIn)
             .OrderByDescending(q=>q==Agenda.Primary).FirstOrDefault():ui.Quest;
-        if(ui.Pane==Pane.Gossip && id==0) id=(ui.Offers??[]).FirstOrDefault(s.CanAccept);
+        if(ui.Pane==Pane.Gossip && id==0)
+            id=District?.Offer(s,contact.Quest)??(ui.Offers??[]).FirstOrDefault(s.CanAccept);
+        if(District!=null && id>0 && !s.CanTurnIn(id) &&
+            (!District.CanTake(s,id) || ui.Pane==Pane.Offer && dialogQuest!=0 && id!=dialogQuest)) id=0;
         if(id>0 && (s.CanAccept(id) || s.CanTurnIn(id)))
         {
             dialogQuest=id;
@@ -501,6 +514,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         }
         if(s.Time<dialogUntil) return Hold(s,"сверяю предложения с журналом");
         if(ui.Pane==Pane.Other || ui.Pane==Pane.Loot) return new(Op.Stop,"постороннее окно при поиске заданий");
+        if(District!=null) dialogQuest=0;
         discovery.CheckLater(contact.Key,s.Time+90);
         return Once(s,new(Op.Close,"источник проверен, новых заданий нет",ui.Quest),contact.Key);
     }
@@ -562,10 +576,10 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         var targets=strategy.Targets(s,unfinished,travel);
         if(pull==0 && travel.Focus?.Job!=Job.Hunt && s.Resources is { } nodes)
         {
-            var options=nodes.Where(r=>QuestRanking.CanGather(s,r,travel) &&
+            var options=nodes.Where(r=>QuestRanking.CanGather(s,r,travel,District) &&
                 unfinished.Any(q=>s.Wants(q,r.Entry,true)));
             if(TrialIntent!=null) options=TrialIntent.Prefer(s,options);
-            var node=travel.Prefer(options,r=>"resource"+r.Id,r=>r.Pos.Distance(s.Pos));
+            var node=travel.Prefer(options,r=>"resource"+r.Id,r=>r.Pos.Distance(s.Pos)+(District?.Cost(s,r.Pos)??0));
             if(node!=null)
             {
                 int quest=unfinished.First(q=>s.Wants(q,node.Entry,true));
@@ -632,7 +646,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
             return cmd;
         }
         if(targets.Length>0)
-            return travel.Go(s,targets.Take(4).Select(u=>new Goal(Job.Hunt,IntentPlanner.For(u,s,unfinished),u.Pos,u.Id,"hunt"+u.Id,3.5f,s.Work==null?0:AreaIndex.LevelCost(u.Level,s.Level))));
+            return travel.Go(s,targets.Take(4).Select(u=>new Goal(Job.Hunt,IntentPlanner.For(u,s,unfinished),u.Pos,u.Id,"hunt"+u.Id,3.5f,s.Work==null?0:AreaIndex.LevelCost(u.Level,s.Level)+(District?.Cost(s,u.Pos,u.Id)??0))));
         // This pilot's live movement boundary is separate from the multi-map area index.
         var sites=strategy.Areas(s,unfinished).Where(g=>s.Work==null || Pilot.Inside(s.Map,g.Target,30)).ToArray();
         if(s.Work!=null && travel.Focus is {Job:Job.Search} task && unfinished.Contains(task.Quest) &&
@@ -741,6 +755,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
             Pane.Reward when ui.Quest==id && turn => Op.Claim,
             _ => Op.Wait
         };
+        if(District!=null && op is (Op.SelectOffer or Op.Accept) && !District.CanTake(s,id)) op=Op.Wait;
         if(op==Op.Wait)
         {
             if(s.Time<dialogUntil) return Hold(s,"сверка диалога",id);

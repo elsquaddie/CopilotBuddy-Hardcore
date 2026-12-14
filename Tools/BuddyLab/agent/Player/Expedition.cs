@@ -5,11 +5,11 @@ using System.Text.Json;
 
 internal static partial class Expedition
 {
-    private sealed record Options(string Scenario,int Runs,int Seed,int Rate,int Seconds,int Hz,int Workers,bool Intent)
+    private sealed record Options(string Scenario,int Runs,int Seed,int Rate,int Seconds,int Hz,int Workers,bool Intent,bool District)
     {
         public static Options Parse(string[] args)
         {
-            var allowed=new HashSet<string>{"--scenario","--runs","--seed","--rate","--seconds","--hz","--workers","--intent"};
+            var allowed=new HashSet<string>{"--scenario","--runs","--seed","--rate","--seconds","--hz","--workers","--intent","--district"};
             Dictionary<string,string> values=[];
             for(int i=0;i<args.Length;i+=2)
                 if(i+1>=args.Length || !allowed.Contains(args[i]) || !values.TryAdd(args[i],args[i+1]))
@@ -20,8 +20,9 @@ internal static partial class Expedition
                 return value>=min && value<=max?value:throw new ArgumentOutOfRangeException(key);
             }
             int runs=Number("--runs",1,1,10000);
+            bool district=Number("--district",0,0,1)==1;
             return new(values.GetValueOrDefault("--scenario","starter"),runs,Number("--seed",1201,0,int.MaxValue-runs),
-                Number("--rate",0,0,1000),Number("--seconds",1800,1,3600),Number("--hz",20,5,60),Number("--workers",1,1,4),Number("--intent",0,0,1)==1);
+                Number("--rate",0,0,1000),Number("--seconds",1800,1,3600),Number("--hz",20,5,60),Number("--workers",1,1,4),Number("--intent",0,0,1)==1 || district,district);
         }
     }
 
@@ -66,6 +67,7 @@ internal static partial class Expedition
     {
         var total=Stopwatch.StartNew();
         var cases=Load(config);
+        if(config.District) _=QuestEligibility.Load();
         var trials=Enumerable.Range(0,config.Runs).Select(i=>retries==null ?
             (data:cases[i%cases.Length],seed:config.Seed+i) :
             (data:cases.Single(c=>c.Spec.Name==retries[i].Name),seed:retries[i].Seed)).ToArray();
@@ -113,7 +115,8 @@ internal static partial class Expedition
         var world=new TrialWorld(data,seed,physics);
         var record=new FileInfo(Path.Combine(folder,$"{seed}.goal.json"));
         var intent=config.Intent ? new TrialIntent(folder,seed,data.Spec.Map) : null;
-        Director Create()=>new(spec.Map,data.Contacts,data.Map,spec.Restart?QuestAgenda.Isolated(record):new(),CombatExperience.Load(),world.Tour)
+        var district=config.District ? new QuestDistrict(QuestEligibility.Load()) : null;
+        Director Create()=>new(spec.Map,data.Contacts,data.Map,spec.Restart?QuestAgenda.Isolated(record):new(),CombatExperience.Load(),world.Tour,district)
             { TrialIntent=intent };
         Director director=Create();
         var trace=new List<string>();
@@ -140,6 +143,7 @@ internal static partial class Expedition
                 break;
             }
             var state=world.Observe(tick);
+            district?.Journal.Observe(state);
             if(spec.Restart && !restarted && world.Progress>0 && !state.Combat && state.Ui.Pane==Pane.None &&
                 !state.Casting && director.Agenda.Primary!=0 && !director.Agenda.Deliver)
             {
@@ -186,12 +190,14 @@ internal static partial class Expedition
                     (!spec.Attack || world.Attacked) && (!spec.Block || world.Blocked) &&
                     (!spec.DropCommand || world.Dropped) && (!spec.Restart || restarted) &&
                     (!spec.Patrol || world.SawPatrol) && (!spec.Merchant || world.Issued.ContainsKey(Op.Sell));
+                if(district!=null && !district.Journal.Complete(spec.Quests)) {outcome="journal-gap";break;}
                 outcome=!events?"event-missing":spec.Tour!=null?"visited":spec.Encounter==null?"rewarded":world.CheckEncounter();
                 break;
             }
             if(action.Op is Op.Done or Op.Stop){outcome="premature-"+action.Op;break;}
         }
         intent?.Finish();
+        district?.Finish(Path.Combine(folder,$"{seed}.district.json"));
         var result=new Result(spec.Name,seed,outcome is "rewarded" or "survived" or "visited",outcome,Math.Round(time,4),tick,world.Paid,world.Kills,world.Respawns,
             world.HitsTaken,world.MinHp,world.BadCommands,world.Denied,replans+director.Replans,(int)world.Distance,
             world.Blocked,world.Attacked,restarted,world.Dropped,world.SawPatrol,world.CombatStats,world.Tour?.Stats,world.Issued,

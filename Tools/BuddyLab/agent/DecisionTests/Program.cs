@@ -3,6 +3,20 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--district"])
+{
+    QuestEligibilityTests.Run();
+    QuestApproachTests.Run();
+    QuestDistrictTests.Run();
+    return;
+}
+
+if(args is ["--quest-replay",..var fields])
+{
+    QuestReplay.Run(fields);
+    return;
+}
+
 if(args is ["--intent"])
 {
     IntentChoicesTests.Run();
