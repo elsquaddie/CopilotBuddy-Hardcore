@@ -34,7 +34,8 @@ def facts(frame: dict, source: str) -> Iterable[Fact]:
         if key in result:
             raise ValueError("Duplicate unit in one frame")
         pos = unit["Pos"]
+        state = {name.lower():True for name in ("Rooted","Stunned") if unit.get(name) is True}
         result[key] = Fact("aggro", key, frame["Map"], pos["X"], pos["Y"], pos["Z"],
                            provenance, seen, 1.0, radius=unit["Aggro"], rank=2,
-                           value=dict(level=unit["Level"], attacker=unit.get("Attacker") is True))
+                           value=dict(level=unit["Level"], attacker=unit.get("Attacker") is True,**state))
     return result.values()

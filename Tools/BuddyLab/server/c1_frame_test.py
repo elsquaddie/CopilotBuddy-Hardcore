@@ -25,6 +25,11 @@ class Frames(unittest.TestCase):
         self.assertNotEqual(item.key, next(iter(facts(frame(), "other"))).key)
         self.assertNotEqual(item.key, next(iter(facts(frame(Id=12), source))).key)
 
+    def test_motion_controls_propagate(self):
+        for flag in ('Rooted','Stunned'):
+            unit, = facts(frame(**{flag:True}), 'local')
+            self.assertTrue(unit.value[flag.lower()])
+
     def test_move_and_expiration_leave_catalog_untouched(self):
         catalog = Fact("aggro", "65432198", 1, 1, 2, 3, "catalog", 0, 60, radius=20)
         first, = facts(frame(), "session")
