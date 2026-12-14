@@ -186,7 +186,7 @@ inline bool PursuitTrial(uint32 cohort)
         std::ifstream(std::string(Root) + "../.training-run") >> current;
         return !requested.empty() && current == requested && FieldMatch::DeferredDecision();
     }();
-    return enabled && cohort % 3 != 0;
+    return enabled && !B5::Active() && cohort % 3 != 0;
 }
 
 inline MassOpponent ScheduleElite(uint32 heroLevel, uint32 slot, uint32 cohort)
@@ -406,6 +406,8 @@ inline bool MassSummonsRemain(Player* p, MassPractice const& state)
     return false;
 }
 
+#include "B5Progress.h"
+
 inline void EndMass(Player* p, Member& member, MassPractice& state, MassOutcome outcome)
 {
     if (!state.active)
@@ -420,6 +422,7 @@ inline void EndMass(Player* p, Member& member, MassPractice& state, MassOutcome 
         ++practice.fights;
     if (!SaveMassMarker(p, state))
         Record(p, "mass_marker_failed", state.serial);
+    B5Progress::End(p, member, state);
     Record(p, "mass_end", state.serial, uint32(outcome), state.elapsed, MassGuid(state),
            p->GetPower(POWER_MANA), nullptr, "mass");
     if (state.fieldRetreat)
@@ -463,6 +466,7 @@ inline MassSetup StartMass(Player* p, PlayerbotAI* ai, Member& member, MassPract
     state.opponents = {};
     state.hero = 0;
     auto* replay = PursuitTrial(cohort) ? nullptr : FieldReplay::Select(level, cohort);
+    if (B5::Active() && !replay) return MassSetup::Catalog;
     if (replay)
         FieldReplay::Apply(*replay, state, pattern);
     else if (elite.entry)
@@ -560,6 +564,11 @@ inline MassSetup StartMass(Player* p, PlayerbotAI* ai, Member& member, MassPract
     {
         auto const& a = Local<BattleMode::Assignment>(member);
         if (mirrored) Record(p, "b1_mirrored", state.serial, 1, 0, MassGuid(state), 0, nullptr, "b1");
+        if (B5::Active())
+        {
+            Record(p, "b5_assignment", state.serial, a.search, cohort, MassGuid(state), level, nullptr, "b5");
+            B5Progress::Begin(p, member, state);
+        }
         Record(p, "b_assignment", state.serial, a.arm, a.variant, MassGuid(state), state.order, nullptr, "b");
     }
     LabRisk::Observe(p, state.serial, state.arm, units, initial);
@@ -652,6 +661,7 @@ inline void MassKill(Player* p, Member& member, Creature const* killed)
             ++Local<Practice>(member).kills;
             Record(p, "mass_kill", killed->GetEntry(), killed->GetLevel(), state.elapsed,
                    npc.guid.GetCounter(), state.serial, nullptr, "mass");
+            B5Progress::Kill(p, member, state, killed);
             break;
         }
     bool completed = std::all_of(state.opponents.begin(), state.opponents.begin() + state.planned,
@@ -763,6 +773,7 @@ inline bool MassRootThird(Player* p, PlayerbotAI* ai, Member& member, MassPracti
 #include "FieldOffense.h"
 #include "BCombat.h"
 #include "BResume.h"
+#include "B5Attack.h"
 
 inline void LogMassFieldDecision(Player* p, MassPractice const& state, char const* event)
 {
@@ -995,6 +1006,11 @@ inline bool AdvanceMass(Player* p, PlayerbotAI* ai, Member& member, MassPractice
             trail.Update(p, elapsed);
             return true;
         }
+    }
+    if (engaged && B5::Active() && B5::Attack(p, ai, member, state))
+    {
+        trail.Update(p, elapsed);
+        return true;
     }
     if (engaged && BattleMode::Enabled())
         if (auto decision = BCombat::Tick(p, ai, member, state, elapsed)) return *decision;

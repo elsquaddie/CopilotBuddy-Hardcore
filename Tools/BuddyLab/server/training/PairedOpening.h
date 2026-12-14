@@ -52,6 +52,7 @@ inline void InitialMana(Player* p, Member const& member, MassPractice const& sta
 {
     if (!Challenge() && !BattleMode::Enabled()) return;
     auto cohort = (state.order - 1) / 3;
+    if (B5::Active() && state.planned == 1 && state.layout <= 2) return;
     auto percent = MassHash(cohort ^ MassHash(member.index + 1)) % 2 ? 25u : 100u;
     p->SetPower(POWER_MANA, p->GetMaxPower(POWER_MANA) * percent / 100u);
 }

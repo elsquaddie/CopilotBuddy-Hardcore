@@ -162,7 +162,8 @@ class StudyWriter:
     """Refresh outside of the world process with progressively larger batches."""
     def __init__(self, folder):
         self.folder = folder
-        self.enabled = (folder / 'field-trials').is_file()
+        # B5 mixes sources per row and has its own grouped analysis.
+        self.enabled = (folder / 'field-trials').is_file() and not (folder / 'field-b5-run').exists()
         self.next_study = 25
 
     def update(self, closed, final=False):

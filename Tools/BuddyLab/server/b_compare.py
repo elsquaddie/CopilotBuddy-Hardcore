@@ -36,6 +36,8 @@ def require_closed(folder):
 
 def analysis(folder, dest, frozen=None):
     require_closed(folder)
+    if (folder / 'field-b5-run').exists():
+        raise ValueError('Use b5_search for factorial rotations')
     cases, starts, keys = read(folder)
     selected = validate(frozen, keys, folder.name)
     pairs, findings = compare(cases, starts)

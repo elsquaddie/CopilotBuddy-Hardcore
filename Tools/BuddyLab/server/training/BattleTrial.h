@@ -1,4 +1,27 @@
 #pragma once
+namespace B5
+{
+struct Trial
+{
+    bool active = false;
+    uint32 nominee = 0;
+};
+
+inline Trial const& Current()
+{
+    static Trial const trial = [] {
+        std::ifstream file(std::string(Root) + "field-b5-run");
+        std::string run;
+        uint32 nominee;
+        if (!(file >> run >> nominee) || !BattleMode::Enabled() || run != TraceV2::Run() || nominee > 8)
+            return Trial{};
+        return Trial{true, nominee};
+    }();
+    return trial;
+}
+inline bool Active() { return Current().active; }
+}
+
 namespace BattleMode
 {
 inline bool Enabled()
@@ -35,6 +58,16 @@ inline void Assign(Member const& member, MassPractice const& state)
     // combined policy in its own slot and continue testing the other slot.
     uint32 candidate = Candidate();
     uint32 slot = MassArm(member, state.order);
+    if (B5::Active())
+    {
+        a.search = B5::Variant(slot, (state.order - 1) / 3, member.index, B5::Current().nominee);
+        if (a.search)
+        {
+            a.arm = 3;
+            a.variant = B5::Sustain(a.search) ? 2 : 1;
+        }
+        return;
+    }
     if (candidate && slot == (candidate < 30 ? 2u : 3u))
     {
         a.arm = candidate / 10;

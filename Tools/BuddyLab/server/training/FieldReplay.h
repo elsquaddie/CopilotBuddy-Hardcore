@@ -51,11 +51,11 @@ inline Plans Load()
 
 inline Scenario const* Select(uint32 level, uint32 cohort)
 {
-    if (!FieldTrials() || level > 30 || cohort % 5)
+    if (!FieldTrials() || level > 30 || (!B5::Active() && cohort % 5))
         return nullptr;
     static auto const plans = Load();
     auto const& rows = plans[level];
-    return rows.empty() ? nullptr : &rows[(cohort / 5) % rows.size()];
+    return rows.empty() ? nullptr : &rows[(B5::Active() ? cohort : cohort / 5) % rows.size()];
 }
 
 inline void Apply(Scenario const& plan, MassPractice& state, uint32& pattern)

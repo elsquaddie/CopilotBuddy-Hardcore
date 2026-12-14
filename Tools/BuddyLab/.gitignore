@@ -101,3 +101,15 @@
 !/server/training/BHealingTest.cpp
 !/server/training/BPositionTest.cpp
 !/server/training/BPressureTest.cpp
+!/server/b5_cycle.py
+!/server/b5_cycle_test.py
+!/server/b5_launch.py
+!/server/b5_model.py
+!/server/b5_model_test.py
+!/server/b5_plan.py
+!/server/b5_plan_test.py
+!/server/b5_progress.py
+!/server/b5_progress_test.py
+!/server/b5_search.py
+!/server/b5_search_test.py
+!/server/training/B5PolicyTest.cpp

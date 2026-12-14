@@ -984,7 +984,7 @@ def baseline():
 
 def copy_watch_inputs(pid, folder, run, is_mass):
     mass_inputs = ('mass-opponents.tsv', 'mass-neighbors.tsv', 'mass-elites.tsv', 'elite-supplies.tsv',
-                   'mass.json', 'field-trials', 'field-trial-travel-form', 'field-trial-midfight') if is_mass else ()
+                   'mass.json', 'field-trials', 'field-b5-run', 'field-b5.json', 'field-trial-travel-form', 'field-trial-midfight') if is_mass else ()
     optional = {'control-exercise', 'duel.tsv', *mass_inputs}
     for name in ('profiles.json', 'profiles.tsv', 'clock.rate', 'objectives.tsv', 'control-exercise', 'duel.tsv', *mass_inputs):
         path = checked_path(ROOT / name)

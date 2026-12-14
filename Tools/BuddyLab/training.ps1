@@ -18,6 +18,8 @@ param(
     [switch]$EliteExercise,
     [ValidatePattern('^[0-9]{8}T[0-9]{6}Z\.[a-zA-Z0-9]{8}$')]
     [string]$FieldExercise,
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$')]
+    [string]$RotationSearch,
     [switch]$BattleExercise,
     [switch]$NaturalPull,
     [ValidatePattern('^[0-9]{8}T[0-9]{6}Z\.[a-zA-Z0-9]{8}$')]
@@ -54,6 +56,10 @@ if ($Action -eq 'Speed') {
     if ($Speed) { $arguments += "$Speed" }
 }
 
+if ($RotationSearch) {
+    if ($BattleExercise -or $NaturalPull) { throw 'RotationSearch already uses a natural battle exercise.' }
+    $BattleExercise = $true
+}
 if (($NaturalPull -or $RotationFrom) -and !$BattleExercise) { throw 'Use -BattleExercise for local B trials.' }
 if ($BattleExercise -and ($Scenario -or $Speed)) { throw 'Use a restored field snapshot for B trials.' }
 $exerciseFlags = @($BattleExercise, $ControlExercise, $StagedControlExercise, $CasterExercise, $EqualExercise, $DuelExercise, $MassExercise, $EliteExercise, $FieldExercise, $NoControlExercise).Where({ $_ })
@@ -67,6 +73,14 @@ if ($exerciseFlags.Count) {
         elseif ($DuelExercise) { '--duel-exercise' }
         elseif ($MassExercise) { '--mass-exercise' }
         elseif ($EliteExercise) { '--elite-exercise' }
+        elseif ($RotationSearch) {
+            $source = if ($RotationFrom) { $RotationFrom } else { 'none' }
+            $search = & "$PSScriptRoot/tools/lab-risk-venv/Scripts/python.exe" -X utf8 -B "$PSScriptRoot/server/b5_launch.py" $RotationSearch $source
+            if ($LASTEXITCODE -or $search -notmatch '^search:[a-zA-Z0-9_-]+:[a-f0-9]{64}:[a-f0-9]{64}:[0-8]:(none|[0-9]{8}T[0-9]{6}Z\.[a-zA-Z0-9]{8})$') {
+                throw 'Invalid local B5 plan or rotation evidence.'
+            }
+            "--battle-exercise=$search"
+        }
         elseif ($BattleExercise) {
             $mode = if ($NaturalPull) { 'natural' } else { 'matrix' }
             $choice = '0-0'

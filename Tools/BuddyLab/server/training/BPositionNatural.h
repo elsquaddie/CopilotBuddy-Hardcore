@@ -78,7 +78,12 @@ inline void Request(Player* p, PlayerbotAI* ai, MassPractice const& state, Lure&
         LureEvent(p, state, lure, "b1_pull_stand", 0);
         return;
     }
-    for (auto base : {5176u, 8921u})
+    auto* owner = Find(p);
+    bool fast = owner && B5::Fast(Local<BattleMode::Assignment>(*owner).search);
+    auto* moon = fast ? Druid::Learned(p, 8921) : nullptr;
+    if (moon && p->GetPower(POWER_MANA) < FieldDruid::Mana(p, moon) + FieldDruid::Reserve(p, true))
+        fast = false;
+    for (auto base : (fast ? std::array{8921u, 5176u} : std::array{5176u, 8921u}))
     {
         auto* spell = Druid::Learned(p, base);
         if (!Druid::Ready(p, spell) || !p->IsWithinLOSInMap(target)

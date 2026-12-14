@@ -24,6 +24,10 @@ inline bool AdaptiveHeal(Player* p, PlayerbotAI* ai, Rotation& state, float loss
     if (state.heal.spell || state.healRetry || p->GetHealthPct() > 82.f) return false;
     auto hp = p->GetHealthPct();
     bool multiple = p->getAttackers().size() > 1;
+    if (B5::Active() && !multiple && hp > 72.f && hp - 3.f * loss > 70.f)
+        if (auto* owner = Find(p); owner && B5::Conserve(Local<BattleMode::Assignment>(*owner).search)
+            && !p->HasAura(69369))
+            return false;
     bool exposed = false;
     for (auto* enemy : p->getAttackers())
         exposed |= Druid::HostileCast(p, enemy) != nullptr;

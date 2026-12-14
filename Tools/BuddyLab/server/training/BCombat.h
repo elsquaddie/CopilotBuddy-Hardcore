@@ -19,9 +19,17 @@ inline void Rescue(Player* p, PlayerbotAI* ai, Member& member, MassPractice cons
     auto* spell = sSpellMgr->GetSpellInfo(supply->spell);
     if (!spell || !p->GetSpellHistory()->IsReady(spell, supply->item)) return;
     bool ranged = false;
+    unsigned inReach = 0;
     for (auto* enemy : p->getAttackers())
+    {
         ranged |= Druid::HostileCast(p, enemy) || (enemy->ToCreature() && FieldDruid::RangedThreat(enemy->ToCreature()));
-    if (!ranged || p->GetHealthPct() - 2.f * fight.incoming > 42.f) return;
+        if (a.search && enemy->IsAlive() && enemy->GetVictim() == p && enemy->IsWithinMeleeRange(p)) ++inReach;
+    }
+    bool melee = B5::RescueMelee(a.search, p->GetHealthPct(), fight.incoming, inReach);
+    if (!melee && (!ranged || p->GetHealthPct() - 2.f * fight.incoming > 42.f)) return;
+    if (melee && !ranged)
+        Record(p, "b5_melee_rescue", state.serial, inReach, state.elapsed,
+               p->GetGUID().GetCounter(), p->GetHealth(), nullptr, "b5");
     a.releasedForItem = true;
     Record(p, "b2_travel_potion", state.serial, supply->item, state.elapsed,
            p->GetGUID().GetCounter(), p->GetHealth(), nullptr, "b");
