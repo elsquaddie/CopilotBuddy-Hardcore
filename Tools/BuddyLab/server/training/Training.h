@@ -883,6 +883,7 @@ inline bool OrderControlExercise(Player* p, PlayerbotAI* ai, Member const& membe
 
 #include "Duel.h"
 #include "EliteSupplies.h"
+#include "BattleMode.h"
 #include "FieldMedicine.h"
 #include "FieldRotation.h"
 #include "Mass.h"

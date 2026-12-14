@@ -606,6 +606,7 @@ if (( $# )); then shift; fi
 exercise=
 elite_requested=auto
 field_source=
+battle=
 case "$action" in
     start)
         if (( $# )); then
@@ -617,6 +618,7 @@ case "$action" in
                 --duel-exercise) exercise=duel ;;
                 --mass-exercise) exercise=mass; elite_requested=no ;;
                 --elite-exercise) exercise=mass; elite_requested=yes ;;
+                --battle-exercise=*) battle=${!#}; battle=${battle#*=}; exercise=mass ;;
                 --field-exercise=*)
                     field_source=${!#}
                     field_source=${field_source#*=}
@@ -629,6 +631,10 @@ case "$action" in
         (( $# <= 2 )) && [[ ${1:-} != --* && ${2:-} != --* ]] ||
             die 'Usage: training.sh start [ABSOLUTE_SCENARIO_JSON [SPEED]] [--control-exercise|--staged-control-exercise|--caster-exercise|--equal-exercise|--duel-exercise|--mass-exercise|--elite-exercise|--field-exercise=RUN|--no-control-exercise]'
         ;;
+    prepare-battle)
+        [[ $# == 3 && $2 =~ ^[0-9]{8}T[0-9]{6}Z\.[a-zA-Z0-9]{8}$ ]] ||
+            die 'Usage: training.sh prepare-battle ABSOLUTE_SCENARIO_JSON FIELD_SOURCE SPEED'
+        rate_arg "$3" ;;
     snapshot|restore|seed-mass) [[ $# == 1 ]] || die "Usage: training.sh $action NAME" ;;
     speed) [[ $# == 1 ]] || die 'Usage: training.sh speed TARGET' ;;
     setup|build|status|stop|reset) [[ $# == 0 ]] || die "Usage: training.sh $action" ;;
@@ -638,10 +644,27 @@ esac
 exec 9>>"$training_lock"
 flock -n 9 || die 'Another training operation holds the lock.'
 case "$action" in
-    start|snapshot|restore|seed-mass|reset) recover_restore ;;
+    start|snapshot|restore|seed-mass|reset|prepare-battle) recover_restore ;;
 esac
 case "$action" in
-    start) start "${1:-}" "${2:-}" "$exercise" ;;
+    start)
+        if [[ -n $battle ]]; then
+            source "$here/training-battle.sh"
+            battle_prepare "$battle"
+        fi
+        start "${1:-}" "${2:-}" "$exercise" ;;
+    prepare-battle)
+        owned_lab
+        require_stopped
+        [[ ! -e "$core" && ! -L "$core" ]] || die 'A fresh probe needs an empty, seeded training instance'
+        field_source=$2
+        elite_requested=yes
+        check_db
+        python3 -B "$here/training.py" validate "$1" --mass
+        prepare "$1" "$3" mass
+        control_exercise mass stopped
+        install -o root -g buddylab -m640 /dev/null "$state/field-trial-midfight"
+        cat "$core/.training-run" ;;
     seed-mass) restore "$1" seed-mass ;;
     reset) restore '' ;;
     *) "$action" "$@" ;;

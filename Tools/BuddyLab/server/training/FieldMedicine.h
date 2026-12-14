@@ -361,7 +361,9 @@ inline bool WaitForHealTick(Player* p, Member& member)
 {
     auto& state = Local<State>(member);
     auto const& fight = Local<Encounter>(member);
-    bool wait = !p->GetLastPotionId() && !fight.potion && !fight.retry
+    bool safeTick = !BattleMode::Healing(member) || (p->GetHealthPct() - fight.incoming * 1.25f >= 43.f
+        && !p->HasUnitState(UNIT_STATE_CONTROLLED));
+    bool wait = safeTick && !p->GetLastPotionId() && !fight.potion && !fight.retry
         && p->GetHealthPct() <= (p->getAttackers().size() >= 2 ? 70.f : 53.f)
         && !Emergency(p, fight) && OwnHealDue(p, 650);
     if (wait && !state.waitingTick)
@@ -378,6 +380,11 @@ inline bool Tick(Player* p, PlayerbotAI* ai, Member& member, uint32 elapsed, boo
     bool fighting = p->IsInCombat() || !p->getAttackers().empty();
     bool potion = Potion(p, member, state, fighting);
     bool safe = BandageWindow(p, safeWindow);
+    if (safe && fighting && BattleMode::Healing(member))
+        for (auto* enemy : p->getAttackers())
+            if (Druid::HostileCast(p, enemy) || enemy->IsWithinMeleeRange(p) ||
+                !enemy->HasAuraType(SPELL_AURA_MOD_ROOT))
+                safe = false;
     state.retry -= std::min(state.retry, elapsed);
     auto const& fight = Local<Encounter>(member);
     bool itemTick = potion || fight.potionRequested;

@@ -18,6 +18,10 @@ param(
     [switch]$EliteExercise,
     [ValidatePattern('^[0-9]{8}T[0-9]{6}Z\.[a-zA-Z0-9]{8}$')]
     [string]$FieldExercise,
+    [switch]$BattleExercise,
+    [switch]$NaturalPull,
+    [ValidatePattern('^[0-9]{8}T[0-9]{6}Z\.[a-zA-Z0-9]{8}$')]
+    [string]$RotationFrom,
     [switch]$NoControlExercise
 )
 
@@ -50,7 +54,9 @@ if ($Action -eq 'Speed') {
     if ($Speed) { $arguments += "$Speed" }
 }
 
-$exerciseFlags = @($ControlExercise, $StagedControlExercise, $CasterExercise, $EqualExercise, $DuelExercise, $MassExercise, $EliteExercise, $FieldExercise, $NoControlExercise).Where({ $_ })
+if (($NaturalPull -or $RotationFrom) -and !$BattleExercise) { throw 'Use -BattleExercise for local B trials.' }
+if ($BattleExercise -and ($Scenario -or $Speed)) { throw 'Use a restored field snapshot for B trials.' }
+$exerciseFlags = @($BattleExercise, $ControlExercise, $StagedControlExercise, $CasterExercise, $EqualExercise, $DuelExercise, $MassExercise, $EliteExercise, $FieldExercise, $NoControlExercise).Where({ $_ })
 if ($exerciseFlags.Count) {
     if ($Action -ne 'Start') { throw 'Control exercise options require Start.' }
     if ($exerciseFlags.Count -gt 1) { throw 'Specify only one control exercise option.' }
@@ -61,6 +67,20 @@ if ($exerciseFlags.Count) {
         elseif ($DuelExercise) { '--duel-exercise' }
         elseif ($MassExercise) { '--mass-exercise' }
         elseif ($EliteExercise) { '--elite-exercise' }
+        elseif ($BattleExercise) {
+            $mode = if ($NaturalPull) { 'natural' } else { 'matrix' }
+            $choice = '0-0'
+            if ($RotationFrom) {
+                $python = "$PSScriptRoot/tools/lab-risk-venv/Scripts/python.exe"
+            if (!(Test-Path -LiteralPath "$PSScriptRoot/datasets/b4/$RotationFrom-final")) {
+                & $python -X utf8 -B "$PSScriptRoot/server/b_compare.py" $RotationFrom --tag final
+                if ($LASTEXITCODE) { throw 'Could not evaluate the prior local rotation trial.' }
+            }
+            $choice = & $python -X utf8 -B "$PSScriptRoot/server/b_rotation.py" $RotationFrom
+                if ($LASTEXITCODE -or $choice -notmatch '^(0-0|1-0|2-0|3-1|3-2)$') { throw 'Invalid local rotation evidence.' }
+            } else { $RotationFrom = 'none' }
+            "--battle-exercise=$($mode):$($RotationFrom):$choice"
+        }
         elseif ($FieldExercise) { "--field-exercise=$FieldExercise" }
         else { '--no-control-exercise' }
 }

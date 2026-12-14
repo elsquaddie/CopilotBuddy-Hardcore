@@ -10,12 +10,14 @@ struct Hot
 {
     uint32 spell = 0, tick = 0;
     std::time_t applied = 0;
+    bool useful = false;
 };
 
 struct Opening
 {
     uint32 serial = 0, prep = 0, next = 0, pending = 0, count = 0, delay = 0;
     uint32 rooted = 0, lastRoot = 0, rootSpell = 0;
+    uint32 healSource = 0, rawHealth = 0;
     std::array<Hot, 2> hots{};
     Plan plan = Standard;
     bool delayMeasured = false;
@@ -25,6 +27,7 @@ struct Opening
 
 inline bool Enabled()
 {
+    if (BattleMode::Enabled()) return true;
     static bool const enabled = [] {
         std::string requested, current;
         std::ifstream(std::string(Root) + "field-paired-run") >> requested;
@@ -47,7 +50,7 @@ inline bool Challenge()
 // Assign before sealing the initial measurements. Change a resource, not its regen or cost.
 inline void InitialMana(Player* p, Member const& member, MassPractice const& state)
 {
-    if (!Challenge()) return;
+    if (!Challenge() && !BattleMode::Enabled()) return;
     auto cohort = (state.order - 1) / 3;
     auto percent = MassHash(cohort ^ MassHash(member.index + 1)) % 2 ? 25u : 100u;
     p->SetPower(POWER_MANA, p->GetMaxPower(POWER_MANA) * percent / 100u);
@@ -60,11 +63,14 @@ inline bool LegacyCohort(Member const& member, uint32 order)
 
 inline uint32 Arm(Member const& member, uint32 order)
 {
+    if (BattleMode::Enabled()) return 1u;
     return !Enabled() || LegacyCohort(member, order) ? MassArm(member, order) : 2u;
 }
 
-inline Plan Allocate(Member const& member, MassPractice const& state)
+inline Plan PreparePlan(Player*, Member const&, MassPractice const&);
+inline Plan Allocate(Player* p, Member const& member, MassPractice const& state)
 {
+    if (BattleMode::Enabled()) return BattleMode::Healing(member, state) ? PreparePlan(p, member, state) : Standard;
     if (LegacyCohort(member, state.order))
         return Legacy;
     auto place = MassArm(member, state.order);
@@ -77,6 +83,42 @@ inline Plan Allocate(Member const& member, MassPractice const& state)
     if (block <= 2)
         return place == 2 ? Rejuvenate : Regrow;
     return place == 2 ? Both : Rejuvenate;
+}
+
+inline Plan PreparePlan(Player* p, Member const& member, MassPractice const& state)
+{
+    if (!BattleMode::Healing(member, state)) return Standard;
+    uint32 near = 0;
+    bool strong = false;
+    for (auto const& row : state.opponents)
+    {
+        auto* npc = row.guid ? p->GetMap()->GetCreature(row.guid) : nullptr;
+        if (!npc || !npc->IsAlive() || !p->IsWithinLOSInMap(npc)) continue;
+        auto distance = p->GetExactDist(npc);
+        if (FieldDruid::StunWindow(p, npc) >= 3000 ||
+            (!FieldDruid::RangedThreat(npc) && (FieldDruid::RootWindow(p, npc) >= 3000 ||
+                FieldDruid::ApproachWindow(p, npc, distance) > 3000))) continue;
+        if (row.model.level + 2 >= p->GetLevel() || npc->isElite()) ++near;
+        strong |= npc->isElite() || row.model.level >= p->GetLevel() + 2;
+    }
+    uint32 reserve = FieldDruid::Reserve(p, near > 1);
+    auto affordable = [&](uint32 base) {
+        auto* spell = Druid::Learned(p, base);
+        return spell && !p->GetAuraOfRankedSpell(base, p->GetGUID()) && Druid::Ready(p, spell)
+            && FieldDruid::Mana(p, spell) + reserve <= p->GetPower(POWER_MANA);
+    };
+    bool hot = affordable(BHealing::Hot), regrow = affordable(BHealing::Regrowth);
+    auto plan = BHealing::Prepull(near, strong, hot, regrow);
+    if (plan == BHealing::Double)
+    {
+        auto cost = FieldDruid::Mana(p, Druid::Learned(p, BHealing::Hot))
+            + FieldDruid::Mana(p, Druid::Learned(p, BHealing::Regrowth));
+        if (cost + reserve <= p->GetPower(POWER_MANA)) return Both;
+        return Rejuvenate;
+    }
+    if (plan == BHealing::Regrowth) return Regrow;
+    if (plan == BHealing::Hot) return Rejuvenate;
+    return Standard;
 }
 
 // before = plan/spell, after = ms since treatment assignment, hostiles = value.
@@ -109,6 +151,31 @@ inline void Healing(Player* p, Member& member, uint32 gain)
             source = hot.spell;
             ++count;
         }
+    if (BattleMode::Enabled())
+    {
+        auto spell = trial.healSource;
+        trial.healSource = 0;
+        if (spell)
+        {
+            Event(p, state, trial, "b2_raw_heal", spell, trial.rawHealth);
+            Event(p, state, trial, "b2_effective_heal", spell, gain);
+        }
+        auto& rotation = Local<FieldDruid::Rotation>(member);
+        if (gain) Event(p, state, trial, "b2_self_gain", spell, gain);
+        if (gain && count == 1 && source == spell)
+            for (auto& hot : trial.hots)
+                if (hot.spell == source && !hot.useful)
+                {
+                    hot.useful = true;
+                    Event(p, state, trial, "b2_first_useful", source, gain);
+                }
+        if (spell && rotation.direct && rotation.heal.spell == spell)
+        {
+            Event(p, state, trial, "b2_direct_gain", spell, gain);
+            rotation.heal = {};
+            rotation.direct = false;
+        }
+    }
     if (count)
         Event(p, state, trial, count == 1 ? "a3_hot_tick" : "a3_ambiguous_heal", count == 1 ? source : 0, gain);
 }
@@ -125,6 +192,20 @@ inline void ObserveHots(Player* p, MassPractice const& state, Opening& trial)
         Event(p, state, trial, "a3_hot_lost", hot.spell, hot.tick);
         hot = {};
     }
+    if (BattleMode::Enabled() && !trial.staged)
+        for (auto base : {FieldDruid::Rejuvenation, FieldDruid::Regrowth})
+            if (auto* aura = p->GetAuraOfRankedSpell(base, p->GetGUID()))
+            {
+                if (std::any_of(trial.hots.begin(), trial.hots.end(), [&](auto const& h) {return h.spell == aura->GetId();}))
+                    continue;
+                for (auto& h : trial.hots)
+                    if (!h.spell)
+                    {
+                        h = {aura->GetId(), 0, aura->GetApplyTime()};
+                        Event(p, state, trial, "b2_hot_observed", h.spell);
+                        break;
+                    }
+            }
 }
 
 inline bool Prepare(Player* p, PlayerbotAI* ai, MassPractice const& state, Opening& trial)
@@ -165,8 +246,17 @@ inline bool Prepare(Player* p, PlayerbotAI* ai, MassPractice const& state, Openi
         return false;
     }
     Event(p, state, trial, "a3_hot_request", spell->Id, unsigned(spell->GetRank()));
+    if (BattleMode::Enabled())
+        if (auto* owner = Find(p))
+        {
+            auto& rotation = Local<FieldDruid::Rotation>(*owner);
+            rotation.charge = {spell->Id, uint32(p->GetPower(POWER_MANA)), true};
+        }
     if (!Druid::Ready(p, spell) || !ai->CanCastSpell(spell->Id, p) || !ai->CastSpell(spell->Id, p))
     {
+        if (BattleMode::Enabled())
+            if (auto* owner = Find(p))
+                Local<FieldDruid::Rotation>(*owner).charge.Cancel(spell->Id);
         Event(p, state, trial, "a3_hot_refused", spell->Id);
         return false;
     }

@@ -1,5 +1,7 @@
 #pragma once
 #include "PairedOpening.h"
+#include "BPosition.h"
+#include "BPositionNatural.h"
 
 // Training overlay only. No changes to spell, attack or movement mechanics.
 namespace PairedTrial
@@ -13,8 +15,9 @@ inline bool Begin(Player* p, PlayerbotAI*, Member& member, MassPractice const& s
     trial = {};
     trial.serial = state.serial;
     trial.count = initial;
-    trial.plan = Allocate(member, state);
-    trial.tryRoot = trial.plan == Split || trial.plan == SplitHot;
+    trial.plan = Allocate(p, member, state);
+    trial.tryRoot = BattleMode::Enabled() ? BattleMode::Positioning(member, state) && initial >= 2
+                                         : trial.plan == Split || trial.plan == SplitHot;
     Event(p, state, trial, "a3_assignment", trial.plan, state.arm);
     if (trial.plan == Legacy || trial.plan == Standard || trial.plan == Split)
         return false;
@@ -57,9 +60,10 @@ inline bool Release(Player* p, PlayerbotAI* ai, Member& member, MassPractice& st
         }
     }
     Event(p, state, trial, "a3_contact_request", trial.plan, p->GetPower(POWER_MANA));
+    if (BPosition::NaturalPull(p, ai, member, state)) return true;
     for (uint32 i = 0; i < trial.count; ++i)
         units[i]->AI()->AttackStart(p);
-    PracticeAttack(ai).Pull(units[0]);
+    BPosition::Pull(p, ai, member, state, units[0]);
     return true;
 }
 
@@ -212,6 +216,8 @@ inline bool ObserveSplit(Player* p, Member& member, MassPractice const& state, O
 
 inline bool Control(Player* p, PlayerbotAI* ai, Member& member, MassPractice const& state, uint32 elapsed)
 {
+    if (BattleMode::Enabled())
+        return BattleMode::Positioning(member, state) && BPosition::Control(p, ai, member, state, elapsed);
     if (!Enabled())
         return false;
     auto& trial = Local<Opening>(member);

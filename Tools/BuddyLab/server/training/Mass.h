@@ -448,6 +448,7 @@ inline void PositionMassOpponents(MassPractice const& state, std::array<TempSumm
     }
 }
 
+#include "BattleTrial.h"
 #include "PairedTrial.h"
 
 inline MassSetup StartMass(Player* p, PlayerbotAI* ai, Member& member, MassPractice& state,
@@ -475,6 +476,10 @@ inline MassSetup StartMass(Player* p, PlayerbotAI* ai, Member& member, MassPract
         return MassSetup::Catalog;
     if (!FindMassArena(p, state, pattern, near))
         return MassSetup::Arena;
+    // Balance the nearer spawn across both candidate indices, identically
+    // within each triple. Preserve templates, line of sight and both distances.
+    bool mirrored = BPosition::Natural() && state.planned == 2 && (MassHash(seed ^ 0x86bf3u) & 1u);
+    if (mirrored) std::swap(state.positions[0], state.positions[1]);
     uint32 initial = state.layout == 6 ? 2 : state.planned;
     std::vector<Position> staged;
     for (uint32 i = 0; i < initial; ++i)
@@ -518,6 +523,7 @@ inline MassSetup StartMass(Player* p, PlayerbotAI* ai, Member& member, MassPract
     }
     state.order = order;
     state.serial = uint32(member.index + 1) * 1000000 + order;
+    BattleMode::Assign(member, state);
     state.arm = PairedTrial::Arm(member, order);
     state.elapsed = state.quiet = state.roots = state.controlClock = state.casterResponse = state.matchWait = 0;
     state.contact = state.addReleased = false;
@@ -550,6 +556,12 @@ inline MassSetup StartMass(Player* p, PlayerbotAI* ai, Member& member, MassPract
     PairedTrial::InitialMana(p, member, state);
     Record(p, "mass_begin", state.serial, state.arm, p->GetHealth(), MassGuid(state),
            p->GetPower(POWER_MANA), nullptr, "mass");
+    if (BattleMode::Enabled())
+    {
+        auto const& a = Local<BattleMode::Assignment>(member);
+        if (mirrored) Record(p, "b1_mirrored", state.serial, 1, 0, MassGuid(state), 0, nullptr, "b1");
+        Record(p, "b_assignment", state.serial, a.arm, a.variant, MassGuid(state), state.order, nullptr, "b");
+    }
     LabRisk::Observe(p, state.serial, state.arm, units, initial);
     if (FieldTrials())
         FieldMatch::Save(p, member, state, "start", state.serial, state.arm, seed);
@@ -588,9 +600,11 @@ inline MassSetup StartMass(Player* p, PlayerbotAI* ai, Member& member, MassPract
     TraceV2::Begin(p, member, state);
     if (PairedTrial::Begin(p, ai, member, state, units, initial, staged))
         return MassSetup::Ready;
+    if (BPosition::NaturalPull(p, ai, member, state)) return MassSetup::Ready;
     for (uint32 i = 0; i < initial; ++i)
         units[i]->AI()->AttackStart(p);
-    PracticeAttack(ai).Pull(units[0]);
+    if (BattleMode::Positioning(member, state)) BPosition::Pull(p, ai, member, state, units[0]);
+    else PracticeAttack(ai).Pull(units[0]);
     return MassSetup::Ready;
 }
 
@@ -642,6 +656,9 @@ inline void MassKill(Player* p, Member& member, Creature const* killed)
         }
     bool completed = std::all_of(state.opponents.begin(), state.opponents.begin() + state.planned,
                                  [](auto const& npc) { return npc.killed; });
+    if (completed && BattleMode::Enabled() && std::any_of(p->getAttackers().begin(), p->getAttackers().end(),
+        [&](auto* enemy) { return enemy->IsAlive() && !state.Includes(enemy->GetGUID()); }))
+        return;
     if (completed)
         EndMass(p, member, state, MassOutcome::Kill);
     else if (state.layout == 6 && !state.addReleased && state.opponents[0].killed && state.opponents[1].killed)
@@ -744,6 +761,8 @@ inline bool MassRootThird(Player* p, PlayerbotAI* ai, Member& member, MassPracti
 
 #include "GuardedFight.h"
 #include "FieldOffense.h"
+#include "BCombat.h"
+#include "BResume.h"
 
 inline void LogMassFieldDecision(Player* p, MassPractice const& state, char const* event)
 {
@@ -855,6 +874,7 @@ inline bool AdvanceMass(Player* p, PlayerbotAI* ai, Member& member, MassPractice
                uint32(p->GetExactDist(state.fieldDeparture) * 10.f), MassGuid(state),
                uint32(p->getAttackers().size()), nullptr, "mass");
     }
+    if (engaged && BattleMode::Enabled()) BCombat::Rescue(p, ai, member, state);
     Protect(p, ai, member, elapsed, engaged,
             MassFieldTreatment(state.series) && engaged && FieldMedicine::WaitForHealTick(p, member));
     if (state.layout >= 7 && engaged)
@@ -872,6 +892,7 @@ inline bool AdvanceMass(Player* p, PlayerbotAI* ai, Member& member, MassPractice
     for (auto* enemy : p->getAttackers())
         if (!state.Includes(enemy->GetGUID()))
         {
+            if (BCombat::Extra(p, member, state, enemy)) continue;
             InterruptMass(p, member, state, MassInterrupt::HeroAttacker, {}, enemy);
             return true;
         }
@@ -897,7 +918,16 @@ inline bool AdvanceMass(Player* p, PlayerbotAI* ai, Member& member, MassPractice
                 return true;
             }
     }
+    if (BattleMode::Enabled() && !engaged && state.planned && std::all_of(state.opponents.begin(),
+        state.opponents.begin() + state.planned, [](auto const& npc) { return npc.killed; }))
+    {
+        EndMass(p, member, state, MassOutcome::Kill);
+        return true;
+    }
     auto* caster = ObserveMassBattle(p, state);
+    BPosition::NaturalWatch(p, ai, member, state, engaged, elapsed);
+    if (!engaged && BPosition::AwaitingPull(member, state)) return true;
+    if (BCombat::Resume(p, ai, member, state, engaged)) return true;
     if (state.layout == 6 && state.contact && engaged && !state.addReleased && state.elapsed >= 4500)
         if (!ReleaseMassAdd(p, state))
         {
@@ -966,7 +996,10 @@ inline bool AdvanceMass(Player* p, PlayerbotAI* ai, Member& member, MassPractice
             return true;
         }
     }
-    uint32 const arm = FieldMatch::CurrentArm(state);
+    if (engaged && BattleMode::Enabled())
+        if (auto decision = BCombat::Tick(p, ai, member, state, elapsed)) return *decision;
+    bool const holding = BPosition::Holding(p, member);
+    uint32 const arm = holding ? 1u : FieldMatch::CurrentArm(state);
     if (arm == 3)
     {
         trail.Update(p, elapsed);
@@ -1037,7 +1070,7 @@ inline bool AdvanceMass(Player* p, PlayerbotAI* ai, Member& member, MassPractice
         state.fieldRetreat = true;
         LogMassFieldDecision(p, state, "mass_field_retreat");
     }
-    bool taken = TravelSafety(p, ai, member, elapsed, engaged || p->GetVictim(), false, PairedTrial::Challenge());
+    bool taken = TravelSafety(p, ai, member, elapsed, engaged || p->GetVictim(), false, PairedTrial::Challenge() || BattleMode::Enabled());
     if (state.fieldRetreat && !state.fieldWithdrawal && trail.retreating && trail.moving && p->isMoving())
     {
         state.fieldWithdrawal = true;
@@ -1046,7 +1079,7 @@ inline bool AdvanceMass(Player* p, PlayerbotAI* ai, Member& member, MassPractice
         Record(p, "mass_field_withdrawal", state.serial, state.elapsed, p->GetHealth(), MassGuid(state),
                uint32(p->getAttackers().size()), nullptr, "mass");
     }
-    return taken || (engaged && arm == 2 && FieldOffense::Tick(p, ai, member, state));
+    return taken || holding || (engaged && arm == 2 && FieldOffense::Tick(p, ai, member, state));
 }
 
 inline bool RecoverMass(Player* p, PlayerbotAI* ai, Member& member, Practice& practice,

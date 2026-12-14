@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef BUDDY_CAMPAIGN
+#include "BHealingPolicy.h"
+#endif
+
 // Included by Training.h inside BuddyHardcore after the medicine helpers.
 namespace FieldDruid
 {
@@ -16,6 +20,12 @@ struct Rotation
 {
     Pending control;
     Pending heal;
+    uint32 healRetry = 0;
+#ifndef BUDDY_CAMPAIGN
+    BHealing::Charge charge;
+    bool procActive = false;
+#endif
+    bool direct = false;
     uint32 answer = 0;
     uint32 healOpportunity = 0;
     uint32 stepLeft = 0;
@@ -361,6 +371,10 @@ inline bool OpenHealDistance(Player* p, Rotation& state, Member& member)
     return true;
 }
 
+#ifndef BUDDY_CAMPAIGN
+#include "BHealing.h"
+#endif
+
 inline bool StartHeal(Player* p, PlayerbotAI* ai, Druid::Tactics& tactics, Rotation& state, uint32 first, uint32 protection)
 {
     auto const* spell = Druid::Learned(p, first);
@@ -421,6 +435,12 @@ inline bool FieldRotation(Player* p, PlayerbotAI* ai, Member& member, uint32 ela
         return false;
     using namespace FieldDruid;
     auto& state = Local<Rotation>(member);
+    state.healRetry -= std::min(state.healRetry, elapsed);
+#ifdef BUDDY_CAMPAIGN
+    constexpr bool adaptive = false;
+#else
+    bool adaptive = BattleMode::Healing(member);
+#endif
     auto& encounter = Local<Encounter>(member);
     auto& tactics = Local<Druid::Tactics>(member);
     auto& trial = Local<Druid::CasterAttempt>(member);
@@ -430,6 +450,15 @@ inline bool FieldRotation(Player* p, PlayerbotAI* ai, Member& member, uint32 ela
     if (ObserveAura(p, state.control, elapsed, "field_rotation_control_confirmed", "field_rotation_control_unconfirmed"))
         state.healOpportunity = 4000;
     ObserveAura(p, state.heal, elapsed, "field_rotation_heal_confirmed", "field_rotation_heal_unconfirmed");
+#ifndef BUDDY_CAMPAIGN
+    if (adaptive && !state.heal.spell) state.charge = {};
+    if (BattleMode::Enabled())
+    {
+        bool active = p->HasAura(69369);
+        if (active && !state.procActive) Log(p, "b2_proc_active", 69369, p, p->GetHealth(), p->GetComboPoints());
+        state.procActive = active;
+    }
+#endif
     auto* caster = trial.response ? ObjectAccessor::GetUnit(*p, trial.enemy) : SelectCaster(p);
     DruidCasterObserve(p, caster, elapsed);
     if (!trial.response)
@@ -440,7 +469,16 @@ inline bool FieldRotation(Player* p, PlayerbotAI* ai, Member& member, uint32 ela
     // A failed route is not an active escape. Defend during backoff, then
     // give the existing route planner its next attempt without chasing a mob.
     if (trail.retreating && (!trail.escapeFailures || !trail.retry || p->isMoving() || p->IsFalling()))
+    {
+#ifndef BUDDY_CAMPAIGN
+        // Never cancel motion or leave a protected form for a travelling heal.
+        if (adaptive && p->isMoving() && !p->IsFalling() && p->GetHealthPct() <= 72.f &&
+            (p->GetShapeshiftForm() == FORM_NONE || p->GetShapeshiftForm() == FORM_TREE) &&
+            !state.control.spell && !PendingPotion(encounter) && Druid::CanAct(p, tactics))
+            return AdaptiveHeal(p, ai, state, encounter.incoming, 0);
+#endif
         return false;
+    }
     if (PrepareCombatForm(p, ai))
         return true;
     if (PendingPotion(encounter))
@@ -454,7 +492,7 @@ inline bool FieldRotation(Player* p, PlayerbotAI* ai, Member& member, uint32 ela
         p->InterruptSpell(CURRENT_GENERIC_SPELL);
         return true;
     }
-    if (p->GetHealthPct() < 44.f)
+    if (!adaptive && p->GetHealthPct() < 44.f)
         return false;
     if (state.heal.spell || state.control.spell || trial.response)
         if (auto* own = p->GetCurrentSpell(CURRENT_GENERIC_SPELL))
@@ -490,6 +528,18 @@ inline bool FieldRotation(Player* p, PlayerbotAI* ai, Member& member, uint32 ela
     auto* hostile = Druid::HostileCast(p, caster);
     if (hostile && !trial.response && p->GetHealthPct() > 62.f && ReserveInterrupt(p, caster, *hostile))
         return true;
+#ifndef BUDDY_CAMPAIGN
+    if (adaptive)
+    {
+        if (state.heal.spell || state.control.spell) return false;
+        if ((!recentlyHerbal || severe) && AdaptiveHeal(p, ai, state, encounter.incoming, protection))
+            return true;
+        if (p->GetHealthPct() >= 64.f && p->GetHealthPct() <= 77.f && !hot &&
+            (TryRoots(p, ai, tactics, state, protection) || (!trail.retreating && OpenHealDistance(p, state, member))))
+            return true;
+        return !hot && (!recentlyHerbal || severe) && PrepareHeal(p, ai, tactics, state, encounter.incoming);
+    }
+#endif
     if (!state.heal.spell && (!recentlyHerbal || severe) && p->GetHealthPct() <= (state.healOpportunity ? 86.f : 79.f))
     {
         auto const* regrowth = Druid::Learned(p, Regrowth);

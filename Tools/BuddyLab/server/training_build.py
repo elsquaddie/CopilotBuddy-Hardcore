@@ -81,6 +81,12 @@ def write_training_headers(output):
     movement = (TRAINING.parent / 'hardcore/Retreat.h').read_text()
     movement = change(movement, 'namespace BuddyHardcore\n{',
                       'namespace BuddyHardcore\n{\nvoid TrainingMove(Player*, Position const&, bool);')
+    redirect = 'inline bool Redirect(Player* p, Trail& t, bool escape, float heading)'
+    movement = change(movement, redirect,
+                      'inline void TrainingExit(Player*, Trail&, Neighbors const&, Route&, float&);\n' + redirect)
+    progress = '            if (proposed >= t.farthestExit + 2.f && !best.adds)'
+    movement = change(movement, progress,
+                      '            TrainingExit(p, t, near, best, proposed);\n' + progress)
     call = '    p->GetMotionMaster()->MoveSplinePath(&best.points);'
     tail = '\n    Record(p, escape ?'
     movement = change(movement, call + tail,
@@ -121,19 +127,38 @@ bool TrainingSuppressFlee(Player* player)
     return player && (player->getClass() == CLASS_MAGE ? DuelSuppressFlee(player) : MassSuppressFlee(player));
 }
 
+#include "BHealingAudit.h"
+
 class TrainingDeaths final : public UnitScript
 {
 public:
-    TrainingDeaths() : UnitScript("buddylab_training_deaths", true, {UNITHOOK_ON_UNIT_DEATH, UNITHOOK_ON_DAMAGE, UNITHOOK_ON_HEAL}) { }
+    TrainingDeaths() : UnitScript("buddylab_training_deaths", true, {UNITHOOK_ON_UNIT_DEATH, UNITHOOK_ON_DAMAGE, UNITHOOK_ON_HEAL, UNITHOOK_MODIFY_HEAL_RECEIVED, UNITHOOK_MODIFY_SPELL_DAMAGE_TAKEN}) { }
 
     void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
     {
         TraceV2::Damage(attacker, victim, damage);
     }
 
+    void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* info) override
+    {
+        BPosition::NaturalHit(target, attacker, damage, info);
+    }
+
+    void ModifyHealReceived(Unit* target, Unit* healer, uint32& health, SpellInfo const* spell) override
+    {
+        if (!BHealing::Self(target, healer) || !BattleMode::Enabled()) return;
+        if (auto* p = healer->ToPlayer())
+            if (auto* m = Find(p))
+            {
+                auto& trial = Local<PairedTrial::Opening>(*m);
+                trial.healSource = spell ? spell->Id : 0;
+                trial.rawHealth = health;
+            }
+    }
+
     void OnHeal(Unit* healer, Unit* receiver, uint32& gain) override
     {
-        if (healer && healer == receiver)
+        if (BHealing::Self(receiver, healer))
             if (auto* p = healer->ToPlayer())
                 if (auto* m = Find(p))
                     PairedTrial::Healing(p, *m, gain);
@@ -161,6 +186,7 @@ public:
                   '''void AddPlayerbotsScripts()
 {
     new BuddyHardcore::PracticeSpells();
+    new BuddyHardcore::BHealingCosts();
     new BuddyHardcore::TrainingDeaths();''')
     text = change(text, 'BuddyHardcore::Tick(player, botAI, *member, diff)',
                   'BuddyHardcore::TrainingTick(player, botAI, *member, diff)')
