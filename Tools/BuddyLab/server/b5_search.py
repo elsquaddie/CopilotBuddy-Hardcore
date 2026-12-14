@@ -4,7 +4,6 @@ from hashlib import sha256
 import json
 from math import dist
 from pathlib import Path
-import re
 import sys
 
 import a1_trace
@@ -13,9 +12,9 @@ import a4_data
 import b5_progress
 import b_trials
 import field_match
+from trial_archive import IDS
 
 DATA = Path(__file__).resolve().parents[1] / 'datasets'
-IDS = re.compile(r'[0-9]{8}T[0-9]{6}Z\.[a-zA-Z0-9]{8}')
 
 
 def assign(index, order, nominee, version=2):

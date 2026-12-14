@@ -11,6 +11,7 @@ from b_summary import slices, changes, probes
 from b_models import models
 from b_review import replay
 from b_trials import read
+from trial_archive import require_closed
 
 
 def validate(frozen, keys, run):
@@ -23,15 +24,6 @@ def validate(frozen, keys, run):
     if not independence(report['keys'], keys):
         raise ValueError('A new holdout needs separate heroes, seeds, opponents and areas')
     return f"{report['arm']}/{report['variant']}"
-
-
-def require_closed(folder):
-    run = json.loads((folder / 'mass_run.json').read_bytes())['run']
-    if run != folder.name or (folder / 'mass_open.jsonl').stat().st_size:
-        raise ValueError('Mismatched or unfinished training archive')
-    summary = (folder / 'summary.md').read_text(encoding='utf-8')
-    if not any(line.startswith('Процесс мира завершён.') for line in summary.splitlines()):
-        raise ValueError('Wait for the final training export')
 
 
 def analysis(folder, dest, frozen=None):
