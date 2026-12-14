@@ -1,5 +1,6 @@
 internal sealed class Director(bool includeDelivery, bool offline=false,bool rite=false,bool campOnly=false,bool secondary=false,bool autonomous=false,CombatExperience? experience=null)
 {
+    internal TrialIntent? TrialIntent {get;init;}
     public QuestAgenda Agenda {get;init;}=new();
 
     // The local simulator supplies a catalogue and a preloaded index. It runs the
@@ -136,6 +137,11 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     private static bool Ready(Snapshot s,int id)=>s.CanTurnIn(id);
     public ActionPlan Step(Snapshot s)
     {
+        if(offline && TrialIntent!=null)
+        {
+            TrialIntent.Observe(s,Agenda);
+            if(TrialIntent.Current?.Choice.Kind==IntentKind.Stop) return new(Op.Stop,"остановка испытания");
+        }
         var action=Decide(s);
         if(autonomous && !s.Combat && !s.Dead && !s.Blocked && !s.Units.Any(u=>u.Attacker && !u.Dead))
             Agenda.Save(s.Time);
@@ -231,7 +237,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         if(gathered!=0 && s.Time<gatherUntil && s.Resources?.Any(x=>x.Id==gathered)==true)
             return Hold(s,"жду добычу из объекта");
         var loot=travel.Prefer(s.Units.Where(u=>u.Dead && u.OwnLoot && s.Pos.Distance(u.Pos)<40 &&
-                travel.Allowed("loot"+u.Id,s.Time)),u=>"loot"+u.Id,u=>s.Pos.Distance(u.Pos));
+                travel.Allowed("loot"+u.Id,s.Time) && (TrialIntent?.Allows(IntentKind.Loot,u.Id)??true)),u=>"loot"+u.Id,u=>s.Pos.Distance(u.Pos));
         if(loot is {Reach:true} && s.Slots>0) return Collect(s,loot);
         if(live && s.Time<checkBodiesUntil) return Hold(s,"проверяю добычу после боя");
         if(live && travel.Focus?.Job==Job.Rest && s.Calm) travel.Complete();
@@ -356,6 +362,8 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
                 (!managed || !Agenda.Cooling(p.Quest,s.Time))).Select(t=>t.Quest).Distinct().ToArray() ??
             s.Journal!.Where(j=>j.Phase==Stage.Active && World.CombatQuest(j.Id)).Select(j=>j.Id).ToArray();
         campOrigin??=s.Pos;
+        if(TrialIntent?.Current is {Choice.Kind:IntentKind.Review,Quest:>0} pending && pending.Quest==Agenda.Primary)
+            return Hold(s,"сверяю сохранённый шаг",pending.Quest);
         if(managed && Agenda.Checking) return Hold(s,"сверяю этап основного задания",Agenda.Primary);
         progress.Primary=Agenda.Primary;
         if(autonomous && pull==0 && progress.Watch(s,travel,strategy) is { } redirect)
@@ -554,12 +562,14 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         var targets=strategy.Targets(s,unfinished,travel);
         if(pull==0 && travel.Focus?.Job!=Job.Hunt && s.Resources is { } nodes)
         {
-            var node=travel.Prefer(nodes.Where(r=>QuestRanking.CanGather(s,r,travel) &&
-                    unfinished.Any(q=>s.Wants(q,r.Entry,true))),
-                r=>"resource"+r.Id,r=>r.Pos.Distance(s.Pos));
+            var options=nodes.Where(r=>QuestRanking.CanGather(s,r,travel) &&
+                unfinished.Any(q=>s.Wants(q,r.Entry,true)));
+            if(TrialIntent!=null) options=TrialIntent.Prefer(s,options);
+            var node=travel.Prefer(options,r=>"resource"+r.Id,r=>r.Pos.Distance(s.Pos));
             if(node!=null)
             {
                 int quest=unfinished.First(q=>s.Wants(q,node.Entry,true));
+                TrialIntent?.Bind(s,quest,node.Entry,true);
                 string key="resource"+node.Id;
                 if(!node.Reach) return travel.Go(s,[new(Job.Gather,quest,node.Pos,node.Id,key,3)]);
                 travel.Arrive(new(Job.Gather,quest,node.Pos,node.Id,key,3));
@@ -615,6 +625,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
                     }
                     cmd=cmd with {Forecast=forecast};
                 }
+                TrialIntent?.Bind(s,cmd.Quest,near.Entry,false);
                 if(pull==0){pull=near.Id;pullExpires=s.Time+6;}
                 nextContact=s.Time+.15;
             }
@@ -649,7 +660,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
             if(current) travel.Complete();
             return null;
         }
-        var cache=travel.Prefer((s.Resources??[]).Where(r=>r.Cache && travel.Allowed("cache"+r.Id,s.Time) &&
+        var cache=travel.Prefer((s.Resources??[]).Where(r=>r.Cache && (TrialIntent?.Allows(IntentKind.Cache,r.Id)??true) && travel.Allowed("cache"+r.Id,s.Time) &&
             r.Pos.Distance(s.Pos)<=45 && !Passage.Unsafe(s,r.Pos) && !s.Units.Any(u=>u.Hostile &&
                 !u.Dead && u.Pos.Flat(r.Pos)<Passage.Buffer(u))),r=>"cache"+r.Id,r=>r.Pos.Distance(s.Pos));
         if(cache==null)

@@ -3,6 +3,20 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--intent"])
+{
+    IntentChoicesTests.Run();
+    IntentJournalTests.Run();
+    IntentSessionTests.Run();
+    return;
+}
+
+if(args is ["--intent-replay",..var archives])
+{
+    IntentReplay.Run(archives);
+    return;
+}
+
 if(args is ["--scene",var width,var height,var rate])
 {
     VisionReplay.Run(Console.OpenStandardInput(),int.Parse(width,CultureInfo.InvariantCulture),

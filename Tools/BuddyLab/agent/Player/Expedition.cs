@@ -5,11 +5,11 @@ using System.Text.Json;
 
 internal static partial class Expedition
 {
-    private sealed record Options(string Scenario,int Runs,int Seed,int Rate,int Seconds,int Hz,int Workers)
+    private sealed record Options(string Scenario,int Runs,int Seed,int Rate,int Seconds,int Hz,int Workers,bool Intent)
     {
         public static Options Parse(string[] args)
         {
-            var allowed=new HashSet<string>{"--scenario","--runs","--seed","--rate","--seconds","--hz","--workers"};
+            var allowed=new HashSet<string>{"--scenario","--runs","--seed","--rate","--seconds","--hz","--workers","--intent"};
             Dictionary<string,string> values=[];
             for(int i=0;i<args.Length;i+=2)
                 if(i+1>=args.Length || !allowed.Contains(args[i]) || !values.TryAdd(args[i],args[i+1]))
@@ -21,7 +21,7 @@ internal static partial class Expedition
             }
             int runs=Number("--runs",1,1,10000);
             return new(values.GetValueOrDefault("--scenario","starter"),runs,Number("--seed",1201,0,int.MaxValue-runs),
-                Number("--rate",0,0,1000),Number("--seconds",1800,1,3600),Number("--hz",20,5,60),Number("--workers",1,1,4));
+                Number("--rate",0,0,1000),Number("--seconds",1800,1,3600),Number("--hz",20,5,60),Number("--workers",1,1,4),Number("--intent",0,0,1)==1);
         }
     }
 
@@ -112,7 +112,9 @@ internal static partial class Expedition
         var spec=data.Spec;
         var world=new TrialWorld(data,seed,physics);
         var record=new FileInfo(Path.Combine(folder,$"{seed}.goal.json"));
-        Director Create()=>new(spec.Map,data.Contacts,data.Map,spec.Restart?QuestAgenda.Isolated(record):new(),CombatExperience.Load(),world.Tour);
+        var intent=config.Intent ? new TrialIntent(folder,seed,data.Spec.Map) : null;
+        Director Create()=>new(spec.Map,data.Contacts,data.Map,spec.Restart?QuestAgenda.Isolated(record):new(),CombatExperience.Load(),world.Tour)
+            { TrialIntent=intent };
         Director director=Create();
         var trace=new List<string>();
         using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -143,6 +145,7 @@ internal static partial class Expedition
             {
                 int before=director.Agenda.Primary;
                 replans+=director.Replans;
+                intent?.Restart(time);
                 director=Create();
                 restarted=true;
                 if(director.Agenda.Primary!=before){outcome="lost-goal";break;}
@@ -188,6 +191,7 @@ internal static partial class Expedition
             }
             if(action.Op is Op.Done or Op.Stop){outcome="premature-"+action.Op;break;}
         }
+        intent?.Finish();
         var result=new Result(spec.Name,seed,outcome is "rewarded" or "survived" or "visited",outcome,Math.Round(time,4),tick,world.Paid,world.Kills,world.Respawns,
             world.HitsTaken,world.MinHp,world.BadCommands,world.Denied,replans+director.Replans,(int)world.Distance,
             world.Blocked,world.Attacked,restarted,world.Dropped,world.SawPatrol,world.CombatStats,world.Tour?.Stats,world.Issued,
