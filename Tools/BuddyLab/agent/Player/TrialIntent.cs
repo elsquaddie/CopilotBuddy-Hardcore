@@ -13,7 +13,7 @@ internal sealed class TrialIntent(string folder,int seed,int map)
     private int committed;
     public IntentDecision? Current=>session.Current;
 
-    public void Observe(Snapshot s,QuestAgenda agenda)
+    public void Observe(Snapshot s,QuestAgenda agenda,bool preferLoot=false)
     {
         int id=agenda.Primary;
         // An explicit deferral by the quest owner supersedes an old target.
@@ -21,7 +21,7 @@ internal sealed class TrialIntent(string folder,int seed,int map)
         committed=id;
         QuestOffer[] offers=id>0?[new(id,map,0)]:[];
         var previous=Current;
-        var result=session.Decide(s,s.Time,offers);
+        var result=session.Decide(s,s.Time,offers,preferLoot:preferLoot);
         if(previous?.Choice.Kind!=result.Choice.Kind)
             Count(decisions,result.Choice.Kind.ToString());
         if(session.LastExit!=null) Count(exits,session.LastExit);

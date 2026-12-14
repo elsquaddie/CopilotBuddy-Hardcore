@@ -94,7 +94,11 @@ internal sealed partial class TrialWorld
     public int Denied {get;private set;}
     public double Distance {get;private set;}
 
-    public TrialWorld(TrialData scenario,int seed,Pathfinder terrain)
+    public TrialInventory? Inventory {get;}
+    // TrialWorld has one actor. Every spawned cache is initially unclaimed.
+    public ulong[] FreeCaches()=>resources.Where(r=>r.Cache).Select(r=>r.Id).ToArray();
+
+    public TrialWorld(TrialData scenario,int seed,Pathfinder terrain,bool economy=false)
     {
         data=scenario;
         physics=terrain;
@@ -105,6 +109,11 @@ internal sealed partial class TrialWorld
         water=Spec.Water;
         slots=Spec.BagSlots;
         junk=Spec.Merchant;
+        if(economy)
+        {
+            Inventory=new(data);
+            coins=Spec.Market?.StartCoins??0;
+        }
         counts=new int[data.Goals.Length];
         paid=new(Spec.Prerequisites??[]);
         if(Spec.Tour!=null) Tour=new TrialTour(scenario,seed);
@@ -180,6 +189,7 @@ internal sealed partial class TrialWorld
             casting?.spell.Rank??0,false,Mark:mark,MaxHealth:Spec.Hp,StompReady:now>=stompUntil);
         var town=new CampFrame(Spec.Merchant && camp.Distance(pos)<60?[new(1,2,camp,Near(camp),true,false)]:[],
             junk?[new(7,8,0,0,1,15)]:[],coins,[],true,ClassReviewed:Spec.Level);
+        Inventory?.Observe(pos,ui,ref bag,ref town);
         Tour?.Observe(pos,slots,water);
         return observations.Update(new(tick,now,pos,Stage.Absent,Stage.Absent,units,ui,Slots:slots,
             Level:Spec.Level,Hp:Percent(hp,Spec.Hp),Mana:Percent(mana,Spec.Mana),Combat:Fighting,Moving:destination!=null,
@@ -195,6 +205,7 @@ internal sealed partial class TrialWorld
             if(!Open(part.Quest) || counts[i]>=part.Need || item!=(part.Item>0) ||
                 !(node?part.Objects:part.Creatures).Contains(entry)) continue;
             if(item && !node && random.NextDouble()*100>=data.Chance(entry,part.Item)) continue;
+            if(item) Inventory?.Receive(part.Item);
             counts[i]++;
         }
     }

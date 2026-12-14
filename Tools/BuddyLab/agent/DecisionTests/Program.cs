@@ -3,6 +3,20 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--economy-replay",..var stockLogs])
+{
+    EconomyReplay.Run(stockLogs);
+    return;
+}
+
+if(args is ["--economy"])
+{
+    EconomyTests.Run();
+    ItemPolicyTests.Run();
+    BagBudgetTests.Run();
+    return;
+}
+
 if(args is ["--district"])
 {
     QuestEligibilityTests.Run();

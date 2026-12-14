@@ -1,6 +1,7 @@
 internal sealed class Director(bool includeDelivery, bool offline=false,bool rite=false,bool campOnly=false,bool secondary=false,bool autonomous=false,CombatExperience? experience=null)
 {
     internal TrialIntent? TrialIntent {get;init;}
+    internal TrialEconomy? Economy {get;init;}
     public QuestAgenda Agenda {get;init;}=new();
 
     // The local simulator supplies a catalogue and a preloaded index. It runs the
@@ -141,7 +142,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     {
         if(offline && TrialIntent!=null)
         {
-            TrialIntent.Observe(s,Agenda);
+            TrialIntent.Observe(s,Agenda,Economy!=null && !recovering);
             if(TrialIntent.Current?.Choice.Kind==IntentKind.Stop) return new(Op.Stop,"остановка испытания");
         }
         var action=Decide(s);
@@ -266,6 +267,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
                 if(s.Slots>1 && !Agenda.Deliver && !Discovery.NeedsBagSpace(s) && Treasure(s) is { } cache)
                     return cache;
             }
+            if(itinerary!=null && Economy?.AtShop(s,travel,camp) is { } service) return service;
             return itinerary?.Next(s,travel)??Field(s);
         }
         if(s.Mana<12) return Hold(s,"восстановление");

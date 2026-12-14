@@ -49,7 +49,8 @@ internal static partial class Expedition
             "--runs",retry.Length.ToString(),"--seconds",settings.GetProperty("Seconds").GetInt32().ToString(),
             "--hz",settings.GetProperty("Hz").GetInt32().ToString(),"--workers",settings.GetProperty("Workers").GetInt32().ToString(),
             "--intent",settings.TryGetProperty("Intent",out var mode) && mode.GetBoolean()?"1":"0",
-            "--district",settings.TryGetProperty("District",out var d) && d.GetBoolean()?"1":"0"]);
+            "--district",settings.TryGetProperty("District",out var d) && d.GetBoolean()?"1":"0",
+            "--economy",settings.TryGetProperty("Economy",out var e) && e.GetBoolean()?"1":"0"]);
         return RunBatch(options,retry);
     }
 }

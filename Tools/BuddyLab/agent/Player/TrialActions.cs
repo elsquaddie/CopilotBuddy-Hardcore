@@ -56,6 +56,8 @@ internal sealed partial class TrialWorld
             ui.Pane is Pane.Gossip or Pane.Offer or Pane.Progress or Pane.Reward)
         {ui=new();providerId=0;return "close";}
         if(Fighting || s.Moving || s.Casting) return "held";
+        if(Spec.Market!=null && a.Op is Op.VisitVendor or Op.Sell or Op.BuyBag or Op.EquipBag or Op.Equip)
+            return Inventory!.Trade(s,a,ref ui,ref coins,ref slots);
         switch(a.Op)
         {
             case Op.Drink when water>0 && now>=drinkUntil && a.Item==s.Bag!.Drink:

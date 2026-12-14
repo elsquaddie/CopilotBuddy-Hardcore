@@ -1,0 +1,13 @@
+[
+  {"Stack":{"Guid":101,"Item":90001,"Bag":0,"Slot":1,"Count":1,"Price":20,"Quality":2,"Kind":"incompatible-armor"},"Evaluated":true,"IncompatibleArmor":true},
+  {"Stack":{"Guid":102,"Item":90002,"Bag":0,"Slot":2,"Count":1,"Price":30,"Quality":3,"Kind":"incompatible-armor"},"Evaluated":true,"IncompatibleArmor":true},
+  {"Stack":{"Guid":103,"Item":90003,"Bag":0,"Slot":3,"Count":2,"Price":5,"Quality":0,"Kind":"junk"},"Evaluated":true},
+  {"Stack":{"Guid":104,"Item":90004,"Bag":0,"Slot":4,"Count":1,"Price":40,"Quality":2,"Kind":"spare"},"Evaluated":true,"Upgrade":{"Item":90004,"Slot":5,"Old":90011,"Guid":104,"Gain":3}},
+  {"Stack":{"Guid":105,"Item":90005,"Bag":0,"Slot":5,"Count":1,"Price":40,"Quality":0,"Kind":"junk"},"Evaluated":true,"Quest":true},
+  {"Stack":{"Guid":106,"Item":90006,"Bag":0,"Slot":6,"Count":1,"Price":40,"Quality":0,"Kind":"junk"},"Evaluated":true,"Protected":true},
+  {"Stack":{"Guid":107,"Item":90007,"Bag":0,"Slot":7,"Count":1,"Price":40,"Quality":0,"Kind":"junk"},"Evaluated":true,"Reagent":true},
+  {"Stack":{"Guid":108,"Item":90008,"Bag":0,"Slot":8,"Count":1,"Price":40,"Quality":0,"Kind":"junk"},"Evaluated":true,"WouldImprove":true},
+  {"Stack":{"Guid":109,"Item":90009,"Bag":0,"Slot":9,"Count":1,"Price":40,"Quality":0,"Kind":"junk"},"Evaluated":true,"Special":true},
+  {"Stack":{"Guid":110,"Item":90010,"Bag":0,"Slot":10,"Count":1,"Price":40,"Quality":0,"Kind":"junk"},"Evaluated":false},
+  {"Stack":{"Guid":111,"Item":90011,"Bag":-1,"Slot":5,"Count":1,"Price":15,"Quality":1,"Kind":"spare"},"Evaluated":true,"Equipped":true}
+]

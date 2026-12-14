@@ -16,7 +16,7 @@ internal sealed partial class IntentSession
     public string? LastRelease {get;private set;}
     public IntentDecision? Current {get;private set;}
 
-    public IntentDecision Decide(Snapshot s,double now,IReadOnlyList<QuestOffer> offers,bool stop=false)
+    public IntentDecision Decide(Snapshot s,double now,IReadOnlyList<QuestOffer> offers,bool stop=false,bool preferLoot=false)
     {
         if(Current?.Choice.Kind==IntentKind.Stop) return Current;
         if(stop || s.Dead || s.Hp<=0)
@@ -41,7 +41,7 @@ internal sealed partial class IntentSession
         var focus=moved || restored ? null : previous;
         restored=false;
         Expire(s,focus);
-        var choice=IntentChoices.Select(s,focus,c=>!avoided.ContainsKey(c));
+        var choice=IntentChoices.Select(s,focus,c=>!avoided.ContainsKey(c),preferLoot);
         if(choice?.Kind==IntentKind.Defend || s.Combat)
         {
             if(focus?.Kind==IntentKind.Cache) avoided[focus]=s.Time+30;

@@ -37,7 +37,8 @@ internal sealed record TrialEncounter(AttackerSpec[] Enemies,int MinKills,int In
 internal sealed record TrialSpec(string Name,int Map,int Zone,int Level,int Hp,int Mana,int[] Quests,
     int[] Delivery,Ability[] Skills,int Hit,int Damage,int[]? Prerequisites=null,Dictionary<int,Choice[]>? Rewards=null,
     Point? Start=null,bool Attack=false,bool Restart=false,bool Block=false,bool DropCommand=false,
-    int Water=20,int InitialMana=100,int BagSlots=14,bool Merchant=false,bool Patrol=false,TrialEncounter? Encounter=null,TourSpec? Tour=null);
+    int Water=20,int InitialMana=100,int BagSlots=14,bool Merchant=false,bool Patrol=false,TrialEncounter? Encounter=null,TourSpec? Tour=null,
+    MarketSpec? Market=null);
 internal sealed class TrialData
 {
     public readonly TrialSpec Spec;
@@ -46,6 +47,7 @@ internal sealed class TrialData
     public readonly QuestPart[] Goals;
     public readonly Spawn[] Spawns;
     public readonly Point[] Stops;
+    public readonly BagModel? Offer;
     public readonly RidePlan? Ride;
     public readonly TrialLoot[] Loot;
     public readonly Dictionary<int,TrialMob> Types;
@@ -59,6 +61,7 @@ internal sealed class TrialData
         Spec=spec;
         Map=map;
         Stops=TrialTour.Coordinates(spec,map);
+        if(spec.Market!=null) Offer=WorldCompiler.MarketOffer(spec.Tour!.Residents[0]);
         if(spec.Tour?.Lift is int lift)
         {
             if(spec.Tour.Zones!=null || spec.Tour.Caches!=null) throw new InvalidDataException("Unexpected lift itinerary");

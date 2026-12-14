@@ -1,7 +1,8 @@
 // Snapshot-only advice. The caller owns pauses, expiry and proof of any effect.
 internal static class IntentChoices
 {
-    public static IntentChoice? Select(Snapshot s,IntentChoice? current,Func<IntentChoice,bool> allowed)
+    public static IntentChoice? Select(Snapshot s,IntentChoice? current,Func<IntentChoice,bool> allowed,
+        bool preferLoot=false)
     {
         if(s.Dead || s.Hp<=0 || s.Blocked) return new(IntentKind.Stop);
         if(s.Units.Any(u=>u.Attacker && !u.Dead))
@@ -12,6 +13,16 @@ internal static class IntentChoices
             return attacker is {Id:>0} ? new(IntentKind.Defend,attacker.Id) : new(IntentKind.Wait);
         }
         if(s.Combat || s.Casting || s.Ui.Pane==Pane.Other) return new(IntentKind.Wait);
+        // During the post-combat check, natural regeneration can clear the
+        // need for rest before the director ever starts it. Do not retain the
+        // recovery threshold over nearby loot once both agree it is safe.
+        if(preferLoot && current?.Kind==IntentKind.Recover && !NeedsRest(s,null) &&
+            s.Slots>0 && !s.Returning && !s.Guarding &&
+            s.Bag is {Drinking:false,Eating:false} && s.Ui.Pane==Pane.None)
+        {
+            var near=s.Units.Where(u=>u.Dead && u.OwnLoot && u.Reach).Select(u=>(u.Id,u.Pos));
+            if(Prefer(s,IntentKind.Loot,near,current,allowed) is { } ready) return ready;
+        }
         if(NeedsRest(s,current)) return new(IntentKind.Recover);
         if(s.Ui.Pane==Pane.Loot)
         {
