@@ -30,13 +30,15 @@ def screen(probe,map_id,edge):
     return dict(direct=status,paths=paths),audit
 
 
-def _run(probe,atlas,job,choice,rows,period):
+def _run(probe,atlas,job,choice,rows,period,leg_factory=None):
     goal = next(g for g in job.goals if g.name==choice['goal'])
     for key in ('out','back'):
         path = choice[key]
         pair = dict(leg=key)
         for option in ('control','motion'):
             guard = Guard(atlas,probe,job,goal,key=='back',rows)
+            if leg_factory is not None and option=='motion':
+                pair['input'] = leg_factory(key,path,guard)
             pair[option] = simulate(option+'/'+key,path['points'],path['depart'],guard,
                                     period=period,preload=option=='motion')
         yield pair
@@ -44,7 +46,7 @@ def _run(probe,atlas,job,choice,rows,period):
             break
 
 
-def review(atlas,job,rows,geometry,probe,period=.05,pending=None):
+def review(atlas,job,rows,geometry,probe,period=.05,pending=None,*,leg_factory=None):
     original = compare(atlas,job,rows,geometry,pending)
     report = original
     audit,trips = [],[]
@@ -57,7 +59,7 @@ def review(atlas,job,rows,geometry,probe,period=.05,pending=None):
         # Price the new coordinates from scratch. The old C2 choice is not a permit.
         report = compare(atlas,job,rows,checked,pending)
         if report['action'] in MOVES:
-            trips = list(_run(probe,atlas,job,report['choice'],rows,period))
+            trips = list(_run(probe,atlas,job,report['choice'],rows,period,leg_factory))
     return _summary(original,report,audit,trips)
 
 
@@ -74,15 +76,15 @@ def _summary(original,report,audit,trips):
                 choice=(report['choice'] or {}).get('goal'),corridors=audit,trips=trips)
 
 
-def _retry(atlas,case,job,probe,period,ticket):
+def _retry(atlas,case,job,probe,period,ticket,leg_factory=None):
     for update in case.get('updates',[]):
         current = replace(job,now=update['now'])
         obs = c2.simulated(update['observations'],job.map_id,'scenario:'+case['name'])
         rows,requests = prepare(atlas,current,obs)
-        yield review(atlas,current,rows,routes(requests),probe,period,pending=ticket)
+        yield review(atlas,current,rows,routes(requests),probe,period,pending=ticket,leg_factory=leg_factory)
 
 
-def evaluate(root,cases,probe,period):
+def evaluate(root,cases,probe,period,*,leg_factory=None):
     result = {}
     for _,group in groupby(sorted(cases,key=c2.profile),key=c2.profile):
         batch = list(group)
@@ -100,9 +102,9 @@ def evaluate(root,cases,probe,period):
             if not name or name in result:
                 raise ValueError('Missing or duplicate mission name')
             geometry = [next(edges) for _ in range(count)]
-            result[name] = record = review(atlas,job,rows,geometry,probe,period)
+            result[name] = record = review(atlas,job,rows,geometry,probe,period,leg_factory=leg_factory)
             if record['wait']:
-                record['updates'] = list(_retry(atlas,case,job,probe,period,record['wait']))
+                record['updates'] = list(_retry(atlas,case,job,probe,period,record['wait'],leg_factory))
     return result
 
 

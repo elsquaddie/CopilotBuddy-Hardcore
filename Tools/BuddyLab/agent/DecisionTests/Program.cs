@@ -3,6 +3,13 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--scene",var width,var height,var rate])
+{
+    VisionReplay.Run(Console.OpenStandardInput(),int.Parse(width,CultureInfo.InvariantCulture),
+        int.Parse(height,CultureInfo.InvariantCulture),int.Parse(rate,CultureInfo.InvariantCulture));
+    return;
+}
+
 static void Check(bool ok,string description)
 {
     if(!ok) throw new InvalidOperationException(description);

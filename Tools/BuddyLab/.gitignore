@@ -165,3 +165,17 @@
 !/server/training/C3Footing.cpp
 !/server/training/c3-lift.json
 !/server/training/c3.json
+!/server/c4.py
+!/server/c4_archive.py
+!/server/c4_archive_test.py
+!/server/c4_driver.py
+!/server/c4_driver_test.py
+!/server/c4_loop.py
+!/server/c4_loop_test.py
+!/server/c4_routes.py
+!/server/c4_routes_test.py
+!/server/c4_stats.py
+!/server/c4_stats_test.py
+!/server/c4_test.py
+!/server/c4_vision.py
+!/server/c4_vision_test.py
