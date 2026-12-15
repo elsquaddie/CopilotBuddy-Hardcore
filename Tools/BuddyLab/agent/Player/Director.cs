@@ -461,7 +461,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         if(!managed) return Hunt(s,unfinished);
         if(Agenda.Primary==0)
         {
-            var (id,reason)=QuestRanking.Choose(s,unfinished,travel,strategy);
+            var (id,reason)=QuestRanking.Choose(s,unfinished,travel,strategy,Campaign?.Strategy);
             if(id==0) return NoApproach(s);
             Agenda.Commit(s,id,reason);
         }

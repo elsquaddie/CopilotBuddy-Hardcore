@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-internal static class Campaign
+internal static partial class Campaign
 {
     public const double Step=.1;
     private static readonly int[] controls=[1,6,10,15,20,25,30];
@@ -11,8 +11,14 @@ internal static class Campaign
 
     public static int Run(string[] args)
     {
-        if(args.Length!=2 || args[0] is not ("controls" or "journey") || !int.TryParse(args[1],out int seed) || seed<1)
-            throw new ArgumentException("campaign controls|journey SEED");
+        if(args.Length!=2 || args[0] is not ("controls" or "journey" or "strategy") || !int.TryParse(args[1],out int seed) || seed<1)
+            throw new ArgumentException("campaign controls|journey|strategy SEED");
+        var inputs=LoadInputs();
+        return RunCampaign(args[0],seed,inputs);
+    }
+
+    private static Inputs LoadInputs()
+    {
         var map=AreaIndex.Load(1);
         var areas=CampaignAreas.Load(1,map);
         var rules=JsonSerializer.Deserialize<TrialTables>(File.ReadAllBytes(WorldCompiler.TrialFile))!;
@@ -29,17 +35,26 @@ internal static class Campaign
             throw new InvalidDataException("Invalid fresh campaign profile");
         var loot=CampaignLoot.Load(areas.Spawns.Select(s=>s.Entry)
             .Concat(goals.Where(g=>starter.Quests.Contains(g.Quest)).SelectMany(g=>g.Creatures)).Distinct());
-        var inputs=new Inputs(config,starter,rules,goals,map,areas,loot);
+        return new Inputs(config,starter,rules,goals,map,areas,loot);
+    }
+
+    private static int RunCampaign(string mode,int seed,Inputs inputs)
+    {
         string folder=Path.Combine(Paths.Root,"builds","campaigns",$"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Environment.ProcessId}");
         Directory.CreateDirectory(folder);
         Console.WriteLine(folder);
-        if(args[0]=="journey") return RunOne(inputs,folder,seed,1,false)?0:1;
+        if(mode=="strategy")
+        {
+            var strategy=new CampaignStrategy(CampaignPace.Load(inputs.Areas));
+            return RunOne(inputs,folder,seed,1,false,strategy:strategy)?0:1;
+        }
+        if(mode=="journey") return RunOne(inputs,folder,seed,1,false)?0:1;
         bool pass=true;
         foreach(var level in controls) pass&=RunOne(inputs,folder,seed+level,level,true);
         return pass?0:1;
     }
 
-    private static bool RunOne(Inputs input,string root,int seed,int level,bool control)
+    private static bool RunOne(Inputs input,string root,int seed,int level,bool control,TacticSession? tactics=null,CampaignStrategy? strategy=null)
     {
         var elapsed=Stopwatch.StartNew();
         var hero=Guid.NewGuid().ToString("N");
@@ -51,18 +66,20 @@ internal static class Campaign
         if(control) spec=spec with {Water=5,BagSlots=15,Zone=input.Areas.Zone(level),Start=input.Areas.Start(level),Quests=[],Delivery=[],Rewards=null};
         spec=CampaignStats.Profile(spec,level,initial);
         var data=new TrialData(spec,input.Tables,input.Goals,input.Map,input.Areas);
-        var journey=new CampaignWorld(hero,log,data,input.Areas,input.Loot,initial,input.Config);
+        var journey=new CampaignWorld(hero,log,data,input.Areas,input.Loot,initial,input.Config,strategy);
         var world=new TrialWorld(data,seed,new(),true){Journey=journey};
         var intent=new TrialIntent(dir,seed,1);
         var district=new QuestDistrict(QuestEligibility.Load());
         var economy=new TrialEconomy(world.Inventory!);
-        var director=new Director(1,data.Contacts,data.Map,new(),CombatExperience.Load(),null,district)
+        var director=new Director(1,data.Contacts,data.Map,new(),tactics==null?CombatExperience.Load():CombatExperience.Empty(),null,district)
             {TrialIntent=intent,Economy=economy,Campaign=journey.Plan};
         var s=world.Observe(0);
         journey.Note(s,"start",detail:$"{(control?"control":"journey")}/{seed}");
         var trace=new Queue<string>();
         int total=journey.Xp.Total,current=level;
         var returns=new CampaignReturn();
+        var measures=new CampaignMeasures();
+        int quota=tactics==null?2:3;
         double last=0,lastCredit=0;
         int services=0;
         int lastZone=0,scanned=0,rewards=-1;
@@ -78,6 +95,8 @@ internal static class Campaign
                 world.Advance(tick*Step,Step);
                 s=economy.Prepare(world.Observe(tick),world.FreeCaches());
                 district.Journal.Observe(s);
+                tactics?.Observe(s,journey.Xp.Total);
+                measures.Observe(s,journey.Xp.Total!=total);
                 if(!control && (s.Zone!=lastZone || scanned!=s.Level || rewards!=district.Journal.Paid.Count))
                 {
                     lastZone=s.Zone;
@@ -104,7 +123,7 @@ internal static class Campaign
                 }
                 if(tick%300==0) log.Flush();
                 if(s.Time-last>900 || s.Time-lastCredit>2100){outcome="no-progress";break;}
-                if((control?world.Kills>=2 && journey.Collected>=2:s.Level==30) && world.Won && !s.Moving &&
+                if((control?world.Kills>=quota && journey.Collected>=quota:s.Level==30) && world.Won && !s.Moving &&
                    !s.Units.Any(a=>a.Dead && a.OwnLoot && a.Reach) &&
                    !s.Casting && s.Ui.Pane==Pane.None && economy.Complete(0) && district.Journal.Complete(spec.Quests))
                 {
@@ -112,8 +131,10 @@ internal static class Campaign
                     break;
                 }
                 var action=economy.Check(s,director.Step(s));
+                if(tactics!=null) action=tactics.Select(s,action,director.Retiring);
                 returns.Observe(s,intent.Current,journey);
                 var effect=world.Apply(s,action);
+                tactics?.Applied(s,action,effect);
                 if(effect=="loot")
                     journey.Note(s,s.Units.Any(u=>u.Id==action.Id && u.Dead)?"loot":"gather",id:(long)action.Id);
                 if(action.Op==Op.Cast && effect=="cast" && !s.Combat && action.Forecast!=null)
@@ -146,11 +167,15 @@ internal static class Campaign
         bool passed=outcome=="finish";
         var result=new {hero,seed,control,level,passed,outcome,end=s.Level,journey.Xp.Total,world.Kills,journey.Collected,
             world.Paid,world.HitsTaken,world.MinHp,world.BadCommands,world.Denied,world.Distance,journey.Sales,journey.Lessons,
-            s.Camp!.Coins,s.Time,resume=returns.Confirmed,journey.Plan.UnsafeReturns,world.Respawns,world.Issued,host=elapsed.Elapsed.TotalSeconds};
+            s.Camp!.Coins,s.Time,resume=returns.Confirmed,journey.Plan.UnsafeReturns,world.Respawns,world.Issued,
+            measures.Combats,measures.Adds,measures.MinMana,measures.Longest,
+            book=s.Vitals!.Skills.Select(k=>new {k.Base,k.Rank}),host=elapsed.Elapsed.TotalSeconds};
         var json=JsonSerializer.Serialize(result);
         File.WriteAllText(Path.Combine(dir,"result.json"),json);
         File.WriteAllLines(Path.Combine(dir,"last.txt"),trace);
-        Console.WriteLine(json);
+        tactics?.Finish(dir,hero,seed,level,outcome,journey.Xp.Total,world,s);
+        strategy?.Finish(dir,seed,s);
+        if(tactics==null || !passed) Console.WriteLine(json);
         if(!passed) foreach(string line in trace.TakeLast(3)) Console.WriteLine(line);
         return passed;
     }

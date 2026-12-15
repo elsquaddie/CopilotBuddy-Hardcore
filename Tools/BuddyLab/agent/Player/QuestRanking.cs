@@ -20,10 +20,11 @@ internal static class QuestRanking
         (district?.Safe(s,r.Pos) ??
          !s.Units.Any(e=>e.Hostile && !e.Dead && Math.Min(e.Pos.Flat(r.Pos),s.Ahead(e).Flat(r.Pos))<Passage.Buffer(e)));
 
-    public static (int quest,string reason) Choose(Snapshot s,int[] work,Travel travel,IntentPlanner planner)
+    public static (int quest,string reason) Choose(Snapshot s,int[] work,Travel travel,IntentPlanner planner,CampaignStrategy? strategy=null)
     {
         var options=Options(s,work,travel,planner).GroupBy(x=>x.Quest)
             .SelectMany(g=>g.OrderBy(x=>x.Cost).Take(4)).ToArray();
+        strategy?.Ranked(options.Select(o=>o.Quest).Distinct().Count());
         var choice=(quest:0,reason:"");
         double best=double.PositiveInfinity;
         foreach(var group in options.GroupBy(x=>x.Quest).OrderBy(g=>g.Key))
@@ -38,6 +39,7 @@ internal static class QuestRanking
                 int nearby=options.Where(x=>x.Quest!=o.Quest && o.At.Distance(x.At)<65)
                     .Select(x=>x.Quest).Distinct().Take(3).Count();
                 double score=o.Cost-finish-nearby*5;
+                if(strategy!=null) score=strategy.QuestCost(score,remaining,total);
                 if(score>=best) continue;
                 best=score;
                 choice=(o.Quest,$"осталось {remaining}, рядом других заданий {nearby}, оценка {score:F1}");

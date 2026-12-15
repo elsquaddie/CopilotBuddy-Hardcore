@@ -26,7 +26,7 @@ internal sealed class CampaignWorld
     public CampaignExperience Xp {get;}
     public TrialSpec Profile {get;private set;}
 
-    public CampaignWorld(string hero,TextWriter log,TrialData data,CampaignAreas areas,CampaignLoot loot,int[] initial,Campaign.Settings config)
+    public CampaignWorld(string hero,TextWriter log,TrialData data,CampaignAreas areas,CampaignLoot loot,int[] initial,Campaign.Settings config,CampaignStrategy? strategy=null)
     {
         this.hero=hero;
         this.log=log;
@@ -42,15 +42,16 @@ internal sealed class CampaignWorld
             var source=data.Map.Sources(id).Single(s=>!s.Optional && Pilot.Inside(1,s.Pos));
             return new Shop((ulong)id,id,source.Pos,false,config.Vendors.Contains(id),config.Trainers.Contains(id));
         }).ToArray();
-        Plan=new(areas,shops,Profile.Zone,pack.Price);
+        Plan=new(areas,shops,Profile.Zone,pack.Price){Strategy=strategy};
         Review();
     }
 
-    private void Review()
+    private void Review(int coins=0)
     {
         Profile=CampaignStats.Profile(Profile,Xp.Level,known);
         var options=StudyCatalog.Offers(Xp.Level,known.ToArray(),[]);
-        Plan.Needed=priorities.Select(id=>options.FirstOrDefault(o=>o.Token==id)).FirstOrDefault(o=>o!=null);
+        var eligible=priorities.Select(id=>options.FirstOrDefault(o=>o.Token==id)).OfType<Lesson>().ToArray();
+        Plan.ReviewTraining(Plan.Strategy?.Training(eligible,coins)??eligible.FirstOrDefault());
     }
 
     private void Write(string kind,Point pos,int hp,int coins,long source=0,int entry=0,int level=0,int quest=0,int gain=0,string detail="")
@@ -67,8 +68,9 @@ internal sealed class CampaignWorld
         int gain=Xp.Kill(mob.Level);
         ledger.Credit(hero,Tick,(long)mob.Id,mob.Level,0,gain,Xp);
         Plan.Killed(mob,Tick*Campaign.Step);
+        if(Plan.Active) Plan.Strategy?.Credit(Plan.Area);
         Write("kill",pos,(int)Math.Ceiling(100.0*hp/Profile.Hp),coins,(long)mob.Id,mob.Entry,mob.Level,gain:gain);
-        if(Xp.Level!=Profile.Level) Review();
+        if(Xp.Level!=Profile.Level) Review(coins);
     }
 
     public void Reward(int q,Point pos,int hp,ref int coins)
@@ -77,7 +79,7 @@ internal sealed class CampaignWorld
         ledger.Credit(hero,Tick,0,0,q,gain,Xp);
         coins=checked(coins+money.Value[q]);
         Write("reward",pos,(int)Math.Ceiling(100.0*hp/Profile.Hp),coins,quest:q,gain:gain);
-        if(Xp.Level!=Profile.Level) Review();
+        if(Xp.Level!=Profile.Level) Review(coins);
     }
 
     public void Loot(Actor body,TrialInventory stock,Random random,ref int coins,ref int slots)
@@ -94,7 +96,7 @@ internal sealed class CampaignWorld
             .Select(v=>v with {Reach=v.Pos.Distance(pos)<=4.2f}).ToArray():[];
         town=town with {Shops=nearby,Junk=stock.Items.Select(i=>i.Stack).ToArray(),
             Lessons=ui.Pane==Pane.Trainer && Plan.Needed is { } next?[next]:[],
-            Water=ui.Pane==Pane.Merchant && town.Coins>=(Plan.Needed?.Price??0)+pack.Price?[pack]:[]};
+            Water=ui.Pane==Pane.Merchant && town.Coins>=Plan.Budget+pack.Price?[pack]:[]};
     }
 
     public string? Dispatch(Snapshot s,ActionPlan a,TrialInventory stock,ref Dialog ui,ref int coins,ref int slots,ref int water)
@@ -112,7 +114,8 @@ internal sealed class CampaignWorld
                 lesson==Plan.Needed && s.Camp.Lessons.Contains(lesson) && coins>=lesson.Price && known.Add(lesson.Token):
                 coins-=lesson.Price;
                 Lessons++;
-                Review();
+                Plan.Strategy?.Learned(lesson.Token);
+                Review(coins);
                 break;
             case Op.Sell when ui.Pane==Pane.Merchant && a.Sale is { } sale && stock.Sell(sale,ref slots,ref coins):
                 Sales++;

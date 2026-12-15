@@ -3,6 +3,7 @@
 internal sealed class CampaignPlan(CampaignAreas areas,Shop[] shops,int zone,int waterPrice)
 {
     private readonly Pathfinder paths=new();
+    private readonly CampaignVeto veto=new();
     private readonly Dictionary<Spawn,double> deferred=[];
     private readonly Dictionary<Spawn,int> tooStrong=[];
     private readonly Dictionary<Spawn,double> returns=[];
@@ -21,13 +22,21 @@ internal sealed class CampaignPlan(CampaignAreas areas,Shop[] shops,int zone,int
     private double retry,started;
     private ulong target;
     private Shop? stop;
+    public CampaignStrategy? Strategy {get;init;}
+    public int Budget=>Strategy?.Reserve??Needed?.Price??0;
     public bool Active {get;set;}
     public int Zone {get;private set;}=zone;
     public string Area {get;private set;}="start";
-    public Lesson? Needed {get;set;}
+    public Lesson? Needed {get;private set;}
+    public void ReviewTraining(Lesson? lesson)
+    {
+        Needed=lesson;
+        veto.Progress();
+    }
     public bool Authorized(ulong id)=>Active && id!=0 && target==id;
     public void Killed(Actor mob,double now)
     {
+        veto.Progress();
         if(mob.Id!=target || site==null) return;
         deferred[site.Target]=now+site.Target.Respawn;
         if(site.Target.Hostile(5)) returns[site.Target]=deferred[site.Target];
@@ -39,12 +48,15 @@ internal sealed class CampaignPlan(CampaignAreas areas,Shop[] shops,int zone,int
     {
         var town=s.Camp!;
         bool train=Needed!=null && town.Coins>=Needed.Price;
-        bool water=s.Bag is {Water:0} && town.Coins>=(Needed?.Price??0)+waterPrice;
+        bool topUp=Strategy!=null && s.Bag is {Water:>0 and <=4} &&
+            shops.Any(x=>x.Vendor && x.Pos.Distance(s.Pos)<=35);
+        bool water=(s.Bag is {Water:0} || topUp) && town.Coins>=Budget+waterPrice;
         bool sell=town.Junk.Length>0 && (s.Slots<=4 || !train && Needed!=null &&
             town.Coins+town.Junk.Sum(j=>j.Count*j.Price)>=Needed.Price);
         if(!train && !sell && !water) {stop=null;return null;}
         if(stop==null || stop.Trainer!=train)
         {
+            Strategy?.Depart();
             stop=shops.Where(x=>x.Trainer==train).MinBy(x=>x.Pos.Distance(s.Pos))
                 ??throw new InvalidDataException("No service");
             site=null;
@@ -57,7 +69,7 @@ internal sealed class CampaignPlan(CampaignAreas areas,Shop[] shops,int zone,int
             if(s.Moving) return new(Op.Halt,"остановка у прилавка");
             return new(train?Op.VisitTrainer:Op.VisitVendor,train?"обновить боевые навыки":"продать добычу",Id:stop.Id);
         }
-        return travel.Go(s,[new(train?Job.Trainer:Job.Vendor,0,stop.Pos,stop.Id,"service/"+stop.Entry,3)]);
+        return travel.Go(s,[new(train?Job.Trainer:Job.Vendor,0,stop.Pos,stop.Id,"service/"+stop.Entry,3)],rehearse:true);
     }
 
     private ActionPlan Defer(Snapshot s,Travel travel,string reason)
@@ -77,8 +89,9 @@ internal sealed class CampaignPlan(CampaignAreas areas,Shop[] shops,int zone,int
             if(s.Time>=retry)
             {
                 site=areas.Choose(s.Pos,s.Level,paths,p=>deferred.GetValueOrDefault(p)<=s.Time &&
-                    p.Low<=s.Level && tooStrong.GetValueOrDefault(p)<=s.Level && (p.Pos.Distance(s.Pos)>80 ||
-                    s.Units.Any(a=>!a.Dead && a.Entry==p.Entry && a.Pos==p.Pos && a.Level<=s.Level && CampaignExperience.KillXp(s.Level,a.Level)>0)),s.Units);
+                    p.Low<=s.Level && tooStrong.GetValueOrDefault(p)<=s.Level && !veto.Blocked(p,s.Units) &&
+                    (p.Pos.Distance(s.Pos)>80 ||
+                    s.Units.Any(a=>!a.Dead && a.Entry==p.Entry && a.Pos==p.Pos && a.Level<=s.Level && CampaignExperience.KillXp(s.Level,a.Level)>0)),s.Units,strategy:Strategy);
                 corridor=site==null?null:new Corridor(site.Course,paths.Map(s.Pos,site.Course.Goal.Target,s.Map));
                 started=s.Time;
                 // Repeating a full map query on the same snapshot cannot open
@@ -99,7 +112,7 @@ internal sealed class CampaignPlan(CampaignAreas areas,Shop[] shops,int zone,int
             if(mob==null) return Defer(s,travel,"цель не обнаружена");
             Area=site.Area;
             Zone=site.Zone;
-            if(CampaignExperience.KillXp(s.Level,mob.Level)==0) return Defer(s,travel,"цель больше не даёт опыта");
+            if(veto.Unrewarding(spawn,mob,s.Level)) return Defer(s,travel,"цель больше не даёт опыта");
             if(mob.Level>s.Level)
             {
                 tooStrong[spawn]=mob.Level;
@@ -118,7 +131,10 @@ internal sealed class CampaignPlan(CampaignAreas areas,Shop[] shops,int zone,int
                 target=mob.Id;
                 var cmd=engage(mob);
                 if(cmd.Op==Op.Wait && (cmd.Forecast!=null || !travel.Allowed("hunt"+mob.Id,s.Time)))
+                {
+                    if(cmd.Forecast!=null && s.Vitals!=null) veto.Rejected(spawn,mob,cmd.Forecast,s.Vitals.Max);
                     return Defer(s,travel,cmd.Reason);
+                }
                 return cmd;
             }
         }

@@ -28,6 +28,8 @@ internal sealed class CombatExperience
     private readonly bool persist;
     private CombatExperience(bool persist=false)=>this.persist=persist;
 
+    internal static CombatExperience Empty()=>new();
+
     public static CombatExperience Load(bool persist=false)
     {
         var memory=new CombatExperience(persist);

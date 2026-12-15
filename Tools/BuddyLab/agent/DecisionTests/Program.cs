@@ -15,6 +15,27 @@ if(args is ["--growth-replay",..var growthLogs])
     return;
 }
 
+if(args is ["--strategy"])
+{
+    StrategyTests.Run();
+    return;
+}
+
+if(args is ["--tactics"])
+{
+    TacticTests.Run();
+    return;
+}
+
+if(args is ["--advisor"])
+{
+    AdvisorCasesTests.Run();
+    AdvisorOptionsTests.Run();
+    AdvisorReplayTests.Run();
+    Console.WriteLine("Advisor checks passed");
+    return;
+}
+
 if(args is ["--campaign"])
 {
     CampaignExperienceTests.Run();

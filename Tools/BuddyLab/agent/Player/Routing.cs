@@ -379,7 +379,7 @@ internal sealed class Travel(bool offline)
     public bool Allowed(string key,double now)=>blocked.GetValueOrDefault(key)<=now;
     private static ActionPlan Waiting(Snapshot s,string message)=>new(s.Moving ? Op.Halt : Op.Wait,message);
 
-    public ActionPlan Go(Snapshot s,IEnumerable<Goal> candidates)
+    public ActionPlan Go(Snapshot s,IEnumerable<Goal> candidates,bool rehearse=false)
     {
         if(currentMap!=s.Map)
         {
@@ -408,7 +408,15 @@ internal sealed class Travel(bool offline)
                 planned=generation;
                 origin=s.Pos;
                 var threats=offline && s.Work==null?null:s.Units.Where(u=>u.Hostile && !u.Dead).ToArray();
-                SearchResult Plan()=>planner.Choose(s.Pos,goals,avoid,threats,s.Map);
+                SearchResult Plan()
+                {
+                    if(offline && rehearse && goals is [{Job:Job.Trainer or Job.Vendor} service])
+                    {
+                        var route=CampaignAreas.Approach(planner,s.Pos,service,threats,s.Map,avoid);
+                        return new(route,route==null?[service.Key]:[]);
+                    }
+                    return planner.Choose(s.Pos,goals,avoid,threats,s.Map);
+                }
                 search=offline ? Task.FromResult(Plan()) : Task.Run(Plan);
             }
             if(!search.IsCompleted) return Waiting(s,"строю коридор");

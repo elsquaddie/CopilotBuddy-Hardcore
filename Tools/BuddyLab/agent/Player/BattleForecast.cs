@@ -24,10 +24,12 @@ internal static class BattleForecast
             match.Neighbors,learned.Similar,u.Health);
     }
 
+    internal static bool ExcessiveLoss(int hp,Forecast f)=>f.DamagePct>hp-35 || f.Risk>=.6;
+
     public static string? Refuse(Snapshot s,Actor u,Forecast f)
     {
         if(s.Vitals!.Mana<f.Mana+f.Reserve) return "не хватит маны на бой и лечение";
-        if(f.DamagePct>s.Hp-35 || f.Risk>=.6) return "прогноз потерь слишком высок";
+        if(ExcessiveLoss(s.Hp,f)) return "прогноз потерь слишком высок";
         if(f.Neighbors>=3 || f.Neighbors>=2 && (u.Level>=s.Level || f.Seconds>=10))
             return "слишком много соседей на время боя";
         if(s.Bag is {Water:0} && (u.Level>s.Level || f.Mana+f.Reserve>s.Vitals.Mana*.8))
