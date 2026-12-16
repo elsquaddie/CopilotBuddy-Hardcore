@@ -23,6 +23,11 @@ internal sealed class CampaignWorld
     public int Lessons {get;private set;}
     public int Kills=>ledger.Kills;
     public CampaignPlan Plan {get;}
+    public int ServiceReserve(int water)
+    {
+        int packs=(Math.Max(0,WaterPack.Target-water)+pack.Quantity-1)/pack.Quantity;
+        return checked(Plan.Budget+packs*pack.Price);
+    }
     public CampaignExperience Xp {get;}
     public TrialSpec Profile {get;private set;}
 

@@ -3,6 +3,64 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--local-services"])
+{
+    ServiceJourneys.Run();
+    LocalServiceTests.Run();
+    return;
+}
+
+if(args is ["--shadow-check"])
+{
+    ShadowAdviceTests.Run();
+    ShadowReplayTests.Run();
+    ManualSessionTests.Run();
+    Console.WriteLine("F2 shadow checks passed");
+    return;
+}
+
+if(args is ["--manual-session",var sessionFile])
+{
+    try { ManualSession.Run(sessionFile); }
+    catch(Exception error) when(error is not OutOfMemoryException)
+    {
+        Console.Error.WriteLine("F2 manual session unavailable or invalid");
+        Environment.ExitCode=1;
+    }
+    return;
+}
+
+if(args is ["--shadow-replay",..var sources])
+{
+    ShadowReplay.Run(sources);
+    return;
+}
+
+if(args is ["--group-trials",var startSeed,..var forks])
+{
+    GroupTrials.Run(int.Parse(startSeed,CultureInfo.InvariantCulture),forks);
+    return;
+}
+
+if(args is ["--pressure"])
+{
+    PressureTests.Run();
+    return;
+}
+
+if(args is ["--field-check"])
+{
+    FieldReplayTests.Run();
+    FieldForecastTests.Run();
+    return;
+}
+
+if(args is ["--field-replay",..var recordings])
+{
+    FieldReplay.Run(recordings);
+    return;
+}
+
 if(args is ["--economy-replay",..var stockLogs])
 {
     EconomyReplay.Run(stockLogs);

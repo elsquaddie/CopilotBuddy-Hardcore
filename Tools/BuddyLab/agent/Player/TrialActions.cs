@@ -32,7 +32,7 @@ internal sealed partial class TrialWorld
         {
             case Op.Walk or Op.Escape or Op.Kite when a.Point is { } point:
                 if(!float.IsFinite(point.X+point.Y+point.Z) || point.Distance(pos)>13.5 ||
-                   !(Tour?.Contains(s.Map,point)??Pilot.Inside(s.Map,point)) || ui.Pane!=Pane.None ||
+                   (!ServiceArea(point) && !(Tour?.Contains(s.Map,point)??Pilot.Inside(s.Map,point))) || ui.Pane!=Pane.None ||
                    (a.Op==Op.Walk ? Fighting || Passage.Unsafe(s,point) : !Fighting || !s.SafeEscape(point)))
                 {destination=null;return "invalid-step";}
                 if(Spec.Block && !Blocked && accepted.Count>0){blockUntil=now+3.5;Blocked=true;}
@@ -57,6 +57,8 @@ internal sealed partial class TrialWorld
             ui.Pane is Pane.Gossip or Pane.Offer or Pane.Progress or Pane.Reward)
         {ui=new();providerId=0;return "close";}
         if(Fighting || s.Moving || s.Casting) return "held";
+        if(a.Op is Op.DiscoverFlight or Op.VisitMaster or Op.StudySkill or Op.LeaveMaster)
+            return UseService(s,a);
         if(Journey?.Dispatch(s,a,Inventory!,ref ui,ref coins,ref slots,ref water) is { } trade) return trade;
         if(Village?.Dispatch(s,a,ref ui,ref coins,ref water,ref slots) is { } service) return service;
         if(Spec.Market!=null && a.Op is Op.VisitVendor or Op.Sell or Op.BuyBag or Op.EquipBag or Op.Equip)
@@ -128,7 +130,6 @@ internal sealed partial class TrialWorld
             else target=a.Id;
         }
         if(a.Op==Op.Heal && spell.Base is 5185 or 774) Heals++;
-        mana-=spell.Cost;
         gcd=now+1.5;
         drinkUntil=foodUntil=0;
         if(spell.CastMs>0) casting=(spell,a.Id,now+spell.CastMs/1000.0);

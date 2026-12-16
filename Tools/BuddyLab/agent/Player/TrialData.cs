@@ -38,7 +38,7 @@ internal sealed record TrialSpec(string Name,int Map,int Zone,int Level,int Hp,i
     int[] Delivery,Ability[] Skills,int Hit,int Damage,int[]? Prerequisites=null,Dictionary<int,Choice[]>? Rewards=null,
     Point? Start=null,bool Attack=false,bool Restart=false,bool Block=false,bool DropCommand=false,
     int Water=20,int InitialMana=100,int BagSlots=14,bool Merchant=false,bool Patrol=false,TrialEncounter? Encounter=null,TourSpec? Tour=null,
-    MarketSpec? Market=null,VillageProfile? Village=null);
+    MarketSpec? Market=null,VillageProfile? Village=null,ServiceProfile? Services=null);
 internal sealed class TrialData
 {
     public readonly TrialSpec Spec;
@@ -71,9 +71,11 @@ internal sealed class TrialData
         Loot=spec.Tour?.Caches is {Length:>0} requested ?
             (tables.Loot??throw new InvalidDataException("Rebuild index to include loot tables"))
                 .Where(l=>requested.Contains(l.Cache)).ToArray():[];
+        bool visit=spec.Services is { } profile && profile.Valid(spec);
+        if(spec.Services!=null && !visit) throw new InvalidDataException("Invalid local service visit");
         if(spec.Quests.Intersect(spec.Prerequisites??[]).Any() || spec.Delivery.Except(spec.Quests).Any() ||
-            (spec.Tour==null && !Pilot.Supported(spec.Map,spec.Zone)) || spec.Level is <1 or >30 ||
-            spec.Tour==null && spec.Quests.Length==0 && (spec.Start==null || spec.Encounter==null && campaign==null) ||
+            (!visit && spec.Tour==null && !Pilot.Supported(spec.Map,spec.Zone)) || spec.Level is <1 or >30 ||
+            !visit && spec.Tour==null && spec.Quests.Length==0 && (spec.Start==null || spec.Encounter==null && campaign==null) ||
             spec.InitialMana is <0 or >100 || spec.Encounter is {InitialHp:<1 or >100} or {Enemies.Length:0} ||
             spec.Quests.Distinct().Count()!=spec.Quests.Length || spec.Hp<1 || spec.Mana<1 || spec.Hit<=0 || spec.Damage<=0)
             throw new InvalidDataException("Invalid trial profile or character");

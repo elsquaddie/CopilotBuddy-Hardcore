@@ -41,9 +41,9 @@ internal static class DecisionV2
     public static bool Cooling(Ability k,double at)=>k.CooldownMs is >0 &&
         (k.CooldownAt==null || (at-k.CooldownAt.Value)*1000<k.CooldownMs);
     // This is the observed capability set, not a claim that a tactical branch ran.
-    private static string? Unavailable(Ability k,Vital v,Snapshot s)
+    internal static string? Unavailable(Ability k,Vital v,Snapshot s,double? now=null)
     {
-        if(!k.Ready || v.Gcd || Cooling(k,s.Time)) return "cooldown";
+        if(!k.Ready || v.Gcd || Cooling(k,now??s.Time)) return "cooldown";
         if(k.RequiredForm!=null && k.RequiredForm!=s.Form) return "form";
         if(v.Mana<k.Cost) return "mana";
         if(v.Stunned || v.Silenced || s.Casting) return "busy";
@@ -117,7 +117,7 @@ internal sealed class ExecutionLane : IDisposable
         stopped=true;
         lock(sync) lease.Dispose();
     }
-    private static bool Current(Snapshot s,Snapshot f,Answer answer)
+    internal static bool Current(Snapshot s,Snapshot f,Answer answer)
     {
         if(answer.Seq!=s.Seq || f.Seq<=s.Seq || !double.IsFinite(f.Time) || f.Time<s.Time || f.Dead || f.Blocked ||
             !(s.Pos.Distance(f.Pos)<=2) || s.Map!=f.Map || s.Zone!=f.Zone || s.Chief!=f.Chief ||
@@ -132,6 +132,20 @@ internal sealed class ExecutionLane : IDisposable
         return skill!=null && skill.Ready && skill.Cost<=f.Vitals!.Mana &&
             s.Vitals?.Skills.Any(k=>k.Rank==a.Spell && k.Base==skill.Base)==true;
     }
+    // No adapter or clock reads. Offline replay uses this same final guard.
+    internal static string Check(Snapshot f,ActionPlan a,double now,double ageMs,bool valid,bool stopped)
+    {
+        var gate=DecisionV2.Gate(ageMs,valid,stopped:stopped);
+        if(gate=="ready" && a.Op is Op.Cast or Op.Heal or Op.Stomp &&
+            f.Vitals?.Skills.FirstOrDefault(k=>k.Rank==a.Spell) is { } spell)
+        {
+            // The fresh observation can acquire a stun or silence after planning.
+            // Do not send or start an effect ledger for a blocked capability.
+            return DecisionV2.Unavailable(spell,f.Vitals!,f,now)??gate;
+        }
+        return gate;
+    }
+
     public Receipt Run(Snapshot s,Snapshot f,Answer answer,double ageMs,bool invalid,Func<ActionPlan,string> send,
         Func<double>? clock=null,bool preview=false,Func<bool>? cancelled=null)
     {
@@ -141,14 +155,8 @@ internal sealed class ExecutionLane : IDisposable
             bool cancelledNow=cancelled?.Invoke()==true;
             double now=clock?.Invoke()??(s.Time+ageMs/1000);
             if(clock!=null) ageMs=(now-s.Time)*1000;
-            var gate=DecisionV2.Gate(ageMs,valid,stopped:stopped || cancelledNow);
             var a=answer.Action;
-            if(gate=="ready" && a.Op is Op.Cast or Op.Heal or Op.Stomp &&
-                f.Vitals?.Skills.FirstOrDefault(k=>k.Rank==a.Spell) is { } spell)
-            {
-                if(spell.RequiredForm!=null && spell.RequiredForm!=f.Form) gate="form";
-                else if(DecisionV2.Cooling(spell,now)) gate="cooldown";
-            }
+            var gate=Check(f,a,now,ageMs,valid,stopped || cancelledNow);
             string effect=gate!="ready"?gate:preview?"preview":send(a);
             return new(s.Seq,answer.Action,effect,clock?.Invoke()??now,ageMs);
         }

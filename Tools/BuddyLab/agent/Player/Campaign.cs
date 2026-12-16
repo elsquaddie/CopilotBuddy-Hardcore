@@ -125,7 +125,7 @@ internal static partial class Campaign
                 if(s.Time-last>900 || s.Time-lastCredit>2100){outcome="no-progress";break;}
                 if((control?world.Kills>=quota && journey.Collected>=quota:s.Level==30) && world.Won && !s.Moving &&
                    !s.Units.Any(a=>a.Dead && a.OwnLoot && a.Reach) &&
-                   !s.Casting && s.Ui.Pane==Pane.None && economy.Complete(0) && district.Journal.Complete(spec.Quests))
+                   !s.Casting && s.Ui.Pane==Pane.None && director.Services?.Pending!=true && economy.Complete(0) && district.Journal.Complete(spec.Quests))
                 {
                     outcome="finish";
                     break;
@@ -168,7 +168,8 @@ internal static partial class Campaign
         var result=new {hero,seed,control,level,passed,outcome,end=s.Level,journey.Xp.Total,world.Kills,journey.Collected,
             world.Paid,world.HitsTaken,world.MinHp,world.BadCommands,world.Denied,world.Distance,journey.Sales,journey.Lessons,
             s.Camp!.Coins,s.Time,resume=returns.Confirmed,journey.Plan.UnsafeReturns,world.Respawns,world.Issued,
-            measures.Combats,measures.Adds,measures.MinMana,measures.Longest,
+            flights=director.Services?.ConfirmedFlights??0,proficiencies=director.Services?.ConfirmedSkills??0,
+            uncertain=director.Services?.Unconfirmed??0,measures.Combats,measures.Adds,measures.MinMana,measures.Longest,
             book=s.Vitals!.Skills.Select(k=>new {k.Base,k.Rank}),host=elapsed.Elapsed.TotalSeconds};
         var json=JsonSerializer.Serialize(result);
         File.WriteAllText(Path.Combine(dir,"result.json"),json);

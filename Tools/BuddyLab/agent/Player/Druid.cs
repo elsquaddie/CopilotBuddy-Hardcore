@@ -15,6 +15,7 @@ internal sealed class Druid
     private readonly Queue<(double time,int hp,int enemy)> samples=new();
     public void Sent(Snapshot s,Receipt receipt)
     {
+        if(receipt.Effect is "busy" or "moving" or "form" or "stomp_conditions") return;
         if(receipt.Command.Op==Op.Cast)
         {
             int spell=receipt.Command.Spell;
@@ -97,6 +98,14 @@ internal sealed class Druid
 
     private static bool ActiveThreat(Actor u)=>u.Attacker && !u.Dead && !u.Stunned;
 
+    // Use the learned costs even while a spell is temporarily unavailable.
+    // Keep two direct heals and a mobile heal when several enemies can hit.
+    private static int GroupReserve(Vital life)
+    {
+        int Cost(int family)=>life.Skills.FirstOrDefault(k=>k.Base==family)?.Cost??0;
+        return 2*Cost(5185)+Cost(774);
+    }
+
     // Compare two clocks over several hits. One crit or an almost finished
     // opponent is insufficient evidence to abandon an otherwise winnable fight.
     private bool Outmatched(Snapshot s,Actor enemy)
@@ -106,11 +115,12 @@ internal sealed class Druid
         {
             var attackers=s.Units.Where(ActiveThreat).ToArray();
             var life=s.Vitals;
-            int heal=life.Skills.FirstOrDefault(k=>k.Base==5185)?.Cost??0;
-            int hot=life.Skills.FirstOrDefault(k=>k.Base==774)?.Cost??0;
+            int attack=life.Skills.FirstOrDefault(k=>k.Base==5176)?.Cost??0;
             bool overwhelmed=life.MaxHealth>0 && attackers.Sum(u=>u.Health)>life.MaxHealth*1.2 &&
                 (s.Mana<85 || s.Hp<=80 || attackers.Any(u=>u.Elite));
-            bool noReserve=life.Mana<heal*2+hot && attackers.Any(u=>u.Hp>=35);
+            // Start looking for an exit before the next attack consumes the reserve.
+            int budget=GroupReserve(life);
+            bool noReserve=budget>0 && life.Mana<budget+attack && attackers.Any(u=>u.Hp>=35);
             if(attackers.Count(u=>u.Hp>20)>=3 || overwhelmed || noReserve) return true;
         }
         if(!exposed && enemy.Hp<=12 && s.Hp>=35) return false;
@@ -300,7 +310,10 @@ internal sealed class Druid
         if(s.Vitals==null)
             return new(s.Mana>=10 && unit.Sight?Op.Cast:Op.Melee,defend?"ответ на угрозу":"открытие боя",quest,unit.Id,Spell:5176);
         if(s.Vitals.Gcd) return new(Op.Wait,"общая перезарядка");
-        int reserve=(Ready(s,5185)?.Cost??0)*(exposed || s.Hp<65?2:1);
+        // When every exit has failed, Recover already had priority. Do not
+        // reserve an unaffordable heal at the cost of the only available hit.
+        int reserve=exposed && !cornered?GroupReserve(s.Vitals):
+            (Ready(s,5185)?.Cost??0)*(exposed || s.Hp<65?2:1);
         if(defend && forecastFor==unit.Id && forecast!=null && unit.Hp>25)
             reserve=Math.Max(reserve,forecast.Reserve);
         if(defend && s.Time-rootAt>5 && Ready(s,339,reserve) is { } root)

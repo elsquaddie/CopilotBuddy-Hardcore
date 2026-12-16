@@ -1,5 +1,7 @@
 internal sealed class Director(bool includeDelivery, bool offline=false,bool rite=false,bool campOnly=false,bool secondary=false,bool autonomous=false,CombatExperience? experience=null)
 {
+    internal bool ServiceVisit {get;init;}
+    internal LocalServicePlan? Services {get;private set;}
     internal TrialIntent? TrialIntent {get;init;}
     internal TrialEconomy? Economy {get;init;}
     internal CampaignPlan? Campaign {get;init;}
@@ -160,9 +162,12 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         var ack=Acknowledge(s);
         lastTime=s.Time;
         lastSeq=s.Seq;
-        if(s.Dead || s.Hp<=0 || !(itinerary?.Valid(s.Map,s.Zone)??Pilot.Supported(s.Map,s.Zone)) || s.Level<1)
+        Services?.Observe(s,travel);
+        bool serviceArea=offline && autonomous && s.Local is { } local &&
+            LocalServiceCatalog.Contains(s.Map,s.Zone,s.Pos,local.City);
+        if(s.Dead || s.Hp<=0 || !serviceArea && !(itinerary?.Valid(s.Map,s.Zone)??Pilot.Supported(s.Map,s.Zone)) || s.Level<1)
             return new(Op.Stop,"нет подходящего профиля для персонажа или зоны");
-        if(s.Blocked || s.Units.Length>256 || !(itinerary?.Contains(s.Map,s.Pos)??Pilot.Inside(s.Map,s.Pos)))
+        if(s.Blocked || s.Units.Length>256 || !serviceArea && !(itinerary?.Contains(s.Map,s.Pos)??Pilot.Inside(s.Map,s.Pos)))
             return new(Op.Stop,"недостоверный снимок или недоступно управление");
         if(ack!=null && !s.Guarding && !s.Combat && !s.Units.Any(u=>u.Attacker)) return ack;
         if(s.Work!=null) s=patrols.Update(s);
@@ -262,6 +267,12 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         {
             if(s.Returning) return Shelter(s);
             if(s.Guarding) return new(Op.Wait,"охрана · наблюдаю за окружением");
+            if(serviceArea && pull==0)
+            {
+                Services??=new();
+                if(Services.Step(s,travel) is { } visit) return visit;
+                if(ServiceVisit) return new(Op.Done,"завершена проверка местных услуг");
+            }
             if(Maintain(s) is { } upkeep) return upkeep;
             if(autonomous && pull==0)
             {

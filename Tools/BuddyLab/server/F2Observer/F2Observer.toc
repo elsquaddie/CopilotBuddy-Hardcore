@@ -1,0 +1,8 @@
+## Interface: 30300
+## Title: BuddyLab F2 Observer
+## Notes: Passive local observations for a manual druid lesson.
+## Version: 3
+## SavedVariables: F2ObserverDB
+
+Feral.lua
+F2Observer.lua
