@@ -59,7 +59,7 @@ internal sealed partial class Terrain
 }
 
 internal enum Job { PickUp, HandIn, Hunt, Loot, Search, Vendor, Trainer, Inn, Gather, Study, Recipe, Water, Cook, Bag, Cache, Rest }
-internal sealed record Goal(Job Job, int Quest, Point Target, ulong Id, string Key, float Radius, double Priority=0);
+internal sealed record Goal(Job Job, int Quest, Point Target, ulong Id, string Key, float Radius, double Priority=0, int ObjectEntry=0);
 internal sealed record Course(Goal Goal,Plan Route,double Score);
 internal sealed record SearchResult(Course? Best,string[] Rejected);
 
@@ -170,6 +170,7 @@ internal sealed class Corridor(Course course,Terrain surface)
     private readonly float[] arc=Lengths(course.Route.Path);
     private int leg=1;
     private float progress;
+    public float Remaining=>arc[^1]-progress;
     private Point? lastPosition;
     private double best=double.MaxValue;
     private double advancedAt;
@@ -181,6 +182,13 @@ internal sealed class Corridor(Course course,Terrain surface)
         var d=new float[route.Length];
         for(int i=1;i<d.Length;i++) d[i]=d[i-1]+route[i-1].Distance(route[i]);
         return d;
+    }
+
+    public bool RiskAhead(Snapshot s)
+    {
+        float end=Math.Min(arc[^1],progress+PassageRisk.Horizon);
+        var aim=Along(end);
+        return PassageRisk.Assess(s,aim,Goal.Id).Danger && FollowsFloor(s.Pos,aim,end);
     }
 
     private Point Along(float distance)
@@ -341,7 +349,7 @@ internal sealed class Corridor(Course course,Terrain surface)
 internal sealed class Travel(bool offline)
 {
     private readonly Pathfinder planner=new();
-    private readonly LocalSpace space=new();
+    private readonly LocalSpace space=new(offline);
     private readonly Dictionary<string,double> blocked=new();
     private readonly List<(Point pos,double until)> detours=[];
     private Task<SearchResult>? search;
@@ -356,6 +364,7 @@ internal sealed class Travel(bool offline)
     // Only invalidation, completion or a deliberate higher priority task releases it.
     public Goal? Focus {get;private set;}
     public string? ActiveKey=>Focus?.Key;
+    public float? Remaining=>active?.Remaining;
     public void Complete(){Focus=null;Interrupt();}
     public void Arrive(Goal task){Interrupt();Focus=task;}
     public T? Prefer<T>(IEnumerable<T> candidates,Func<T,string> key,Func<T,double> cost) where T:class
@@ -467,6 +476,7 @@ internal sealed class Travel(bool offline)
                 Job.Study=>"к учителю профессии",
                 Job.Gather=>"к предмету задания",
                 Job.Cache=>"к ящику с припасами или сундуку",
+                Job.Search when current.ObjectEntry>0=>"по навигационной сетке к месту появления предмета",
                 Job.Search=>"поиск в следующей группе",
                 Job.Loot=>"подход к своей добыче",
                 Job.Hunt=>"сближение до видимости",

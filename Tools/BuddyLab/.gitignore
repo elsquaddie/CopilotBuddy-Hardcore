@@ -215,3 +215,7 @@
 !/server/F2Observer/Feral.lua
 !/server/f2_feral_test.lua
 !/server/f2_travel.py
+!/server/f2-archive.ps1
+!/server/f2_control.py
+!/server/f21_threats.py
+!/server/F2Observer/Defense.lua

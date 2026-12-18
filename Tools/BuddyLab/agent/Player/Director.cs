@@ -30,6 +30,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     private QuestDistrict? District=>strategy.District;
     private readonly Camp camp=new();
     private Opportunity? provider;
+    private readonly QuestObjects objects=new();
     private ulong pull,gathered;
     private int combatQuest;
     private double gatherUntil;
@@ -140,6 +141,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     public void Warm(Snapshot s)=>druid.Warm(s);
     public int Replans=>travel.Replans;
     internal Goal? Destination=>travel.Focus;
+    internal int QuestPickups=>objects.Confirmed;
     internal bool Retiring=>druid.Retreating;
     public long Plans=>strategy.Count;
     private int[] Quests=>strategy.Quests;
@@ -160,6 +162,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     {
         if(s.Time<lastTime || s.Seq<=lastSeq || !double.IsFinite(s.Time)) return new(Op.Wait,"устаревший снимок");
         var ack=Acknowledge(s);
+        objects.Observe(s,travel);
         lastTime=s.Time;
         lastSeq=s.Seq;
         Services?.Observe(s,travel);
@@ -246,6 +249,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         if(dialogQuest!=0 && s.Time<dialogUntil) return Hold(s,"жду обновления журнала",dialogQuest);
         if(!live && s.Time-lastChange>150) return new(Op.Stop,"нет продвижения задания");
         if(s.Time<nextContact) return Hold(s,"жду подтверждения контакта");
+        if(objects.Pending) return Hold(s,"жду подтверждения добычи в журнале");
         if(gathered!=0 && s.Time<gatherUntil && s.Resources?.Any(x=>x.Id==gathered)==true)
             return Hold(s,"жду добычу из объекта");
         var loot=travel.Prefer(s.Units.Where(u=>u.Dead && u.OwnLoot && s.Pos.Distance(u.Pos)<40 &&
@@ -639,21 +643,13 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     private ActionPlan Hunt(Snapshot s,int[] unfinished)
     {
         var targets=strategy.Targets(s,unfinished,travel);
-        if(pull==0 && travel.Focus?.Job!=Job.Hunt && s.Resources is { } nodes)
+        if(pull==0 && travel.Focus?.Job!=Job.Hunt &&
+            objects.Choose(s,unfinished,travel,District,TrialIntent) is { } planned)
         {
-            var options=nodes.Where(r=>QuestRanking.CanGather(s,r,travel,District) &&
-                unfinished.Any(q=>s.Wants(q,r.Entry,true)));
-            if(TrialIntent!=null) options=TrialIntent.Prefer(s,options);
-            var node=travel.Prefer(options,r=>"resource"+r.Id,r=>r.Pos.Distance(s.Pos)+(District?.Cost(s,r.Pos)??0));
-            if(node!=null)
-            {
-                int quest=unfinished.First(q=>s.Wants(q,node.Entry,true));
-                TrialIntent?.Bind(s,quest,node.Entry,true);
-                string key="resource"+node.Id;
-                if(!node.Reach) return travel.Go(s,[new(Job.Gather,quest,node.Pos,node.Id,key,3)]);
-                travel.Arrive(new(Job.Gather,quest,node.Pos,node.Id,key,3));
-                return Once(s,new(Op.Gather,"собрать предмет задания",quest,node.Id),key);
-            }
+            if(planned.Op!=Op.Gather) return planned;
+            var action=Once(s,planned,"resource"+planned.Id);
+            objects.Begin(s,action);
+            return action;
         }
         if(pull!=0 && s.Time>=pullExpires)
         {
@@ -676,12 +672,12 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         {
             // A moving patrol or the same cluster getting a new nearest spawn must not
             // cause two nearby searches to trade places every few seconds.
-            if(task.Target.Flat(s.Pos)>=7 && !s.Units.Any(u=>u.Hostile && !u.Dead &&
+            if(!QuestObjects.Arrived(s,task) && !s.Units.Any(u=>u.Hostile && !u.Dead &&
                 Math.Min(u.Pos.Flat(task.Target),s.Ahead(u).Flat(task.Target))<Passage.Buffer(u)) && sites.Any(g=>g.Key==task.Key))
                 return travel.Go(s,[task]);
             travel.Defer(task.Key,s.Time+48);
         }
-        foreach(var g in sites.Where(g=>g.Target.Flat(s.Pos)<7))
+        foreach(var g in sites.Where(g=>QuestObjects.Arrived(s,g)))
             if(travel.Allowed(g.Key,s.Time)) travel.Defer(g.Key,s.Time+48);
         if(autonomous && s.Work!=null && sites.Length==0) return NoApproach(s);
         return travel.Go(s,sites);

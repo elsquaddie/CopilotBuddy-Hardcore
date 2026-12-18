@@ -1,6 +1,6 @@
 -- Local manual session only. The account-wide log contains numeric CSV rows.
 local _, addon = ...
-local Feral = addon.Feral
+local Feral, Defense = addon.Feral, addon.Defense
 local limit = 72000
 local frame = CreateFrame("Frame", nil, UIParent)
 local badge = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -68,8 +68,8 @@ local function target()
         lastTarget = guid
     end
     -- HighGuid::Unit is F130. The following 24 bits are the creature template.
-    if guid and #guid == 18 and guid:sub(1, 6):upper() == "0XF130" then
-        local entry = tonumber(guid:sub(7, 12), 16)
+    local entry = Defense.Entry(guid)
+    if entry then
         local maximum = UnitHealthMax("target")
         if entry and entry > 0 and maximum and maximum > 0 then
             return entry, percent(UnitHealth("target"), maximum), flag(UnitIsDead("target"))
@@ -95,7 +95,7 @@ local function learned()
     return known
 end
 
-local function available(id, energy, cost)
+local function available(id, energy, cost, self)
     local slot = slots[id]
     if not slot or energy < cost then return false end
     local name, rank = GetSpellName(slot, "spell")
@@ -103,7 +103,7 @@ local function available(id, energy, cost)
     local start, duration, enabled = GetSpellCooldown(slot, "spell")
     local usable, short = IsUsableSpell(slot, "spell")
     return start == 0 and duration == 0 and enabled == 1 and usable and not short
-        and IsSpellInRange(slot, "spell", "target") == 1
+        and (self or IsSpellInRange(slot, "spell", "target") == 1)
 end
 
 local function melee()
@@ -112,7 +112,14 @@ local function melee()
     if slot then return IsSpellInRange(slot, "spell", "target") end
 end
 
-local function suggest(row)
+local function suggest(row, damaging)
+    slots = slots or learned()
+    local action, spell = Defense.Choose(row,slots,available,melee,damaging)
+    if action then
+        row[42],row[43] = action,spell
+        return 0
+    end
+    if row[44]>1 or row[40]~=0 or row[39]>=2 then return 0 end
     if row[3] == 0 or row[6] ~= 0 or row[7] == 0 or row[8] == 0 or row[9] ~= 0
         or row[16] == 0 or row[17] ~= 0 or row[18] ~= 0 then return 0 end
     if not UnitCanAttack("player", "target") or not UnitIsVisible("target") or not HasFullControl()
@@ -129,10 +136,11 @@ end
 local function stop()
     active, lastTarget = false, nil
     Feral.Reset()
+    Defense.Reset()
     badge:Hide()
 end
 
-local function sample(kind, startID, successID, failedID, periodic, fact)
+local function sample(kind, startID, successID, failedID, periodic, fact, incoming)
     if not active then return end
     if not eligible() then stop() return end
     local hp, mp = UnitHealthMax("player"), UnitPowerMax("player", 0)
@@ -153,13 +161,14 @@ local function sample(kind, startID, successID, failedID, periodic, fact)
         UnitLevel("player"), GetShapeshiftForm(), visible(TargetFrame),
         visible(CastingBarFrame), visible(LootFrame), kind, serial, 0
     }
-    for i = 22, 33 do row[i] = 0 end
+    for i = 22, 47 do row[i] = 0 end
     if fact and kind == 0 and entry > 0 then
         row[28], row[29], row[30] = fact[1], fact[2], fact[3]
     end
     local ready = pcall(Feral.Observe, row, melee)
-    if ready and periodic and kind == 0 then
-        local ok, choice, reason = pcall(suggest, row)
+    local defense, damaging = pcall(Defense.Observe, row, kind==0 and incoming)
+    if ready and defense and periodic and kind == 0 then
+        local ok, choice, reason = pcall(suggest, row, damaging)
         if ok then row[21], row[31] = choice, reason or 0 end
     end
     F2ObserverDB[#F2ObserverDB + 1] = table.concat(row, ",")
@@ -199,14 +208,16 @@ frame:SetScript("OnEvent", function(_, event, unit, name, rank, ...)
     if event == "SPELLS_CHANGED" then slots = nil return end
     if event == "COMBAT_LOG_EVENT_UNFILTERED" then
         local fact = Feral.Fact(unit, name, rank, ...)
-        if fact then sample(0, nil, nil, nil, false, fact) end
+        local incoming = Defense.Log(unit,name,rank,...)
+        if fact or incoming then sample(0, nil, nil, nil, false, fact,incoming) end
         return
     end
     local channel = casts[event]
     if not channel then sample(0) return end
     if unit ~= "player" then return end
     local id = book[name] and book[name][rank or ""] or 0
-    sample(0, channel == 1 and id, channel == 2 and id, channel == 3 and id)
+    local failed = channel == 3 and {11,nil,id,0,event=="UNIT_SPELLCAST_INTERRUPTED" and 2 or 1}
+    sample(0, channel == 1 and id, channel == 2 and id, channel == 3 and id,nil,nil,failed)
 end)
 
 frame:SetScript("OnUpdate", function(_, dt)

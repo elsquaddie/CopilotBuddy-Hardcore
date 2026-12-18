@@ -3,6 +3,9 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--f21-defense"]) { DefenseTrials.Run(); return; }
+if(args is ["--f21-passage"]) { PassageRiskTests.Run(); return; }
+if(args is ["--f21-objects"]) { QuestObjectTests.Run(); return; }
 if(args is ["--local-services"])
 {
     ServiceJourneys.Run();

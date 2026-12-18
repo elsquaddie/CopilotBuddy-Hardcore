@@ -30,10 +30,10 @@ internal static partial class WorldCompiler
 }
 
 internal sealed record AttackerSpec(int Health,float X,float Y,int RankDelta=0,bool Elite=false,
-    float Speed=5,float Leash=85,bool OnRetreat=false,bool Ambient=false,float Swing=2);
+    float Speed=5,float Leash=85,bool OnRetreat=false,bool Ambient=false,float Swing=2,int Entry=99003);
 internal sealed record TrialEncounter(AttackerSpec[] Enemies,int MinKills,int InitialHp=100,bool Dialog=false,
     bool InterruptHeal=false,bool RequireEscape=false,bool RequireKite=false,bool RequireRoots=false,
-    bool RequireStomp=false,int MinEvaded=0,bool ForbidRetreat=false);
+    bool RequireStomp=false,int MinEvaded=0,bool ForbidRetreat=false,DefenseConditions? Defense=null);
 internal sealed record TrialSpec(string Name,int Map,int Zone,int Level,int Hp,int Mana,int[] Quests,
     int[] Delivery,Ability[] Skills,int Hit,int Damage,int[]? Prerequisites=null,Dictionary<int,Choice[]>? Rewards=null,
     Point? Start=null,bool Attack=false,bool Restart=false,bool Block=false,bool DropCommand=false,
@@ -72,9 +72,16 @@ internal sealed class TrialData
             (tables.Loot??throw new InvalidDataException("Rebuild index to include loot tables"))
                 .Where(l=>requested.Contains(l.Cache)).ToArray():[];
         bool visit=spec.Services is { } profile && profile.Valid(spec);
+        // A stand-alone local combat experiment has no quest director or Pilot.
+        // Require an indexed map. TrialWorld samples the actual floor at spawn.
+        bool defense=spec.Encounter?.Defense!=null;
+        if(defense && (spec.Encounter!.Defense is not {Damage:>0,Reaction:>0,RootDuration:>0} ||
+            spec.Quests.Length!=0 || spec.Start==null || campaign!=null || spec.Tour!=null ||
+            spec.Services!=null || spec.Market!=null || !File.Exists(AreaIndex.PathFor(spec.Map)) || spec.Encounter!.Enemies.Any(e=>e.Entry<=0)))
+            throw new InvalidDataException("Invalid isolated defense experiment");
         if(spec.Services!=null && !visit) throw new InvalidDataException("Invalid local service visit");
         if(spec.Quests.Intersect(spec.Prerequisites??[]).Any() || spec.Delivery.Except(spec.Quests).Any() ||
-            (!visit && spec.Tour==null && !Pilot.Supported(spec.Map,spec.Zone)) || spec.Level is <1 or >30 ||
+            (!visit && !defense && spec.Tour==null && !Pilot.Supported(spec.Map,spec.Zone)) || spec.Level is <1 or >30 ||
             !visit && spec.Tour==null && spec.Quests.Length==0 && (spec.Start==null || spec.Encounter==null && campaign==null) ||
             spec.InitialMana is <0 or >100 || spec.Encounter is {InitialHp:<1 or >100} or {Enemies.Length:0} ||
             spec.Quests.Distinct().Count()!=spec.Quests.Length || spec.Hp<1 || spec.Mana<1 || spec.Hit<=0 || spec.Damage<=0)

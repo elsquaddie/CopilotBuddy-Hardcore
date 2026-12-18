@@ -16,7 +16,8 @@ internal static class QuestRanking
                 yield return new(site.Quest,site.Target,s.Pos.Distance(site.Target)+site.Priority);
     }
 
-    public static bool CanGather(Snapshot s,Resource r,Travel travel,QuestDistrict? district=null)=>travel.Allowed("resource"+r.Id,s.Time) &&
+    public static bool CanGather(Snapshot s,Resource r,Travel travel,QuestDistrict? district=null)=>
+        r.Id!=0 && !r.Cache && s.Slots>0 && travel.Allowed("resource"+r.Id,s.Time) &&
         (district?.Safe(s,r.Pos) ??
          !s.Units.Any(e=>e.Hostile && !e.Dead && Math.Min(e.Pos.Flat(r.Pos),s.Ahead(e).Flat(r.Pos))<Passage.Buffer(e)));
 

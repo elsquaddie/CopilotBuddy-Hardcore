@@ -7,6 +7,7 @@ internal sealed class FieldProgress
     private int? state;
     private string? key;
     private int changes;
+    private float? remaining;
     private long lastScans;
     private double lastFailure=double.NegativeInfinity;
     public bool SeekReward {get;private set;}
@@ -32,6 +33,7 @@ internal sealed class FieldProgress
         anchor=previous=s.Pos;
         walked=changes=0;
         key=null;
+        remaining=null;
     }
 
     public ActionPlan? Watch(Snapshot s,Travel travel,IntentPlanner strategy)
@@ -57,7 +59,14 @@ internal sealed class FieldProgress
         walked+=previous.Flat(s.Pos);
         previous=s.Pos;
         last=s.Time;
-        if(key!=null && key!=goal.Key) changes++;
+        // The route to an underground source can turn back under its start.
+        // Count only a reduction in remaining path for the same destination.
+        if(key!=null && key!=goal.Key){changes++;remaining=null;}
+        if(goal.ObjectEntry>0 && travel.Remaining is { } distance)
+        {
+            if(remaining-distance>70) Start(s);
+            remaining??=distance;
+        }
         key=goal.Key;
         double elapsed=s.Time-started,net=s.Pos.Flat(anchor);
         if(elapsed<35) return null;

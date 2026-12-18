@@ -66,6 +66,9 @@ internal static partial class ManualSession
             prior=before?.Observation,priorHp=before?.TargetHp};
     }
 
+    private static bool Notification(Frame f)=>f.Observation is {Fact:>0} ||
+        f.Defense is {Event:>0 and not 11} && f.Spell==0;
+
     // Damage notifications can arrive between the last policy sample and the spell event.
     // Never look past a selection change, another cast, a gap or a fresh abstention.
     private static (Frame Source,bool Gap) Source(List<Frame> rows,int i)
@@ -75,12 +78,12 @@ internal static partial class ManualSession
         for(int j=i-1;j>0 && j>=i-32;j--)
         {
             var row=rows[j];
-            if(row.Observation is not {Fact:>0}) return original;
+            if(!Notification(row)) return original;
             if(current.Gap(row) || !current.SameTarget(row) || row.Form!=current.Form ||
                row.Dead || row.TargetDead || row.Combat!=current.Combat || row.Gap(rows[j-1]) ||
                !row.SameTarget(rows[j-1]) || row.Form!=rows[j-1].Form) return original;
             current=row;
-            if(rows[j-1].Observation is not {Fact:>0})
+            if(!Notification(rows[j-1]))
             {
                 var prior=rows[j-1];
                 return rows[i].Ms-prior.Ms<=GapMs?(prior,false):original;

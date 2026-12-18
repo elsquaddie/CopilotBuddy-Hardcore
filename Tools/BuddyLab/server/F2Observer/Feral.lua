@@ -198,11 +198,16 @@ function Feral.Choose(row, slots, available, deadline)
     if strike and immediate and immediate >= hp then return builder,1 end
     -- A fleeing target can keep taking periodic damage after leaving range.
     if fleeing then
-        if rip and combo >= 3 and (not deadline or deadline >= 2000) then return finisher,6 end
+        if rip and combo >= 2 and (not deadline or deadline >= 2000) then return finisher,6 end
         if rake and (not deadline or deadline >= 3000) then return 1822,5 end
         if rip and (not deadline or deadline >= 2000) then return finisher,6 end
     elseif ttl > 0 then
         if rip and combo >= 4 and ttl > 4000 then return finisher,3 end
+        -- With an existing Rake, consider spending two points only when two
+        -- ticks fit. A measured direct strike beats an unmeasured short finisher.
+        if rip and combo >= 2 and row[24] > 1 and ttl > 4000 and (not strike or not immediate) then
+            return finisher,3
+        end
         if rake and ttl > period[24] then
             -- Rake has three 3s ticks. Discount ticks at or beyond projected death.
             -- Count only damage previously observed on this target.

@@ -11,7 +11,7 @@ internal sealed partial class TrialWorld
     private Point? kiteFrom;
     public EncounterStats? CombatStats=>Spec.Encounter==null?null:
         new(Evaded,Unexpected,Heals,Roots,Interrupted,retreated,kite,lateWave);
-    private bool EncounterOver=>Spec.Encounter==null || startedFight && !Fighting &&
+    private bool EncounterOver=>Spec.Encounter==null || startedFight && !Fighting && missiles.Count==0 &&
         (!Spec.Encounter.Enemies.Any(e=>e.OnRetreat) || lateWave);
 
     private void ActivateEncounter()
@@ -25,7 +25,7 @@ internal sealed partial class TrialWorld
         foreach(var u in fight.Enemies.Where(e=>e.OnRetreat==late))
         {
             var at=pos with {X=pos.X+u.X,Y=pos.Y+u.Y};
-            var actor=new Actor(++next,99003,at,Spec.Level+u.RankDelta,Attacker:!u.Ambient,
+            var actor=new Actor(++next,u.Entry,at,Spec.Level+u.RankDelta,Attacker:!u.Ambient,
                 Hostile:true,Health:u.Health,Elite:u.Elite,Aggro:18);
             enemies.Add(new(actor,u.Health,u.Speed,u.Swing){NextHit=now+.6+random.NextDouble()*.5,Challenge=u});
         }

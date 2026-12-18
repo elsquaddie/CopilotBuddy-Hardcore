@@ -68,9 +68,45 @@ internal static class ManualSessionTests
             Reject(Save(entry,bad));
     }
 
+    private static void Defense()
+    {
+        string Row4(int seq,int ms,string extra,int fail=0,int start=0,int success=0)=>
+            Row(seq,ms,seq==1?1:0,combat:1,failed:fail,cast:start,success:success)+
+            ",0,0,0,0,0,0,0,0,0,0,400,0,"+extra;
+        var begin=Row4(1,0,"0,0,0,0,0,0,0,0,0,0,0,0,1,1");
+        var web=Row4(2,100,"8,2,3819,12023,0,2,1,0,0,0,0,4,1,1");
+        var hint=Row4(3,200,"0,0,0,0,0,2,1,0,3,20549,0,5,1,1");
+        var hit=Row4(4,250,"1,3,3809,0,23,2,1,0,0,0,0,7,1,1");
+        var attempt=Row4(5,300,"0,0,0,0,0,2,1,0,0,0,0,7,1,1",start:20549);
+        var fail=Row4(6,350,"11,0,0,20549,0,2,1,2,0,0,0,7,1,1",fail:20549);
+        var report=Read(begin,web,hint,hit,attempt,fail);
+        var defense=report.GetProperty("defense");
+        Check(report.GetProperty("schema").GetInt32()==4 &&
+            defense.GetProperty("observations").GetArrayLength()==6 &&
+            defense.GetProperty("interruptions").GetInt32()==1 &&
+            defense.GetProperty("incomingDamage").GetInt32()==23 &&
+            defense.GetProperty("responses")[0].GetProperty("match").GetString()=="same",
+            "control, damage, advice before attempt, interrupted cast");
+        Check(Read(begin,web,hint,attempt).GetProperty("defense").GetProperty("responses").GetArrayLength()==0,
+            "missing notification invalidates a prior suggestion");
+        Reject(Save(begin[..^1]+"0"));
+        var changed=Read(begin,web,hint,hit,attempt.Replace("20549","8939"));
+        Check(changed.GetProperty("disagreements").GetInt32()==1 &&
+            changed.GetProperty("defense").GetProperty("differences").GetInt32()==1,
+            "different defense counted exactly once");
+        var lost=Read(begin,web,hint,hit,attempt.Replace("5,300,","5,700,"));
+        Check(lost.GetProperty("defense").GetProperty("responses").GetArrayLength()==0,"no pairing across gap");
+        Reject(Save(begin,web.Replace("8,2,3819","8,2,16777216")));
+        Reject(Save(begin,web.Replace("8,2,3819","8,2,0")));
+        Reject(Save(begin,hint.Replace("3,20549","3,5487")));
+        Reject(Save(begin,fail.Replace("1,2,0,0,0,7","1,0,0,0,0,7")));
+        Reject(Save(begin,Row(2,20)));
+    }
+
     internal static void Run()
     {
         CatAdvice();
+        Defense();
         var entry3=Row(1,0,1,form:3)+",81,2,1,1,0,0,0,0,0,0,440,2";
         var bleed=Row(2,100,form:3,combat:1,advice:1822).Replace(",104,90,",",104,30,")+
             ",61,3,1,1,4000,501,0,0,0,5,120,3";

@@ -196,7 +196,8 @@ internal sealed partial class TrialWorld
         var sites=resources.Where(r=>r.Pos.Distance(pos)<(r.Cache?45:85)).Select(r=>r with {Reach=Near(r.Pos)}).ToArray();
         var bag=new Supplies(false,"",water>0?159:0,now<drinkUntil,null,0,Journey==null?117:0,now<foodUntil,Water:water);
         var life=new Vital((int)mana,Spec.Mana,Spec.Skills,now<gcd,recovery.Active,thorns,
-            casting?.spell.Rank??0,false,Mark:mark,MaxHealth:Spec.Hp,StompReady:now>=stompUntil);
+            casting?.spell.Rank??RescueSpell,now<snared,Mark:mark,MaxHealth:Spec.Hp,
+            Stunned:now<incapacitated,StompReady:now>=stompUntil);
         var town=new CampFrame(Spec.Merchant && camp.Distance(pos)<60?[new(1,2,camp,Near(camp),true,false)]:[],
             junk?[new(7,8,0,0,1,15)]:[],coins,[],true,ClassReviewed:Spec.Level);
         if(Journey==null) Inventory?.Observe(pos,ui,ref bag,ref town);
@@ -206,7 +207,7 @@ internal sealed partial class TrialWorld
         var local=ObserveServices();
         return observations.Update(new(tick,now,pos,Stage.Absent,Stage.Absent,units,ui,Slots:slots,
             Level:Spec.Level,Hp:Percent(hp,Spec.Hp),Mana:Percent(mana,Spec.Mana),Combat:Fighting,Moving:destination!=null,
-            Casting:casting!=null || Village?.Casting==true,Dead:Dead,Map:Spec.Map,Zone:local!=null?ServiceZone:Journey?.Plan.Zone??Tour?.Zone??Spec.Zone,Vitals:life,Journal:book,Sources:sources,
+            Casting:casting!=null || rescue!=null || Village?.Casting==true,Dead:Dead,Map:Spec.Map,Zone:local!=null?ServiceZone:Journey?.Plan.Zone??Tour?.Zone??Spec.Zone,Vitals:life,Journal:book,Sources:sources,
             Motion:movement,Completed:paid.Order().ToArray(),Bag:bag,Target:target,Last:receipt,Camp:town,Work:work,Resources:sites,Local:local));
     }
 
@@ -283,6 +284,11 @@ internal sealed partial class TrialWorld
     public void Advance(double time,double dt)
     {
         now=time;
+        if(Spec.Encounter?.Defense!=null)
+        {
+            ResolveDefense();
+            if(Dead) {MinHp=0;return;}
+        }
         Village?.Advance(time,ref pos);
         while(due.TryPeek(out var nextSpawn,out double when) && when<=now)
         {
@@ -344,7 +350,8 @@ internal sealed partial class TrialWorld
         {
             var mob=unit.State;
             if(mob.Dead) continue;
-            if(mob.Attacker && unit.Challenge is { } challenge && mob.Pos.Flat(unit.Home)>challenge.Leash)
+            if(mob.Attacker && unit.Challenge is { } challenge && (mob.Pos.Flat(unit.Home)>challenge.Leash ||
+                Spec.Encounter?.Defense!=null && pos.Flat(unit.Home)>challenge.Leash))
             {
                 unit.State=mob with {Attacker=false,Dead=true,OwnLoot=false};
                 Evaded++;
@@ -362,6 +369,12 @@ internal sealed partial class TrialWorld
             }
             if(!mob.Attacker) continue;
             drinkUntil=foodUntil=0;
+            if(Spec.Encounter?.Defense is { } defense)
+            {
+                AdvanceThreat(unit,d,dt,defense);
+                if(Dead) break;
+                continue;
+            }
             if(d>4 && now>=unit.RootUntil)
                 unit.State=mob with {Pos=mob.Pos.Toward(pos,(float)Math.Min(unit.Speed*dt,d-3))};
             if(d<=4.5 && now>=unit.NextHit)

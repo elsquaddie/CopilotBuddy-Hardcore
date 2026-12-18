@@ -31,6 +31,8 @@ internal static class CampaignStats
     private static readonly Lazy<Dictionary<int,Enemy>> enemies=new(WorldCompiler.EnemyStats);
     private static readonly Lazy<Dictionary<(int Class,int Level),Attack>> attacks=new(WorldCompiler.AttackStats);
 
+    internal static int BaseMana(int level)=>heroes.Value[level].BaseMana;
+
     public static TrialSpec Profile(TrialSpec spec,int level,IEnumerable<int> known)
     {
         if(level is <1 or >30) throw new ArgumentOutOfRangeException(nameof(level));

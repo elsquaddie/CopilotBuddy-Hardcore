@@ -61,7 +61,10 @@ internal sealed class AreaIndex
         var ids=work.Creatures.Concat(work.Objects.Select(id=>-id)).ToHashSet();
         var spots=ids.SelectMany(id=>entries[id]).Where(u=>!u.Elite && u.Low<=level+1 &&
             u.Pos.Flat(origin)<radius && allowed(u.Pos));
-        var clusters=spots.GroupBy(u=>(Cell(u.Pos),floor:(int)MathF.Floor(u.Pos.Z/25)));
+        // A pack may share a search area. Each stationary object is its own
+        // observation, even if a second one is just across a wall or below it.
+        var clusters=spots.GroupBy(u=>(Cell(u.Pos),floor:(int)MathF.Floor(u.Pos.Z/25),
+            source:u.Entry<0?(u.Entry,u.Pos):default));
         foreach(var group in clusters)
         {
             var members=group.ToArray();
@@ -80,8 +83,11 @@ internal sealed class AreaIndex
             int strong=neighbors.Count(u=>u.Elite || u.High>level+1)+actors.Count(a=>a.Hostile && (a.Elite || a.Level>level+1));
             double route=Exposure(origin,point,level,groups);
             double bias=delta+hostiles*7+strong*55+route+ (nearest.Optional?12:0) - Math.Min(5,members.Length)*4;
-            var ((x,y),floor)=group.Key;
-            yield return new($"{x}/{y}/{floor}",point,nearest.Entry,low,high,members.Length,hostiles,strong,route,bias,origin.Distance(point));
+            var ((x,y),floor,_)=group.Key;
+            string key=nearest.Entry<0
+                ? FormattableString.Invariant($"object/{nearest.Entry}/{point.X:R}/{point.Y:R}/{point.Z:R}")
+                : $"{x}/{y}/{floor}";
+            yield return new(key,point,nearest.Entry,low,high,members.Length,hostiles,strong,route,bias,origin.Distance(point));
         }
     }
 

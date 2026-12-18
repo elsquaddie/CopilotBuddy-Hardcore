@@ -24,12 +24,16 @@ function Save-F2Report([string]$Previous) {
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось проверить формат урока.' }
     if ($hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) { throw 'Сеанс изменился во время импорта.' }
     $summary = $json | ConvertFrom-Json
-    if ($summary.schema -notin 2,3 -or !$summary.frames) { throw 'Неожиданный отчёт F2.' }
+    if ($summary.schema -notin 2,3,4 -or !$summary.frames) { throw 'Неожиданный отчёт F2.' }
     $dir = Join-Path $LabRoot 'datasets/f2'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $output = Join-Path $dir "lesson-$hash.json"
     [IO.File]::WriteAllText($output,$json,[Text.UTF8Encoding]::new($false))
     Write-Host "F2. Всего кадров $($summary.frames), предложений $($summary.proposals), расхождений $($summary.disagreements)."
+    if ($summary.schema -eq 4) {
+        $stats = $summary.defense
+        Write-Host "Защита. Сопоставлено решений $($stats.responses.Count), расхождений $($stats.differences), сигналов отказа $($stats.failureSignals)."
+    }
     Write-Host $output
 }
 
@@ -53,13 +57,26 @@ foreach ($port in 3724,8085) {
 $folder = Join-Path $client 'Interface/AddOns/F2Observer'
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
 # Validate the entire previous bundle before replacing any part. Load the manifest last.
+$control = @(wsl.exe --distribution $LabDistro --user root --cd "$LabLinux/server" --exec python3 -B f2_control.py)
+if ($LASTEXITCODE -or $control.Count -lt 4 -or $control[0] -cne 'local _, addon = ...' -or
+    $control[1] -cne 'addon.Control = {' -or $control[-1] -cne '}') { throw 'Нет локального справочника контроля.' }
+$last = 0
+foreach ($line in $control[2..($control.Count-2)]) {
+    if ($line -cnotmatch '^\[([1-9][0-9]{0,7})\]=[123],$' -or [int]$Matches[1] -le $last -or
+        [int]$Matches[1] -gt 16777215) { throw 'Повреждён справочник контроля.' }
+    $last = [int]$Matches[1]
+}
+$controlPath = Join-Path $LabRoot 'builds/f2-control.lua'
+[IO.File]::WriteAllText($controlPath,($control -join "`n")+"`n",[Text.UTF8Encoding]::new($false))
 $legacy = @{
-    'F2Observer.lua' = '70FB8C91F3C96B087FF8F258044C208832DE08C83E4C7B843F11700D1CFAA0F8'
-    'F2Observer.toc' = '1E8B13FB63E9DBF6C1794C7592BAAE06F3A27DD595A0CE722CC3D4A7876CC01D'
+    'Defense.lua' = 'B01A4DFFC49F3C4987FDEAD87DE41E2EEF365BA123712EAE0A78F85FE0C2B470'
+    'Feral.lua' = '0405592ED697EEDD65C0626BA99BA3EFD3C6905FD7A369116CD6EADF96D15EE8'
+    'F2Observer.lua' = '70FB8C91F3C96B087FF8F258044C208832DE08C83E4C7B843F11700D1CFAA0F8','E4244248AC1CFD53D0C24A37610638DC69DDE93A1A37D2B64DA49F85C425E90E'
+    'F2Observer.toc' = '1E8B13FB63E9DBF6C1794C7592BAAE06F3A27DD595A0CE722CC3D4A7876CC01D','CBEA1EF9AFDBAC8EB99F409E69880E0E382EE70F1FF58BB4172A13240ADB4221'
 }
 if ((Get-Item -LiteralPath $folder).LinkType) { throw 'Каталог аддона должен быть локальным.' }
-$updates = foreach ($name in 'Feral.lua','F2Observer.lua','F2Observer.toc') {
-    $src = Join-Path $PSScriptRoot "F2Observer/$name"
+$updates = foreach ($name in 'Feral.lua','Control.lua','Defense.lua','F2Observer.lua','F2Observer.toc') {
+    $src = if ($name -eq 'Control.lua') { $controlPath } else { Join-Path $PSScriptRoot "F2Observer/$name" }
     $dest = Join-Path $folder $name
     $expected = (Get-FileHash -LiteralPath $src).Hash
     $item = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
@@ -67,7 +84,7 @@ $updates = foreach ($name in 'Feral.lua','F2Observer.lua','F2Observer.toc') {
         if ($item.LinkType -or $item.PSIsContainer) { throw 'Нужен обычный локальный файл F2.' }
         $actual = (Get-FileHash -LiteralPath $dest).Hash
         if ($actual -eq $expected) { continue }
-        if ($actual -ne $legacy[$name]) { throw 'Обнаружены локальные изменения F2Observer. Установка отменена.' }
+        if ($actual -notin @($legacy[$name])) { throw 'Обнаружены локальные изменения F2Observer. Установка отменена.' }
     }
     [pscustomobject]@{Source=$src; Destination=$dest; Hash=$expected}
 }
@@ -83,6 +100,10 @@ if ($CheckOnly) { Write-Host 'BuddyLab Local. Taurleaf. F2 готов.'; return 
 
 $prior = Find-F2Lesson
 $previous = if ($prior) { (Get-FileHash -LiteralPath $prior.FullName).Hash } else { '' }
+if ($prior) {
+    . "$PSScriptRoot/f2-archive.ps1"
+    Start-F2LessonArchive $LabRoot $prior $previous $dotnet $runner
+}
 $game = & "$PSScriptRoot/start-local-client.ps1"
 if (!$game.Id -or $game.Path -ne (Join-Path $client 'Wow.exe')) { throw 'Неверный клиент.' }
 Write-Host 'Войди за Taurleaf в BuddyLab Local. Вверху экрана должна появиться зелёная надпись F2 REC.'

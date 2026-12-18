@@ -6,12 +6,12 @@ using System.Text.Json;
 // raw lines, unit IDs, labels, coordinates or executable decisions in output.
 internal static partial class ManualSession
 {
-    private const int MaxRows=72000,MaxBytes=16*1024*1024,GapMs=250,HorizonMs=8000;
+    private const int MaxRows=72000,MaxBytes=24*1024*1024,GapMs=250,HorizonMs=8000;
     private static InvalidDataException Invalid()=>new("Invalid F2 observation table");
 
     private sealed record Frame(int Seq,int Ms,int Hp,int Mp,bool Combat,bool Dead,int Entry,int TargetHp,
         bool TargetDead,int Slots,int Start,int Success,int Failed,int Level,int Form,bool TargetFrame,
-        bool CastingBar,bool LootFrame,int Kind,int Target,int Advice,CombatSample? Observation)
+        bool CastingBar,bool LootFrame,int Kind,int Target,int Advice,CombatSample? Observation,DefenseSample? Defense)
     {
         internal int Spell=>Math.Max(Start,Math.Max(Success,Failed));
         internal bool SameTarget(Frame b)=>Entry>0 && Target>0 && Target==b.Target && Entry==b.Entry;
@@ -84,9 +84,21 @@ internal static partial class ManualSession
                 }
                 combat=CombatSample.Decode(fields);
             }
+            DefenseSample? defense=null;
+            if(combat!=null && Eat(','))
+            {
+                ReadOnlySpan<int> limits=[12,2*MaxRows,16777215,16777215,1000000,255,7,10,8,16777215,60001,100,4,2*MaxRows];
+                Span<int> fields=stackalloc int[limits.Length];
+                for(int i=0;i<limits.Length;i++)
+                {
+                    if(i!=0) Need(',');
+                    fields[i]=Number(limits[i]);
+                }
+                defense=DefenseSample.Decode(fields);
+            }
             Need('"');
             return new(n[0],n[1],n[2],n[3],n[4]!=0,n[5]!=0,n[6],n[7],n[8]!=0,n[9],n[10],n[11],n[12],
-                n[13],n[14],n[15]!=0,n[16]!=0,n[17]!=0,n[18],n[19],n[20],combat);
+                n[13],n[14],n[15]!=0,n[16]!=0,n[17]!=0,n[18],n[19],n[20],combat,defense);
         }
 
         internal List<Frame> Parse()
@@ -121,7 +133,7 @@ internal static partial class ManualSession
 
     private static void Validate(Frame row,Frame? prev)
     {
-        if(row.Observation?.Valid(row)==false || !ValidAdvice(row) || row.Level<23 || row.Target>row.Seq || row.Entry==0 && (row.TargetHp!=0 || row.TargetDead) ||
+        if(row.Defense?.Valid(row)==false || row.Observation?.Valid(row)==false || !ValidAdvice(row) || row.Level<23 || row.Target>row.Seq || row.Entry==0 && (row.TargetHp!=0 || row.TargetDead) ||
            row.Entry>0 && row.Target==0 || row.Spell>0 && (row.Kind!=0 || !Spells.Contains(row.Spell) ||
            row.Start+row.Success+row.Failed!=row.Spell)) throw Invalid();
         if(row.Kind==1)
@@ -129,7 +141,7 @@ internal static partial class ManualSession
             if(row.Seq!=1 || row.Ms!=0) throw Invalid();
             return;
         }
-        if(prev==null || (prev.Observation==null)!=(row.Observation==null) || prev.Kind==2 || row.Seq<=prev.Seq || row.Ms<prev.Ms ||
+        if(prev==null || (prev.Defense==null)!=(row.Defense==null) || (prev.Observation==null)!=(row.Observation==null) || prev.Kind==2 || row.Seq<=prev.Seq || row.Ms<prev.Ms ||
             row.Target<prev.Target || row.Target-prev.Target>row.Seq-prev.Seq) throw Invalid();
     }
 
@@ -243,14 +255,20 @@ internal static partial class ManualSession
         var forms=rows.GroupBy(f=>f.Form).Select(g=>new {form=g.Key,frames=g.Count(),
             spells=g.Where(f=>f.Spell!=0).GroupBy(f=>f.Spell).Select(s=>new {spell=s.Key,
                 starts=s.Count(f=>f.Start>0),successes=s.Count(f=>f.Success>0),failures=s.Count(f=>f.Failed>0)})});
-        var report=new {schema=observations.Count==0?2:3,mode="recorded_rules",model="insufficient_fields",frames=rows.Count,
+        bool extended=rows.Any(f=>f.Defense!=null);
+        var report=new {schema=extended?4:observations.Count==0?2:3,mode="recorded_rules",model="insufficient_fields",frames=rows.Count,
             segments,incomplete=segments-rows.Count(f=>f.Kind==2),gaps,maxGapMs=GapMs,horizonMs=HorizonMs,
             ui=new {target=rows.Count(f=>f.TargetFrame),casting=rows.Count(f=>f.CastingBar),loot=rows.Count(f=>f.LootFrame)},
-            forms,proposals=rows.Count(f=>f.Advice!=0),disagreements,timeline,onsets,catActions};
+            forms,proposals=rows.Count(f=>f.Advice!=0 || f.Defense is {Advice:>0}),disagreements,timeline,onsets,catActions};
         if(observations.Count==0) return report;
         var expanded=JsonSerializer.SerializeToNode(report)!;
         expanded["observations"]=JsonSerializer.SerializeToNode(observations);
         expanded["bleedWindows"]=JsonSerializer.SerializeToNode(bleedWindows);
+        if(extended)
+        {
+            expanded["defense"]=JsonSerializer.SerializeToNode(DefenseReview(rows,out int differences));
+            expanded["disagreements"]=disagreements+differences;
+        }
         return expanded;
     }
 
