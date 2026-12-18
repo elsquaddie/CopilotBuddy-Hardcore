@@ -1,0 +1,27 @@
+#include "BPressure.h"
+using namespace BPressure;
+static_assert(!ExitArm(0));
+static_assert(ExitArm(1));
+static_assert(!ExitArm(2));
+static_assert(ExitArm(3));
+static_assert(!ExitArm(4));
+static_assert(NeedsExit(44,44,0,1,0));
+static_assert(!NeedsExit(44,46,0,1,0));
+static_assert(NeedsExit(44,46,1,1,0));
+static_assert(!NeedsExit(44,41,0,0,0));
+static_assert(!NeedsExit(44,41,0,2,1));
+static_assert(Choose({90,2,999,2,3000,1,false,true,false,false}) == Probe);
+static_assert(Choose({90,2,999,2,3001,1,false,true,false,false}) == Withdraw);
+static_assert(Choose({90,2,999,2,4500,2,false,true,false,false}) == Probe);
+static_assert(Choose({90,2,999,2,4500,2,false,false,false,false}) == Withdraw);
+static_assert(Choose({80,2,999,1,7000,1,false,false,true,false}) == Isolate);
+static_assert(Choose({80,2,999,1,7000,1,true,false,true,false}) == Withdraw);
+static_assert(Choose({68,3,2,2,20000,2,false,true,false,false}) == Finish);
+static_assert(Choose({68,3,4,2,20000,2,false,true,false,false}) == Finish);
+static_assert(Choose({68,3,4,2,20000,1,false,true,false,false}) == Withdraw);
+static_assert(Choose({90,2,10,2,10000,2,false,true,false,false}) == Press);
+static_assert(Choose({90,2,10,2,10000,2,false,false,false,false}) == Withdraw);
+static_assert(Choose({100,1,1,3,2300,2,false,true,false,false}) == Withdraw);
+static_assert(Choose({100,1,1,2,2300,2,false,true,false,true}) == Withdraw);
+static_assert(Choose({44,5,1,1,2000,2,false,true,false,false}) == Withdraw);
+static_assert(Choose({39,1,1,1,2000,2,false,true,false,false}) == Withdraw);

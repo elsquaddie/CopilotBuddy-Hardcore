@@ -12,6 +12,6 @@
   <ItemGroup>
     <Reference Include="CopilotBuddy" HintPath="$(BuddyHome)/CopilotBuddy.dll" Private="false" />
     <EmbeddedResource Include="../FieldWorld.json" LogicalName="BuddyLab.FieldWorld" />
-    <Compile Include="../Contract.cs;../PatrolModel.cs;../../experiments/TrailCoach/Point.cs" />
+    <Compile Include="../Contract.cs;../DecisionV2.cs;../EffectLedger.cs;../PatrolModel.cs;../../experiments/TrailCoach/Point.cs" />
   </ItemGroup>
 </Project>

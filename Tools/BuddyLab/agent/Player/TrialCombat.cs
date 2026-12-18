@@ -11,7 +11,7 @@ internal sealed partial class TrialWorld
     private Point? kiteFrom;
     public EncounterStats? CombatStats=>Spec.Encounter==null?null:
         new(Evaded,Unexpected,Heals,Roots,Interrupted,retreated,kite,lateWave);
-    private bool EncounterOver=>Spec.Encounter==null || startedFight && !Fighting &&
+    private bool EncounterOver=>Spec.Encounter==null || startedFight && !Fighting && missiles.Count==0 &&
         (!Spec.Encounter.Enemies.Any(e=>e.OnRetreat) || lateWave);
 
     private void ActivateEncounter()
@@ -25,9 +25,44 @@ internal sealed partial class TrialWorld
         foreach(var u in fight.Enemies.Where(e=>e.OnRetreat==late))
         {
             var at=pos with {X=pos.X+u.X,Y=pos.Y+u.Y};
-            var actor=new Actor(++next,99003,at,Spec.Level+u.RankDelta,Attacker:!u.Ambient,
+            var actor=new Actor(++next,u.Entry,at,Spec.Level+u.RankDelta,Attacker:!u.Ambient,
                 Hostile:true,Health:u.Health,Elite:u.Elite,Aggro:18);
             enemies.Add(new(actor,u.Health,u.Speed,u.Swing){NextHit=now+.6+random.NextDouble()*.5,Challenge=u});
+        }
+    }
+
+    // Fork an isolated encounter from an observed decision boundary. Original
+    // IDs are discarded. The archive has no remaining aura or swing timers.
+    internal void RestoreFight(Snapshot s,double controlSeconds,int hotTicks)
+    {
+        var actors=s.Units.Where(u=>!u.Dead && (u.Hostile || u.Attacker)).ToArray();
+        if(startedFight || enemies.Count!=0 || Spec.Encounter is not { } fight ||
+            fight.Enemies.Length!=actors.Length || s.Level!=Spec.Level || s.Map!=Spec.Map ||
+            s.Vitals is not {Gcd:false,Stunned:false} life || s.Casting || s.Dead || s.Moving ||
+            !actors.Any(u=>u.Attacker) || controlSeconds<0 || hotTicks is <1 or >5)
+            throw new InvalidDataException("Invalid encounter boundary");
+        pos=physics.Map(s.Pos,s.Pos,s.Map).Ground(s.Pos);
+        if(pos.Distance(s.Pos)>2) throw new InvalidDataException("Archive floor mismatch");
+        hp=s.Hp*Spec.Hp/100.0;
+        mana=life.Mana;
+        mark=life.Mark;
+        thorns=life.Thorns;
+        if(life.Hot) recovery.Apply(Spec.Skills.Single(k=>k.Base==774).Rank,0,hotTicks);
+        stompUntil=life.StompReady?0:120;
+        recovery.Spent(0);
+        startedFight=true;
+        for(int i=0;i<actors.Length;i++)
+        {
+            var actor=actors[i];
+            var spec=fight.Enemies[i];
+            if(actor.Id==s.Target) target=next+1;
+            int full=Math.Max(actor.Health,(int)Math.Round(actor.Health*100.0/Math.Max(1,actor.Hp)));
+            if(full<=0) throw new InvalidDataException("Unknown enemy health");
+            enemies.Add(new(actor with {Id=++next},full,spec.Speed,spec.Swing)
+            {
+                NextHit=.6+random.NextDouble()*.5,Challenge=spec,
+                RootUntil=actor.Rooted?controlSeconds:0,StunnedUntil=actor.Stunned?controlSeconds:0
+            });
         }
     }
 

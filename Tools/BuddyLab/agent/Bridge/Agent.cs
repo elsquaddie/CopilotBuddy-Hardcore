@@ -36,7 +36,8 @@ public sealed class Agent : BotBase
     private int pid;
     private double until, nextReport, nextScan, nextTicket,returnAt;
     private bool returning,starting,interrupted;
-    private bool paused;
+    private volatile bool paused;
+    private DecisionTrace? decisions;
     private string mode="observe";
     private string trace="";
     private string previous="";
@@ -89,6 +90,8 @@ public sealed class Agent : BotBase
         info.Environment.Remove("BUDDYLAB_OWNER");
         if(name=="auto" && characterKey!=null) info.Environment["BUDDYLAB_OWNER"]=characterKey;
         info.Environment["BUDDYLAB_MAPS"]=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"terrain.txt")).Trim();
+        if(characterKey==null) throw new InvalidOperationException("Missing executor identity.");
+        decisions=new(Path.Combine(Data,$"decisions-{session}.jsonl"),session,owner,characterKey);
         worker=Process.Start(info) ?? throw new IOException("Player unavailable");
         CharacterSettings.Instance.TicksPerSecond=40;
         mode=name;
@@ -103,9 +106,15 @@ public sealed class Agent : BotBase
         else Logging.Write("[BuddyLab] {0}, up to {1}s.",mode,seconds);
     }
 
-    private void End(string reason)
+    private void End(string reason,string status="stopped")
     {
         lastReason=reason;
+        var audit=Interlocked.Exchange(ref decisions,null);
+        if(audit!=null)
+        {
+            try {audit.End(status,Now,inflight==null?null:sent?.Seq);}
+            catch(Exception e) {Logging.Write("[BuddyLab] Decision stream closed with error: {0}",e.Message);}
+        }
         controls.Release();
         if(worker!=null)
         {
@@ -142,19 +151,21 @@ public sealed class Agent : BotBase
     public override void OnResumed(){ paused=false; }
     public override void Stop(){ paused=true; End("stop"); clock.Stop(); }
 
+    private ControlTicket? ReadTicket(bool stopOnly)
+    {
+        var file=Path.Combine(Data,"request.txt");
+        if(!File.Exists(file)) return null;
+        var ticket=ControlTicket.Parse(File.ReadAllText(file),session,pid,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        if(stopOnly && ticket?.Name!="stop") return null;
+        File.Move(file,Path.Combine(Data,"last-request.txt"),true);
+        return ticket;
+    }
     private void Ticket(Snapshot s)
     {
         if(Now<nextTicket) return;
         nextTicket=Now+.2;
-        var file=Path.Combine(Data,"request.txt");
-        if(!File.Exists(file)) return;
-        string[] parts=File.ReadAllText(file).Trim().Split(' ');
-        File.Move(file,Path.Combine(Data,"last-request.txt"),true);
-        if(parts.Length!=5 || parts[0]!=session || parts[1]!=pid.ToString() ||
-            !long.TryParse(parts[2],out var expires) || !int.TryParse(parts[4],out var seconds)) return;
-        string name=parts[3];
-        long age=expires-DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if(age<0 || age>15 || seconds<1 || seconds>(name=="level"?900:180)) return;
+        if(ReadTicket(false) is not { } ticket) return;
+        var (name,seconds)=ticket;
         if(name=="close")
         {
             if(!s.Calm || s.Moving || s.Casting || s.Hp<90) return;
@@ -180,6 +191,9 @@ public sealed class Agent : BotBase
             worker==null && !s.Blocked && !s.Combat && !s.Moving && !s.Casting && s.Ui.Pane==Pane.Merchant &&
             s.Camp?.Shops.Any(u=>u.Id==vendor && u.Reach && u.Vendor)==true)
         {
+            if(characterKey==null) return;
+            using var dismiss=new ExecutionLane(characterKey);
+            if(DecisionV2.Gate((Now-s.Time)*1000,true,stopped:paused)!="ready") return;
             Styx.WoWInternals.Lua.DoString("if MerchantFrame:IsVisible() and not CursorHasItem() then CloseMerchant() end");
             observation.Refresh(Now);
             return;
@@ -249,14 +263,16 @@ public sealed class Agent : BotBase
 
     public override void Pulse()
     {
-        if(paused || Now<nextScan) return;
+        if(paused) return;
         try
         {
+            if(worker!=null && ReadTicket(true)!=null){End("stop requested");return;}
+            if(Now<nextScan) return;
             if(Now<controls.ReturningUntil && !StyxWoW.IsInWorld) return;
             if(!Healthy() || !StyxWoW.IsInWorld || StyxWoW.Me is not { IsValid:true } me ||
                 me.Guid!=owner || pid!=ObjectManager.WoWProcess?.Id || !Druid(me) && !me.Dead && !me.IsGhost)
             {
-                End("character or world changed");
+                End("character or world changed","disconnected");
                 paused=true;
                 TreeRoot.Stop("BuddyLab: lost the test druid");
                 return;
@@ -276,6 +292,7 @@ public sealed class Agent : BotBase
             s=s with {Motion=controls.Motion.Observe(s)};
             double readMs=(Now-start)*1000;
             if(s.Dead){Terminal(s,readMs);return;}
+            if(decisions!=null) s=decisions.Observe(s);
             lastSeen=s;
             Ticket(s);
             if(paused) return;
@@ -292,7 +309,7 @@ public sealed class Agent : BotBase
             // never dispatch the answer that was in flight when control was lost.
             if((mode is "guard" or "auto" && s.Blocked) || (mode=="guard" && !s.Combat && !returning && s.Ui.Pane is not (Pane.None or Pane.Loot)))
             {
-                if(worker.HasExited) {End("guard worker exited");return;}
+                if(worker.HasExited) {End("guard worker exited","disconnected");return;}
                 controls.Release();
                 interrupted=true;
                 nextScan=start+.15;
@@ -304,7 +321,7 @@ public sealed class Agent : BotBase
             if(Now>=until || worker.HasExited || s.Blocked || mode=="scout" && (s.Combat || s.Hp<80 || s.Units.Any(u=>u.Attacker)))
             {
                 Report(s,null,null,"end",readMs);
-                End("time or safety limit");
+                End("time or safety limit",worker.HasExited?"disconnected":"stopped");
                 return;
             }
             if(inflight!=null && sent!=null)
@@ -312,25 +329,27 @@ public sealed class Agent : BotBase
                 double age=(Now-sent.Time)*1000;
                 if(!inflight.IsCompleted)
                 {
-                    if(age>(starting?7000:1500) && Now>controls.ReturningUntil) End("worker timeout");
+                    if(age>(starting?7000:1500) && Now>controls.ReturningUntil) End("worker timeout","disconnected");
                     return;
                 }
                 var answer=inflight.GetAwaiter().GetResult();
                 starting=false;
                 var a=answer.Action;
-                bool stale=interrupted || age>250 || answer.Seq!=sent.Seq || s.Pos.Distance(sent.Pos)>2 ||
-                    sent.Map!=s.Map || sent.Zone!=s.Zone || sent.Chief!=s.Chief || sent.Blocked!=s.Blocked ||
-                    !(sent.Journal??[]).SequenceEqual(s.Journal??[]) ||
-                    sent.Returning!=s.Returning || sent.Guarding!=s.Guarding || sent.Combat!=s.Combat || sent.Hunt!=s.Hunt || sent.Delivery!=s.Delivery || sent.Rite!=s.Rite ||
-                    sent.Ui.Pane!=s.Ui.Pane || sent.Ui.Quest!=s.Ui.Quest;
+                if(paused || decisions is not { } audit) return;
+                bool stale=interrupted;
                 if(mode is not ("village" or "auto") && a.Op is Op.OpenKitchen or Op.CloseKitchen or Op.Cook or Op.EatBuff) stale=true;
                 if(mode is not ("village" or "auto") && (a.Training?.Trade>0 || a.Op==Op.VisitTrainer &&
                     s.Camp?.Shops.Any(u=>u.Id==a.Id && u.Trade>0)==true)) stale=true;
                 interrupted=false;
-                string effect=mode=="preview"?"preview":stale?"stale":controls.Execute(a,s,me,observation,mode=="scout");
-                if(a.Op is not (Op.Wait or Op.Halt or Op.Stop or Op.Done))
-                    s=s with { Last=new(sent.Seq,a,effect,Now) };
-                Report(s,answer,age,effect,readMs);
+                inflight=null;
+                var receipt=audit.Dispatch(sent,s,answer,age,stale,
+                    action=>controls.Execute(action,s,me,observation,mode=="scout"),()=>Now,mode=="preview",
+                    ()=>paused || ReadTicket(true)!=null);
+                if(paused) return;
+                if(receipt.Effect=="stopped"){End("stop requested");return;}
+                stale=receipt.Effect=="stale";
+                if(a.Op is not (Op.Wait or Op.Halt or Op.Stop or Op.Done)) s=s with {Last=receipt};
+                Report(s,answer,receipt.AgeMs,receipt.Effect,readMs);
                 if(!stale && a.Op==Op.Done && mode is "auto" or "guard" or "home" or "level" or "village" or "camp")
                 {
                     if(mode!="guard") lastReason=a.Reason;
@@ -351,13 +370,14 @@ public sealed class Agent : BotBase
                 }
                 else if(!stale && a.Op is Op.Stop or Op.Done) {End(a.Reason);return;}
             }
+            if(paused || worker==null) return;
             sent=s;
             var current=worker;
             inflight=Task.Run(()=>Ask(current,s));
         }
         catch(Exception e)
         {
-            End("error");
+            End("error",e is IOException?"disconnected":"unknown");
             paused=true;
             Logging.Write("[BuddyLab] {0}",e.ToString());
             TreeRoot.Stop("BuddyLab stopped");

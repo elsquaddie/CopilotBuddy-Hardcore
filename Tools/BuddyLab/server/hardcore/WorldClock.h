@@ -13,8 +13,10 @@ using Wall = std::chrono::system_clock;
 using Steady = std::chrono::steady_clock;
 using Ms = std::chrono::milliseconds;
 using Ns = std::chrono::nanoseconds;
-// 10 Hz for quiet travel, 20 Hz in ordinary combat, 50 Hz for danger.
-std::atomic<int> nextStep{100};
+constexpr int QuietStep = 120;
+constexpr int CombatStep = 60;
+constexpr int DangerStep = 20;
+std::atomic<int> nextStep{QuietStep};
 constexpr char State[] = "hardcore/clock.tsv";
 constexpr char Pending[] = "hardcore/clock.next";
 constexpr char Rate[] = "hardcore/clock.rate";
@@ -80,8 +82,8 @@ public:
     {
         // Pace from the last completed step. A long load or DB stall is
         // never converted into one giant combat delta or a catch-up burst.
-        int requestedStep = nextStep.exchange(100);
-        step = target > 1 ? requestedStep : 20;
+        int requestedStep = nextStep.exchange(QuietStep);
+        step = target > 1 ? requestedStep : DangerStep;
         due += Ns(1000000LL * step / target);
         auto now = Steady::now();
         if (now < due)
@@ -120,7 +122,7 @@ public:
 
 extern "C" void LabCombatStep(bool urgent) noexcept
 {
-    int step = urgent ? 20 : 50;
+    int step = urgent ? LabClock::DangerStep : LabClock::CombatStep;
     int current = LabClock::nextStep.load();
     while (current > step && !LabClock::nextStep.compare_exchange_weak(current, step)) { }
 }

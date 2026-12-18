@@ -2,6 +2,7 @@
 
 | Задача | Куда смотреть |
 | --- | --- |
+| Продолжить разработку автономного друида и проверить прогресс | [План BuddyLab, этапы A–F и журнал](../Tools/BuddyLab/reports/56-MASTER-PLAN.md) |
 | Запустить Windows x86 и выбрать профиль | [Инструкция к альфе](../HARDCORE-WINDOWS.md) |
 | Найти обычный квестовый движок | [QuestBot](../Bots/Quest/QuestBot.cs), [исполнение дерева](../Styx/Logic/BehaviorTree/TreeRoot.cs) |
 | Разобраться, почему Hardcore не начал действие | [Архитектура Hardcore](hardcore.md) и [разбор журнала](verification.md#журнал) |

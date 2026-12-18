@@ -13,7 +13,7 @@ namespace BuddyHardcore
 {
 // Use the core's ordinary character creation path. These accounts exist
 // exclusively in the loopback Playerbots realm. Never reuse a dead GUID.
-inline uint32 Nursery()
+inline uint32 Nursery(bool* provisioning)
 {
     static uint32 number = 0;
     for (;; ++number)
@@ -29,6 +29,8 @@ inline uint32 Nursery()
             if (sAccountMgr->CreateAccount(name, secret) != AOR_OK)
                 return 0;
             // AccountMgr queues part of its work. Check again next tick.
+            if (provisioning)
+                *provisioning = true;
             return 0;
         }
         if (AccountMgr::GetCharactersCount(account) < 10)
@@ -36,9 +38,9 @@ inline uint32 Nursery()
     }
 }
 
-inline uint32 NewAttempt(uint8 cls)
+inline uint32 NewAttempt(uint8 cls, bool* provisioning = nullptr)
 {
-    uint32 account = Nursery();
+    uint32 account = Nursery(provisioning);
     if (!account || !cls || cls == CLASS_DEATH_KNIGHT)
         return 0;
     WorldSession session(account, "", 0x0, nullptr, SEC_PLAYER, EXPANSION_WRATH_OF_THE_LICH_KING,

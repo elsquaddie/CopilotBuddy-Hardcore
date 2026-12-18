@@ -164,13 +164,15 @@ internal sealed class Camp
         if(!training)
         {
             var junk=town.Junk.FirstOrDefault();
-            if(junk!=null) return new(Op.Sell,junk.Kind switch {"future-food"=>"продать обычную еду выше уровня","food"=>"продать запасную еду","spare"=>"продать лишнее снаряжение",_=>"продать серый предмет"},Id:owner,Item:junk.Item,Sale:junk);
+            if(junk!=null) return new(Op.Sell,junk.Kind switch {"future-food"=>"продать обычную еду выше уровня","food"=>"продать запасную еду","spare"=>"продать лишнее снаряжение","incompatible-armor"=>"продать неподходящую броню",_=>"продать серый предмет"},Id:owner,Item:junk.Item,Sale:junk);
             if(town.Shops.FirstOrDefault(x=>x.Id==owner) is { } merchant)
             {
                 if(s.Bag is {Water:>=0 and <WaterPack.Target} bagState && !s.Guarding)
                 {
                     var pack=WaterPack.Choose(s);
-                    if(pack!=null && !dry.Contains(merchant.Entry))
+                    // A fresh affordable offer supersedes a previous failed search.
+                    // The dry cache only prevents another speculative trip.
+                    if(pack!=null)
                     {
                         beforeWater=bagState.Water;
                         return new(Op.StockWater,$"пополнить запас воды · {beforeWater}/{WaterPack.Target}",
@@ -202,12 +204,13 @@ internal sealed class Camp
         }
         if(trade!=0)
         {
-            if(town.Skills?.Contains(trade)==true) return Leave("обучение подтверждено · "+Secondary.Trades[trade].title);
+            string title=Secondary.Trades.TryGetValue(trade,out var secondary)?secondary.title:$"профессия {trade}";
+            if(town.Skills?.Contains(trade)==true) return Leave("обучение подтверждено · "+title);
             var courses=town.Lessons.Where(l=>l.Trade==trade && l.Price is >=0 and <=100 && l.Price<=town.Coins).ToArray();
             if(courses.Length==1) return new(Op.Learn,"изучить "+courses[0].Name,Id:owner,Training:courses[0]);
             if(s.Time<settle+1.5) return Wait("проверяю доступность начального навыка");
             skipped.Add(trade);
-            issue="нет подтверждённого урока · "+Secondary.Trades[trade].title;
+            issue="нет подтверждённого урока · "+title;
             return Leave(issue);
         }
         var lesson=town.Lessons.Where(l=>l.Price>=0 && l.Price<=town.Coins).MinBy(l=>l.Price);
@@ -221,7 +224,9 @@ internal sealed class Camp
         return Leave(town.Lessons.Length>0?issue!:"доступных навыков больше нет");
     }
 
-    private ActionPlan? Recipes(Snapshot s,Travel travel,CampFrame town,bool local,Point? village)
+    internal ActionPlan? Cook(Snapshot s,Travel travel,CampFrame town)=>kitchen.Plan(s,travel,town);
+
+    internal ActionPlan? Recipes(Snapshot s,Travel travel,CampFrame town,bool local,Point? village)
     {
         if(town.Recipes?.FirstOrDefault(r=>!r.Checked && !r.Owned && !r.Known) is { } check &&
             (studying!=null || village!=null || town.Shops.Length>0))

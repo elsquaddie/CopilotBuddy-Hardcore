@@ -5,11 +5,11 @@ using System.Text.Json;
 
 internal static partial class Expedition
 {
-    private sealed record Options(string Scenario,int Runs,int Seed,int Rate,int Seconds,int Hz,int Workers)
+    private sealed record Options(string Scenario,int Runs,int Seed,int Rate,int Seconds,int Hz,int Workers,bool Intent,bool District,bool Economy,bool Growth)
     {
         public static Options Parse(string[] args)
         {
-            var allowed=new HashSet<string>{"--scenario","--runs","--seed","--rate","--seconds","--hz","--workers"};
+            var allowed=new HashSet<string>{"--scenario","--runs","--seed","--rate","--seconds","--hz","--workers","--intent","--district","--economy","--growth"};
             Dictionary<string,string> values=[];
             for(int i=0;i<args.Length;i+=2)
                 if(i+1>=args.Length || !allowed.Contains(args[i]) || !values.TryAdd(args[i],args[i+1]))
@@ -20,8 +20,12 @@ internal static partial class Expedition
                 return value>=min && value<=max?value:throw new ArgumentOutOfRangeException(key);
             }
             int runs=Number("--runs",1,1,10000);
+            bool growth=Number("--growth",0,0,1)==1;
+            bool economy=Number("--economy",0,0,1)==1 || growth;
+            bool district=Number("--district",0,0,1)==1 || economy;
             return new(values.GetValueOrDefault("--scenario","starter"),runs,Number("--seed",1201,0,int.MaxValue-runs),
-                Number("--rate",0,0,1000),Number("--seconds",1800,1,3600),Number("--hz",20,5,60),Number("--workers",1,1,4));
+                Number("--rate",0,0,1000),Number("--seconds",1800,1,3600),Number("--hz",20,5,60),Number("--workers",1,1,4),Number("--intent",0,0,1)==1 || district,
+                district,economy,growth);
         }
     }
 
@@ -34,8 +38,11 @@ internal static partial class Expedition
     {
         var path=Path.Combine(Paths.Root,"scenarios","field-trials.json");
         var scenarios=JsonSerializer.Deserialize<TrialSpec[]>(File.ReadAllBytes(path))!;
+        if(!config.Economy) scenarios=scenarios.Where(x=>x.Market==null).ToArray();
+        if(config.Growth) scenarios=[..scenarios,..VillageProfile.Load()];
         string[] names=config.Scenario switch
         {
+            "village"=>scenarios.Where(t=>t.Village!=null).Select(t=>t.Name).ToArray(),
             "all"=>scenarios.Select(t=>t.Name).ToArray(),
             "transfers"=>scenarios.Where(t=>t.Tour?.Lift!=null).Select(t=>t.Name).ToArray(),
             "crossing"=>scenarios.Where(t=>t.Tour?.Zones!=null).Select(t=>t.Name).ToArray(),
@@ -46,6 +53,8 @@ internal static partial class Expedition
             _=>config.Scenario.Split(',')
         };
         if(names.Length==0) throw new InvalidDataException("No trials in this group");
+        if(scenarios.FirstOrDefault(t=>t.Village!=null && names.Contains(t.Name))?.Village is { } village)
+            WorldCompiler.ValidateVillage(village);
         var maps=new Dictionary<int,AreaIndex>();
         var rules=JsonSerializer.Deserialize<TrialTables>(File.ReadAllBytes(WorldCompiler.TrialFile))!;
         var goals=JsonSerializer.Deserialize<QuestPart[]>(File.ReadAllBytes(AreaIndex.Objectives))!;
@@ -66,6 +75,7 @@ internal static partial class Expedition
     {
         var total=Stopwatch.StartNew();
         var cases=Load(config);
+        if(config.District) _=QuestEligibility.Load();
         var trials=Enumerable.Range(0,config.Runs).Select(i=>retries==null ?
             (data:cases[i%cases.Length],seed:config.Seed+i) :
             (data:cases.Single(c=>c.Spec.Name==retries[i].Name),seed:retries[i].Seed)).ToArray();
@@ -110,9 +120,14 @@ internal static partial class Expedition
     private static Result RunOne(Options config,TrialData data,int seed,Pathfinder physics,string folder,bool sample)
     {
         var spec=data.Spec;
-        var world=new TrialWorld(data,seed,physics);
+        var world=new TrialWorld(data,seed,physics,config.Economy);
+        var economy=world.Inventory is { } stock?new TrialEconomy(stock):null;
+        var growth=world.Village is { } visit?new TrialGrowth(spec,visit,physics):null;
         var record=new FileInfo(Path.Combine(folder,$"{seed}.goal.json"));
-        Director Create()=>new(spec.Map,data.Contacts,data.Map,spec.Restart?QuestAgenda.Isolated(record):new(),CombatExperience.Load(),world.Tour);
+        var intent=config.Intent ? new TrialIntent(folder,seed,data.Spec.Map) : null;
+        var district=config.District ? new QuestDistrict(QuestEligibility.Load()) : null;
+        Director Create()=>new(spec.Map,data.Contacts,data.Map,spec.Restart?QuestAgenda.Isolated(record):new(),CombatExperience.Load(),world.Tour,district)
+            { TrialIntent=intent,Economy=economy,Growth=growth };
         Director director=Create();
         var trace=new List<string>();
         using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -138,11 +153,15 @@ internal static partial class Expedition
                 break;
             }
             var state=world.Observe(tick);
+            if(economy!=null) state=economy.Prepare(state,world.FreeCaches());
+            if(growth!=null) state=growth.Prepare(state);
+            district?.Journal.Observe(state);
             if(spec.Restart && !restarted && world.Progress>0 && !state.Combat && state.Ui.Pane==Pane.None &&
                 !state.Casting && director.Agenda.Primary!=0 && !director.Agenda.Deliver)
             {
                 int before=director.Agenda.Primary;
                 replans+=director.Replans;
+                intent?.Restart(time);
                 director=Create();
                 restarted=true;
                 if(director.Agenda.Primary!=before){outcome="lost-goal";break;}
@@ -152,6 +171,8 @@ internal static partial class Expedition
             try
             {
                 action=director.Step(state);
+                if(economy!=null) action=economy.Check(state,action);
+                if(growth!=null) action=growth.Check(state,action);
                 effect=world.Apply(state,action);
                 world.RecordCombat(state,action,director.Retiring,effect);
             }
@@ -183,11 +204,18 @@ internal static partial class Expedition
                     (!spec.Attack || world.Attacked) && (!spec.Block || world.Blocked) &&
                     (!spec.DropCommand || world.Dropped) && (!spec.Restart || restarted) &&
                     (!spec.Patrol || world.SawPatrol) && (!spec.Merchant || world.Issued.ContainsKey(Op.Sell));
+                if(district!=null && !district.Journal.Complete(spec.Quests)) {outcome="journal-gap";break;}
+                if(economy!=null && !economy.Complete(world.Tour?.Caches.Length??0)) {outcome="economy-gap";break;}
+                if(growth is {Complete:false}) {outcome="growth-gap";break;}
                 outcome=!events?"event-missing":spec.Tour!=null?"visited":spec.Encounter==null?"rewarded":world.CheckEncounter();
                 break;
             }
             if(action.Op is Op.Done or Op.Stop){outcome="premature-"+action.Op;break;}
         }
+        intent?.Finish();
+        growth?.Finish(Path.Combine(folder,$"{seed}.growth.json"));
+        economy?.Finish(Path.Combine(folder,$"{seed}.economy.json"));
+        district?.Finish(Path.Combine(folder,$"{seed}.district.json"));
         var result=new Result(spec.Name,seed,outcome is "rewarded" or "survived" or "visited",outcome,Math.Round(time,4),tick,world.Paid,world.Kills,world.Respawns,
             world.HitsTaken,world.MinHp,world.BadCommands,world.Denied,replans+director.Replans,(int)world.Distance,
             world.Blocked,world.Attacked,restarted,world.Dropped,world.SawPatrol,world.CombatStats,world.Tour?.Stats,world.Issued,

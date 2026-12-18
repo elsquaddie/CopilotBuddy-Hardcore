@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseAppHost>false</UseAppHost>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Player/Player.csproj" />
+    <EmbeddedResource Include="../../server/F2Observer/F2Observer.lua" LogicalName="BuddyLab.F2Observer" />
+    <None Update="cases.tsv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

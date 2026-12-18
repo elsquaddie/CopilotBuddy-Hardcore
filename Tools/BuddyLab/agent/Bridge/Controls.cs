@@ -98,7 +98,7 @@ internal sealed class Controls
             obs.Spell(a.Spell) is { } stomp)
         {
             nextCast=s.Time+.45;
-            return SpellManager.Cast(stomp,me)?"stomp":"cooldown";
+            return SpellManager.Cast(stomp,me)?"stomp":"cast-rejected";
         }
         if(onlyWalk || s.Moving && !(danger && a.Op==Op.Heal && s.Vitals?.Skills.Any(k=>k.Base==774 && k.Rank==a.Spell)==true)) return "held";
         if(s.Bag?.BindPrompt==true && a.Op!=Op.ConfirmHome) return "held";
@@ -140,7 +140,7 @@ internal sealed class Controls
             obs.Spell(a.Spell) is { } restoration)
         {
             nextCast=s.Time+.6;
-            return SpellManager.Cast(restoration,me)?(skill.Base is 467 or 1126?"buff":"heal"):"cooldown";
+            return SpellManager.Cast(restoration,me)?(skill.Base is 467 or 1126?"buff":"heal"):"cast-rejected";
         }
         if(!danger && s.Time>=nextUse)
         {
@@ -188,23 +188,24 @@ internal sealed class Controls
                     a.Forecast?.Fits(s,x)==true));
             if(!allowed || s.Time<nextCast || s.Ui.Pane!=Pane.None) return "held";
             if(a.Op==Op.Cast && skill?.InRange(u.Distance,!danger)!=true) return "out-of-range";
+            if(a.Op==Op.Cast && !u.InLineOfSpellSight) return "no_los";
             if(a.Op==Op.Melee && !u.IsWithinMeleeRange) return "range";
             nextCast=s.Time+.1;
             // Control the second attacker without changing the primary target.
             if(a.Op==Op.Cast && skill?.Base==339 && danger && Observation.Attacking(u,me))
             {
-                if(u.Rooted || u.Stunned || u.IsWithinMeleeRange || !u.InLineOfSpellSight ||
+                if(u.Rooted || u.Stunned || u.IsWithinMeleeRange ||
                     s.Vitals?.Gcd!=false || obs.Spell(a.Spell) is not { } roots) return "held";
                 if(!me.IsSafelyFacing(u)) {u.Face();return "face";}
-                return SpellManager.Cast(roots,u)?"cast":"cooldown";
+                return SpellManager.Cast(roots,u)?"cast":"cast-rejected";
             }
             if(me.CurrentTargetGuid!=u.Guid) { u.Target(); return "target"; }
             if(!me.IsSafelyFacing(u)) { u.Face(); return "face"; }
             if(!danger && a.Forecast?.Exit is {Length:3} path && !Movement.CanWithdraw(s.Pos,path[0],me))
                 return "exit-blocked";
-            if(a.Op==Op.Cast && u.InLineOfSpellSight && skill?.Base is 5176 or 8921 &&
+            if(a.Op==Op.Cast && skill?.Base is 5176 or 8921 &&
                 s.Vitals?.Gcd==false && obs.Spell(a.Spell) is { } offense)
-                return SpellManager.Cast(offense,u)?"cast":"cooldown";
+                return SpellManager.Cast(offense,u)?"cast":"cast-rejected";
             if(a.Op==Op.Melee && u.IsWithinMeleeRange && me.CurrentTargetGuid==u.Guid)
             {
                 Lua.DoString("StartAttack()");

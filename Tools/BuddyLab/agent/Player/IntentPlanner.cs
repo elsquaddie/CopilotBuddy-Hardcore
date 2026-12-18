@@ -1,5 +1,6 @@
 internal sealed class IntentPlanner(bool rite,bool pair,CombatExperience? experience=null)
 {
+    public QuestDistrict? District {get;set;}
     public CombatExperience Memory {get;}=experience??CombatExperience.Load();
     private readonly Dictionary<ulong,double> risk=[];
     private double next;
@@ -75,6 +76,7 @@ internal sealed class IntentPlanner(bool rite,bool pair,CombatExperience? experi
         !(chiefUnavailable.HasValue && s.Time-chiefUnavailable>16 && s.Rite==Stage.Ready);
 
     public double Cost(Snapshot s,Actor u)=>u.Pos.Distance(s.Pos)+risk.GetValueOrDefault(u.Id,1)*40+
+        (District?.Cost(s,u.Pos,u.Id)??0)+
         (s.Work==null?0:AreaIndex.LevelCost(u.Level,s.Level)+Memory.Caution(s,u.Pos,u.Entry))-
         (s.Work==null && u.Entry==8554?10:0);
     public Actor[] Targets(Snapshot s,int[] unfinished,Travel travel)
@@ -82,7 +84,7 @@ internal sealed class IntentPlanner(bool rite,bool pair,CombatExperience? experi
         return s.Units.Where(u=>unfinished.Contains(For(u,s,unfinished)) && s.CanEngage(u) &&
             !grounds.Unsafe(u.Pos,s.Time) && u.Pos.Distance(s.Pos)<(s.Work==null?65:90) &&
             (u.Level<=s.Level || hardFights.GetValueOrDefault((u.Entry,u.Level))<=s.Time) &&
-            travel.Allowed("hunt"+u.Id,s.Time) &&
+            travel.Allowed("hunt"+u.Id,s.Time) && (District?.Safe(s,u.Pos,u.Id)??true) &&
             risk.GetValueOrDefault(u.Id,1)<1 && !s.Units.Any(t=>t.Id!=u.Id && t.Hostile && !t.Dead &&
             t.Pos.Flat(u.Pos)<8 && Math.Abs(t.Pos.Z-u.Pos.Z)<6))
             .OrderByDescending(u=>travel.ActiveKey=="hunt"+u.Id)
@@ -92,7 +94,9 @@ internal sealed class IntentPlanner(bool rite,bool pair,CombatExperience? experi
     {
         if(s.Work!=null)
         {
-            foreach(var goal in grounds.Areas(s,unfinished,Memory)) yield return goal;
+            foreach(var goal in grounds.Areas(s,unfinished,Memory))
+                if(District==null) yield return goal;
+                else if(District.Site(s,goal) is { } site) yield return site;
             yield break;
         }
         foreach(int q in unfinished)

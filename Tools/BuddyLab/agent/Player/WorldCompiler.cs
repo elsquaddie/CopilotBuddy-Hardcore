@@ -147,6 +147,33 @@ internal static partial class WorldCompiler
     }
     private sealed record Species(int Low,int High,int Enemies,bool Elite);
 
+    private static (Dictionary<int,int> Food,List<BagModel> Bags) Supplies()
+    {
+        var sold=Rows("npc_vendor").Where(v=>v.Int("ExtendedCost")==0 && v.Int("maxcount")==0)
+            .ToLookup(v=>v.Int("item"),v=>v.Int("entry"));
+        var food=new Dictionary<int,int>();
+        var bags=new List<BagModel>();
+        foreach(var row in Rows("item_template"))
+        {
+            int id=row.Int("entry");
+            if(row.Int("class")==0 && row.Int("subclass")==5 && row.Int("spellid_1")>0)
+                food[id]=row.Int("spellid_1");
+            if(row.Int("class")==1 && row.Int("subclass")==0 && row.Int("ContainerSlots")>=6 &&
+               row.Int("InventoryType")==18 && row.Int("BagFamily")==0 && row.Int("RequiredLevel")<=1 &&
+               row.Int("bonding")==0 && row.Int("BuyPrice")>0 && row.Int("BuyCount")==1 && sold.Contains(id))
+                bags.Add(new(id,row.Int("ContainerSlots"),row.Int("BuyPrice"),sold[id].Distinct().Order().ToArray()));
+        }
+        if(bags.Count==0) throw new InvalidDataException("No general bags with a gold price in the world database");
+        return (food,bags);
+    }
+
+    // Resolve once per offline batch, without replacing the live starter profile.
+    private static readonly Lazy<List<BagModel>> TrialBags=new(()=>Supplies().Bags);
+    public static BagModel MarketOffer(int vendor)=>TrialBags.Value
+        .Where(b=>b.Capacity>=8 && b.Vendors.Contains(vendor))
+        .OrderBy(b=>b.Price).ThenByDescending(b=>b.Capacity).ThenBy(b=>b.Item).FirstOrDefault()
+        ??throw new InvalidDataException($"No eligible general bag for merchant {vendor}");
+
     public static void Build()
     {
         Directory.CreateDirectory(AreaIndex.Folder);
@@ -176,21 +203,7 @@ internal static partial class WorldCompiler
             }
             species[id]=new(0,0,0,false);
         }
-        var sold=Rows("npc_vendor").Where(v=>v.Int("ExtendedCost")==0 && v.Int("maxcount")==0)
-            .ToLookup(v=>v.Int("item"),v=>v.Int("entry"));
-        var food=new Dictionary<int,int>();
-        var bags=new List<BagModel>();
-        foreach(var row in Rows("item_template"))
-        {
-            int id=row.Int("entry");
-            if(row.Int("class")==0 && row.Int("subclass")==5 && row.Int("spellid_1")>0)
-                food[id]=row.Int("spellid_1");
-            if(row.Int("class")==1 && row.Int("subclass")==0 && row.Int("ContainerSlots")>=6 &&
-               row.Int("InventoryType")==18 && row.Int("BagFamily")==0 && row.Int("RequiredLevel")<=1 &&
-               row.Int("bonding")==0 && row.Int("BuyPrice")>0 && row.Int("BuyCount")==1 && sold.Contains(id))
-                bags.Add(new(id,row.Int("ContainerSlots"),row.Int("BuyPrice"),sold[id].Distinct().Order().ToArray()));
-        }
-        if(bags.Count==0) throw new InvalidDataException("No general bags with a gold price in the world database");
+        var (food,bags)=Supplies();
         Write(Path.Combine(AreaIndex.Folder,"starter-bag.json"),bags.OrderBy(b=>b.Price).ThenByDescending(b=>b.Capacity).First());
         Write(Path.Combine(AreaIndex.Folder,"fires.json"),fires);
         Write(Path.Combine(AreaIndex.Folder,"caches.json"),caches);

@@ -9,10 +9,12 @@ internal enum Op
 {
     Wait, Stop, Walk, Halt, Interact, SelectOffer, SelectTurnIn, Accept, Continue, Claim,
     Close, Cast, Melee, Heal, TakeLoot, Done, CancelCast, Focus, Equip, Drink, Eat, Hearth,
-    VisitVendor, VisitTrainer, ChooseService, Sell, Learn, LeaveService, Gather, VisitInn, ConfirmHome, BuyRecipe, StudyRecipe, InspectBook, Stomp, Escape, StockWater, OpenKitchen, Cook, CloseKitchen, EatBuff, BuyBag, EquipBag, Kite
+    VisitVendor, VisitTrainer, ChooseService, Sell, Learn, LeaveService, Gather, VisitInn, ConfirmHome, BuyRecipe, StudyRecipe, InspectBook, Stomp, Escape, StockWater, OpenKitchen, Cook, CloseKitchen, EatBuff, BuyBag, EquipBag, Kite,
+    DiscoverFlight, VisitMaster, StudySkill, LeaveMaster
 }
 
-internal sealed record Ability(int Base,int Rank,int Cost,int CastMs,float Range,bool Ready=true)
+internal sealed record Ability(int Base,int Rank,int Cost,int CastMs,float Range,bool Ready=true,
+    string? RankLabel=null,int? RequiredForm=null,int? CooldownMs=null,double? CooldownAt=null)
 {
     // Leave a small margin when starting a fight. In defense use the actual range.
     public float Reach(bool opening)=>Math.Max(0,Range-(opening?.5f:0));
@@ -243,6 +245,10 @@ internal static class Footing
 
 internal sealed record Dialog(Pane Pane=Pane.None,int Quest=0,int[]? Offers=null,int[]? TurnIns=null,
     ulong LootId=0,int Rewards=0,Choice[]? Choices=null,bool Greeting=false);
+internal sealed record LocalCourse(int Spell,int Skill,int Level,int Cost);
+internal sealed record LocalNpc(ulong Id,int Entry,Point Pos,bool Reach,int Node,LocalCourse[] Lessons);
+internal sealed record LocalFrame(int City,int Coins,int Reserve,int[] Nodes,int[] Skills,LocalNpc[] Npcs,ulong Menu=0);
+
 internal sealed record Snapshot(
     long Seq, double Time, Point Pos, Stage Hunt, Stage Delivery,
     Actor[] Units, Dialog Ui, int Meat=0, int Feathers=0, int Slots=10, int Level=1,
@@ -253,7 +259,8 @@ internal sealed record Snapshot(
     Vision? View=null,float Facing=0,bool Blocked=false,Source[]? Sources=null,
     JournalEntry[]? Journal=null,int[]? Completed=null,Minimap? Radar=null,
     Supplies? Bag=null,ulong Target=0,Receipt? Last=null,CampFrame? Camp=null,
-    QuestPart[]? Work=null,Resource[]? Resources=null,bool Returning=false,bool Guarding=false,int GroupMask=5)
+    QuestPart[]? Work=null,Resource[]? Resources=null,bool Returning=false,bool Guarding=false,int GroupMask=5,
+    int? Form=null,SpellSignal[]? Signals=null,LocalFrame? Local=null)
 {
     [JsonIgnore] public IReadOnlyDictionary<ulong,Point>? ForecastPositions {get;init;}
     public Point Ahead(Actor u)=>ForecastPositions?.GetValueOrDefault(u.Id,u.Pos)??u.Pos;
@@ -359,12 +366,13 @@ internal sealed record Forecast(double Seconds,int DamagePct,int Mana,int Reserv
         u.Health<=Health && s.Neighbors(u)<=Neighbors && !s.MissingBuff && !s.SpareMeal && s.ClearExit(u,Exit);
 }
 internal sealed record ActionPlan(Op Op, string Reason, int Quest=0, ulong Id=0, Point? Point=null,
-    int Spell=0,int Reward=0,int Item=0,Junk? Sale=null,Lesson? Training=null,Recipe? Book=null,WaterPack? Pack=null,BagState? Pouch=null,Point? JumpExit=null,Forecast? Forecast=null);
+    int Spell=0,int Reward=0,int Item=0,Junk? Sale=null,Lesson? Training=null,Recipe? Book=null,WaterPack? Pack=null,BagState? Pouch=null,Point? JumpExit=null,Forecast? Forecast=null,int Node=0,LocalCourse? Course=null);
 // Dispatch and world effects are separate. A receipt reports only what the adapter did.
-internal sealed record Receipt(long Seq,ActionPlan Command,string Effect,double At)
+internal sealed record Receipt(long Seq,ActionPlan Command,string Effect,double At,double? AgeMs=null)
 {
     [JsonIgnore] public bool Issued=>Command.Op switch
     {
+        Op.Halt=>Effect=="halt",Op.CancelCast=>Effect=="cancel",
         Op.Interact=>Effect is "provider" or "interact",
         Op.SelectOffer=>Effect=="offer",Op.SelectTurnIn=>Effect=="turn-in",
         Op.Accept=>Effect=="accept",Op.Continue=>Effect=="continue",Op.Claim=>Effect=="claim",
@@ -372,7 +380,8 @@ internal sealed record Receipt(long Seq,ActionPlan Command,string Effect,double 
         Op.Stomp=>Effect=="stomp",Op.Heal=>Effect is "heal" or "buff",Op.Melee=>Effect=="melee",Op.Focus=>Effect=="focus",
         Op.Drink or Op.Eat or Op.Hearth or Op.Equip or Op.VisitVendor or Op.VisitTrainer or Op.ChooseService
             or Op.OpenKitchen or Op.Cook or Op.CloseKitchen or Op.EatBuff
-            or Op.BuyBag or Op.EquipBag or Op.StockWater or Op.Sell or Op.Learn or Op.LeaveService or Op.VisitInn or Op.ConfirmHome or Op.BuyRecipe or Op.StudyRecipe or Op.InspectBook=>Effect==Command.Op.ToString(),
+            or Op.BuyBag or Op.EquipBag or Op.StockWater or Op.Sell or Op.Learn or Op.LeaveService or Op.VisitInn or Op.ConfirmHome or Op.BuyRecipe or Op.StudyRecipe or Op.InspectBook or
+        Op.DiscoverFlight or Op.VisitMaster or Op.StudySkill or Op.LeaveMaster=>Effect==Command.Op.ToString(),
         Op.Walk or Op.Escape or Op.Kite=>Effect is "walk" or "following" or "retry" or "arrived" or "jump-approach" or "jump-pending" or "jump" or "jump-airborne" or "jump-landed",
         _=>false
     };

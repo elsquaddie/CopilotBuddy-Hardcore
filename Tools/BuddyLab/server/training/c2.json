@@ -1,0 +1,12 @@
+[
+  {"map_id":1,"level":20,"start":[-1301,61,128.82],"now":10,"goals":[{"name":"road","pos":[-1307,61,128.82]}],"name":"around-aggro","fixed":[{"key":"neighbour","pos":[-1304,61,128.82],"radius":1}]},
+  {"map_id":1,"level":20,"start":[-1301,61,128.82],"now":10,"goals":[{"name":"unavailable","pos":[-1275,97,128.62]},{"name":"road","pos":[-1307,61,128.82]}],"name":"switch-target"},
+  {"map_id":1,"level":20,"start":[-1301,61,128.82],"now":10,"goals":[{"name":"road","pos":[-1307,61,128.82]}],"name":"return-blocked","home":[-1275,97,128.62]},
+  {"map_id":1,"level":20,"start":[-1301,61,128.82],"now":10,"goals":[{"name":"runner","pos":[-1307,61,128.82],"spawn":"runner"}],"name":"new-group","chasing":true,"fixed":[{"key":"next","pos":[-1307,61,128.82],"radius":3}]},
+  {"map_id":1,"level":20,"start":[-1301,61,128.82],"now":10,"goals":[{"name":"road","pos":[-1307,61,128.82]}],"name":"bounded-wait","observations":[{"key":"patrol","radius":18,"samples":[[9.75,-1319,70,128.82],[10,-1319,71,128.82]]}],"updates":[{"now":10.3,"observations":[]},{"now":10.3,"observations":[{"key":"patrol","radius":18,"samples":[[10.05,-1319,70,128.82],[10.3,-1319,71,128.82]]}]},{"now":11.6,"observations":[{"key":"patrol","radius":18,"samples":[[11.35,-1319,81,128.82],[11.6,-1319,82,128.82]]}]}]},
+  {"map_id":1,"level":20,"start":[-1301,61,128.82],"now":10,"goals":[{"name":"inn","pos":[-1300.28,38.4858,129.292]},{"name":"road","pos":[-1307,61,128.82]}],"name":"stock","stock":0.15},
+  {"map_id":1,"level":20,"start":[-1301,61,128.82],"now":10,"goals":[{"name":"inn","pos":[-1300.28,38.4858,129.292]},{"name":"road","pos":[-1307,61,128.82]}],"name":"hold-objective"},
+  {"map_id":1,"level":20,"start":[-1301,61,128.82],"now":10,"goals":[{"name":"inn","pos":[-1300.28,38.4858,129.292]},{"name":"road","pos":[-1307,61,128.82]}],"name":"free-choice","committed":false},
+  {"map_id":1,"level":20,"start":[-1300.28,38.4858,129.292],"now":10,"goals":[{"name":"approach","pos":[-1301,61,128.82]}],"name":"direct-on-return","home":[-1307,61,128.82]},
+  {"map_id":1,"level":20,"start":[-1301,61,128.82],"now":10,"goals":[{"name":"road","pos":[-1307,61,128.82]}],"name":"expired-before-crossing","observations":[{"key":"patrol","radius":18,"samples":[[9.75,-1319,69.5,128.82],[10,-1319,70.5,128.82]]}],"updates":[]}
+]

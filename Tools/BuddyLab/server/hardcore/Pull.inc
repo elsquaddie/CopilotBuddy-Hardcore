@@ -7,4 +7,6 @@
             if (task && (bot->GetQuestStatus(task->questId) == QUEST_STATUS_COMPLETE
                          || (!needForQuest(unit) && !task->lastReachPOI)))
                 continue;
+            if (task && BuddyHardcore::QuestInteraction(*task->quest, task->objectiveIdx).entry == unit->GetEntry())
+                continue;
         }

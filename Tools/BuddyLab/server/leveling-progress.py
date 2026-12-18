@@ -84,7 +84,7 @@ def report(rows, missing, failed, counts, activity):
     latest = rows[-1]
     when = instant(latest)
     bots = sorted(latest.get('onlineBots') or [], key=lambda b: b['guid'])
-    lines = activity.lines(bots, when, counts) if activity else normal_lines(when, bots, rows, counts)
+    lines = activity.lines(bots, when, counts, rows) if activity else normal_lines(when, bots, rows, counts)
     lines.extend(['', f'В очереди навигации {len(missing)} участков. Ошибок сборки за запуск {len(failed)}.',
                   '', 'Сводка обновляется автоматически. Открой файл заново, чтобы увидеть свежий снимок. '
                   'Переносы считаются по журналу Playerbots за текущий запуск. Пять минут без опыта могут означать переход или работу в лагере. '
@@ -135,6 +135,12 @@ def recoveries(source, counts):
             counts[match[1].decode('ascii')] += 1
 
 
+def all_done(activity, bots):
+    if activity:
+        return activity.finished(bots)
+    return len(bots) == 5 and all(b['level'] >= 30 for b in bots)
+
+
 def watch(pid):
     stream = current_history(pid)
     if stream is None:
@@ -151,8 +157,7 @@ def watch(pid):
             bots = rows[-1].get('onlineBots') or []
             jobs = list(pending(bots, failed))
             report(rows, jobs, failed, counts, activity)
-            done = activity.finished(bots) if activity else len(bots) == 5 and all(b['level'] >= 30 for b in bots)
-            if done:
+            if all_done(activity, bots):
                 return
             if (datetime.now(timezone.utc) - instant(rows[-1])).total_seconds() > 200:
                 raise RuntimeError('Stale leveling observations')

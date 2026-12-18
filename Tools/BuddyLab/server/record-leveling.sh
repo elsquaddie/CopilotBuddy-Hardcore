@@ -52,7 +52,11 @@ record() {
                 SELECT COUNT(*) FROM acore_characters.characters c JOIN acore_auth.account a ON a.id=c.account
                 WHERE a.username LIKE 'labpb%' AND c.online=1 AND c.level>=30;")
         fi
-        if [[ $done_count == 5 ]]; then break; fi
+        local target=5
+        if [[ $profile == hardcore ]]; then
+            target=$(wc -l <"$run/core/hardcore/roster")
+        fi
+        if (( target > 0 && done_count == target )); then break; fi
         if [[ $profile == hardcore ]]; then sleep 20; else sleep 60; fi
     done
 }

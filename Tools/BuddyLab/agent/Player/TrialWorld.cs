@@ -48,7 +48,7 @@ internal sealed partial class TrialWorld
     }
 
     private readonly TrialData data;
-    private TrialSpec Spec=>data.Spec;
+    private TrialSpec Spec=>Journey?.Profile??data.Spec;
     private readonly Random random;
     private readonly Pathfinder physics;
     private readonly List<Unit> enemies=[];
@@ -71,7 +71,9 @@ internal sealed partial class TrialWorld
     private ulong target;
     private int slots,water,coins;
     private bool junk,mark,thorns;
-    private double mana,hp,now,gcd,drinkUntil,foodUntil,hotUntil,stompUntil,blockUntil;
+    private readonly TrialRecovery recovery=new();
+    private readonly Random healing;
+    private double mana,hp,now,gcd,drinkUntil,foodUntil,stompUntil,blockUntil;
     private (Ability spell,ulong id,double end)? casting;
     private Receipt? receipt;
     private readonly PatrolModel observations=new();
@@ -94,26 +96,43 @@ internal sealed partial class TrialWorld
     public int Denied {get;private set;}
     public double Distance {get;private set;}
 
-    public TrialWorld(TrialData scenario,int seed,Pathfinder terrain)
+    public TrialInventory? Inventory {get;}
+    public VillageWorld? Village {get;}
+    // TrialWorld has one actor. Every spawned cache is initially unclaimed.
+    public ulong[] FreeCaches()=>resources.Where(r=>r.Cache).Select(r=>r.Id).ToArray();
+
+    public TrialWorld(TrialData scenario,int seed,Pathfinder terrain,bool economy=false)
     {
         data=scenario;
         physics=terrain;
         random=new Random(seed);
+        healing=new Random(seed^0x13c798);
         hp=Spec.Hp*(Spec.Encounter?.InitialHp??100)/100.0;
         mark=Spec.Encounter!=null;
         mana=Spec.Mana*Spec.InitialMana/100.0;
         water=Spec.Water;
         slots=Spec.BagSlots;
         junk=Spec.Merchant;
+        if(economy)
+        {
+            Inventory=new(data);
+            coins=Spec.Market?.StartCoins??0;
+            if(Spec.Village is { } profile)
+            {
+                Village=new(data);
+                coins=profile.Cases.Single(c=>c.Level==Spec.Level).Coins;
+            }
+        }
         counts=new int[data.Goals.Length];
         paid=new(Spec.Prerequisites??[]);
+        if(Spec.Services is { } startState) coins=startState.Coins;
         if(Spec.Tour!=null) Tour=new TrialTour(scenario,seed);
         var start=Spec.Start??Tour?.Start??data.Contacts[0].Start!.Pos;
         var floor=physics.Map(start,start,Spec.Map);
         float angle=(float)(random.NextDouble()*Math.Tau);
         float radius=3+random.NextSingle()*5;
         pos=Tour==null?floor.Ground(start):TrialTour.SpawnPoint(floor,start);
-        for(int i=0;i<8;i++,angle+=MathF.PI/4)
+        for(int i=0;Spec.Services==null && i<8;i++,angle+=MathF.PI/4)
         {
             var candidate=new Point(start.X+MathF.Cos(angle)*radius,start.Y+MathF.Sin(angle)*radius,start.Z);
             try
@@ -175,16 +194,21 @@ internal sealed partial class TrialWorld
             Stunned=now<u.StunnedUntil,Hp=Percent(u.State.Health,u.Full)
         }).ToArray();
         var sites=resources.Where(r=>r.Pos.Distance(pos)<(r.Cache?45:85)).Select(r=>r with {Reach=Near(r.Pos)}).ToArray();
-        var bag=new Supplies(false,"",water>0?159:0,now<drinkUntil,null,0,117,now<foodUntil,Water:water);
-        var life=new Vital((int)mana,Spec.Mana,Spec.Skills,now<gcd,now<hotUntil,thorns,
-            casting?.spell.Rank??0,false,Mark:mark,MaxHealth:Spec.Hp,StompReady:now>=stompUntil);
+        var bag=new Supplies(false,"",water>0?159:0,now<drinkUntil,null,0,Journey==null?117:0,now<foodUntil,Water:water);
+        var life=new Vital((int)mana,Spec.Mana,Spec.Skills,now<gcd,recovery.Active,thorns,
+            casting?.spell.Rank??RescueSpell,now<snared,Mark:mark,MaxHealth:Spec.Hp,
+            Stunned:now<incapacitated,StompReady:now>=stompUntil);
         var town=new CampFrame(Spec.Merchant && camp.Distance(pos)<60?[new(1,2,camp,Near(camp),true,false)]:[],
             junk?[new(7,8,0,0,1,15)]:[],coins,[],true,ClassReviewed:Spec.Level);
+        if(Journey==null) Inventory?.Observe(pos,ui,ref bag,ref town);
+        else Journey.Observe(pos,ui,Inventory!,ref town);
+        Village?.Observe(pos,ui,ref bag,ref town);
         Tour?.Observe(pos,slots,water);
+        var local=ObserveServices();
         return observations.Update(new(tick,now,pos,Stage.Absent,Stage.Absent,units,ui,Slots:slots,
             Level:Spec.Level,Hp:Percent(hp,Spec.Hp),Mana:Percent(mana,Spec.Mana),Combat:Fighting,Moving:destination!=null,
-            Casting:casting!=null,Dead:Dead,Map:Spec.Map,Zone:Tour?.Zone??Spec.Zone,Vitals:life,Journal:book,Sources:sources,
-            Motion:movement,Completed:paid.Order().ToArray(),Bag:bag,Target:target,Last:receipt,Camp:town,Work:work,Resources:sites));
+            Casting:casting!=null || rescue!=null || Village?.Casting==true,Dead:Dead,Map:Spec.Map,Zone:local!=null?ServiceZone:Journey?.Plan.Zone??Tour?.Zone??Spec.Zone,Vitals:life,Journal:book,Sources:sources,
+            Motion:movement,Completed:paid.Order().ToArray(),Bag:bag,Target:target,Last:receipt,Camp:town,Work:work,Resources:sites,Local:local));
     }
 
     private void Credit(int entry,bool item,bool node=false)
@@ -195,6 +219,7 @@ internal sealed partial class TrialWorld
             if(!Open(part.Quest) || counts[i]>=part.Need || item!=(part.Item>0) ||
                 !(node?part.Objects:part.Creatures).Contains(entry)) continue;
             if(item && !node && random.NextDouble()*100>=data.Chance(entry,part.Item)) continue;
+            if(item) Inventory?.Receive(part.Item);
             counts[i]++;
         }
     }
@@ -203,7 +228,17 @@ internal sealed partial class TrialWorld
     {
         if(u.State.Dead) return;
         int left=Math.Max(0,u.State.Health-damage);
-        if(left==0){Credit(u.State.Entry,false);Kills++;ScheduleRespawn(u.State.Id);}
+        if(left==0)
+        {
+            if(Journey!=null && hp>0)
+            {
+                if(!origins.ContainsKey(u.State.Id)) throw new InvalidDataException("Kill without spawn");
+                Journey.Kill(u.State,pos,(int)Math.Ceiling(hp),coins);
+            }
+            Credit(u.State.Entry,false);
+            Kills++;
+            ScheduleRespawn(u.State.Id);
+        }
         if(!u.State.Attacker) u.NextHit=now+u.Swing;
         if(damage>0) u.RootUntil=0;
         u.State=u.State with {Health=left,Dead=left==0,Attacker=left>0,OwnLoot=left==0};
@@ -211,16 +246,20 @@ internal sealed partial class TrialWorld
 
     private void Complete(Ability spell,ulong id)
     {
+        // Spell::TakePower occurs at release. An interrupted cast never
+        // reaches this point and cannot restart the five-second timer.
+        mana-=spell.Cost;
+        if(spell.Cost>0) recovery.Spent(now);
         var u=enemies.Find(x=>x.State.Id==id);
         switch(spell.Base)
         {
             case 1126: mark=true;break;
             case 467: thorns=true;break;
-            case 774: hotUntil=now+10;break;
-            case 5185: hp=Math.Min(Spec.Hp,hp+Spec.Hp*.48);break;
+            case 774: recovery.Apply(spell.Rank,now);break;
+            case 5185: hp=Math.Min(Spec.Hp,hp+CampaignStats.Heal(Spec.Level,spell.Rank,healing));break;
             case 339 when u!=null: u.RootUntil=now+7;break;
             case 8921 when u!=null: Strike(u,Spec.Hit);u.State=u.State with {Dotted=true};break;
-            case 5176 when u!=null: Strike(u,Spec.Hit+random.Next(-2,3));break;
+            case 5176 when u!=null: Strike(u,Journey==null?Spec.Hit+random.Next(-2,3):CampaignStats.Hit(Spec.Level,spell.Rank,random));break;
         }
     }
 
@@ -245,6 +284,12 @@ internal sealed partial class TrialWorld
     public void Advance(double time,double dt)
     {
         now=time;
+        if(Spec.Encounter?.Defense!=null)
+        {
+            ResolveDefense();
+            if(Dead) {MinHp=0;return;}
+        }
+        Village?.Advance(time,ref pos);
         while(due.TryPeek(out var nextSpawn,out double when) && when<=now)
         {
             due.Dequeue();
@@ -256,6 +301,7 @@ internal sealed partial class TrialWorld
         {
             rewards.Dequeue();
             paid.Add(reward.quest);
+            Journey?.Reward(reward.quest,pos,(int)Math.Ceiling(hp),ref coins);
         }
         if(Tour?.Ride is {Active:true} ride)
         {
@@ -304,7 +350,8 @@ internal sealed partial class TrialWorld
         {
             var mob=unit.State;
             if(mob.Dead) continue;
-            if(mob.Attacker && unit.Challenge is { } challenge && mob.Pos.Flat(unit.Home)>challenge.Leash)
+            if(mob.Attacker && unit.Challenge is { } challenge && (mob.Pos.Flat(unit.Home)>challenge.Leash ||
+                Spec.Encounter?.Defense!=null && pos.Flat(unit.Home)>challenge.Leash))
             {
                 unit.State=mob with {Attacker=false,Dead=true,OwnLoot=false};
                 Evaded++;
@@ -322,24 +369,27 @@ internal sealed partial class TrialWorld
             }
             if(!mob.Attacker) continue;
             drinkUntil=foodUntil=0;
+            if(Spec.Encounter?.Defense is { } defense)
+            {
+                AdvanceThreat(unit,d,dt,defense);
+                if(Dead) break;
+                continue;
+            }
             if(d>4 && now>=unit.RootUntil)
                 unit.State=mob with {Pos=mob.Pos.Toward(pos,(float)Math.Min(unit.Speed*dt,d-3))};
             if(d<=4.5 && now>=unit.NextHit)
             {
                 unit.NextHit=now+unit.Swing;
-                hp-=Spec.Damage+Math.Max(0,mob.Level-Spec.Level);
+                hp-=Journey==null?Spec.Damage+Math.Max(0,mob.Level-Spec.Level):CampaignStats.Damage(mob.Entry,mob.Level);
                 HitsTaken++;
                 if(thorns) Strike(unit,3);
             }
         }
         MinHp=Math.Min(MinHp,Percent(hp,Spec.Hp));
         if(Dead) return;
-        double restore=now<hotUntil?.035:0;
-        if(!Fighting)
-        {
-            restore+=now<foodUntil?.12:.009;
-            if(casting==null && now>=gcd) mana=Math.Min(Spec.Mana,mana+dt*Spec.Mana*(now<drinkUntil?.095:.016));
-        }
-        hp=Math.Min(Spec.Hp,hp+dt*Spec.Hp*restore);
+        double drink=!Fighting && now<drinkUntil?dt*Spec.Mana*.095:0;
+        mana=Math.Min(Spec.Mana,mana+recovery.Mana(Spec.Level,now,dt)+drink);
+        double rest=Fighting?0:dt*Spec.Hp*(now<foodUntil?.12:.009);
+        hp=Math.Min(Spec.Hp,hp+rest+recovery.Ticks(now));
     }
 }

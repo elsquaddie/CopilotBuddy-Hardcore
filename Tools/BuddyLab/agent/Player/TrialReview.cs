@@ -47,7 +47,11 @@ internal static partial class Expedition
             throw new InvalidDataException("Invalid scenario or seed in batch");
         var options=Options.Parse(["--scenario",string.Join(',',retry.Select(r=>r.Name).Distinct()),
             "--runs",retry.Length.ToString(),"--seconds",settings.GetProperty("Seconds").GetInt32().ToString(),
-            "--hz",settings.GetProperty("Hz").GetInt32().ToString(),"--workers",settings.GetProperty("Workers").GetInt32().ToString()]);
+            "--hz",settings.GetProperty("Hz").GetInt32().ToString(),"--workers",settings.GetProperty("Workers").GetInt32().ToString(),
+            "--intent",settings.TryGetProperty("Intent",out var mode) && mode.GetBoolean()?"1":"0",
+            "--district",settings.TryGetProperty("District",out var d) && d.GetBoolean()?"1":"0",
+            "--economy",settings.TryGetProperty("Economy",out var e) && e.GetBoolean()?"1":"0",
+            "--growth",settings.TryGetProperty("Growth",out var g) && g.GetBoolean()?"1":"0"]);
         return RunBatch(options,retry);
     }
 }

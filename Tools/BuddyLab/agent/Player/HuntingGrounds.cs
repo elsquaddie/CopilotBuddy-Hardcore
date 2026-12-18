@@ -143,7 +143,7 @@ internal sealed class HuntingGrounds
             var selected=index.Rank(part,s.Pos,s.Level,s.GroupMask,1800,seen,
                 p=>!avoid.Any(q=>q.Flat(p)<68) && !excluded.Any(x=>part.Creatures.Contains(x.entry) && x.point.Flat(p)<22)).OrderBy(x=>x.Score).Take(20).ToArray();
             foreach(var a in selected)
-                options.Add((new(Job.Search,part.Quest,a.Point,0,key+a.Key,5,a.Bias),a.Entry));
+                options.Add((new(Job.Search,part.Quest,a.Point,0,key+a.Key,a.Entry<0?3:5,a.Bias,Math.Max(0,-a.Entry)),a.Entry));
             if(selected.Length==0 && !index.HasSources(part))
                 for(int i=0;i<part.Sites.Length;i++)
                     options.Add((new(Job.Search,part.Quest,part.Sites[i],0,key+"profile"+i,5,35),0));
@@ -167,11 +167,11 @@ internal sealed class HuntingGrounds
                 var key=(entry,g.Target);
                 bool present=entry>0
                     ? s.Units.Any(u=>u.Entry==entry && !u.Dead && u.Free && u.Pos.Distance(g.Target)<32)
-                    : s.Resources?.Any(r=>r.Entry==-entry && r.Pos.Distance(g.Target)<24)==true;
+                    : s.Resources?.Any(r=>!r.Cache && r.Entry==-entry && r.Pos.Distance(g.Target)<3)==true;
                 if(present) searched.Remove(key);
                 else
                 {
-                    if(s.Pos.Distance(g.Target)<(entry>0?36:22) && (entry>0 || s.Resources!=null))
+                    if(entry>0?s.Pos.Distance(g.Target)<36:s.Resources!=null && QuestObjects.Arrived(s,g))
                         if(searched.TryAdd(key,s.Time+180)) Scans++;
                     if(searched.ContainsKey(key)) continue;
                 }
