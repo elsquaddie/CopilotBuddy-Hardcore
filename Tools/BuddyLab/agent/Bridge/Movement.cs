@@ -8,8 +8,8 @@ internal sealed class Movement(bool field,RunShutdown run,Func<bool>? cancelled)
     private static WoWPoint ToGame(Point p)=>new(p.X,p.Y,p.Z);
     private Point start,goal;
     private double lastIssue,lastMotion,nextJump;
-    private Point? takeoff;
-    private bool airborne;
+    private JumpLifecycle? flight;
+    private Point? blockedExit;
     private Point? approachEnd;
     private double approachUntil;
     private Point strideFrom,latest;
@@ -133,8 +133,7 @@ internal sealed class Movement(bool field,RunShutdown run,Func<bool>? cancelled)
         nextJump=s.Time+3;
         goal=to;
         start=s.Pos;
-        takeoff=s.Pos;
-        airborne=false;
+        flight=new(s,to);
         lastMotion=lastIssue=s.Time;
         Report=new(request,to,"jump-request",s.Time,null,obstacles,1);
         // A replacement click can brake at a short approach endpoint. Keep
@@ -175,14 +174,27 @@ internal sealed class Movement(bool field,RunShutdown run,Func<bool>? cancelled)
         // We issue only bounded destinations. On release let the current short step expire.
         // No global key reset or synchronous Stop call while the game may be unresponsive.
         Report=null;
-        takeoff=null;
+        flight=null;
+        blockedExit=null;
         approachEnd=null;
     }
 
+    public bool KeepFlight(Snapshot s,ActionPlan a)=>flight?.KeepFlight(s,a)==true;
+
     public MotionReport? Observe(Snapshot s)
     {
-        if(run.Owns(OwnedInput.Forward) && (s.Time-lastIssue>=.55 || s.Combat || s.Blocked || s.Dead || s.Casting ||
-            s.Units.Any(u=>u.Attacker && !u.Dead))) ReleaseForward();
+        if(flight!=null && Report is {} launched)
+        {
+            string phase=flight.Observe(s);
+            bool complete=phase is not ("jump-pending" or "jump-airborne");
+            if(complete || !flight.HoldForward(s.Time)) ReleaseForward();
+            if(complete)
+            {
+                Release();
+                return launched with {State=phase,Issued=null};
+            }
+            return Report=launched with {State=phase};
+        }
         if(latestAt<0 || s.Time-latestAt>.32 || !s.Moving)
         {
             strideAt=latestAt=s.Time;
@@ -213,25 +225,17 @@ internal sealed class Movement(bool field,RunShutdown run,Func<bool>? cancelled)
     public string Request(Point p,Snapshot s,LocalPlayer me,Point? jumpExit=null,float? water=null)
     {
         if(s.Vitals?.Rooted==true) return "immobile";
-        if(me.IsFalling)
-        {
-            airborne=takeoff!=null;
-            return airborne?"jump-airborne":"immobile";
-        }
-        if(takeoff is { } origin)
-        {
-            if(s.Time-lastIssue<.55) return "jump-pending";
-            ReleaseForward();
-            takeoff=null;
-            if(airborne && s.Pos.Flat(origin)>3.2) return "jump-landed";
-            if(s.Pos.Flat(origin)<1.2)
-            {
-                Report=new(p,null,"blocked",s.Time,null,[goal],0);
-                return "jump-failed";
-            }
-        }
+        if(flight!=null) return me.IsFalling?"jump-airborne":"jump-pending";
+        if(me.IsFalling) return "immobile";
+        if(s.Motion is {State:"jump-landed" or "jump-failed"} terminal && !TravelState.Danger(s))
+            return terminal.State;
         bool same=approachEnd==null && Report!=null && p.Distance(goal)<.55f;
-        if(same && Report!.State is "blocked" or "stalled") return Report.State;
+        if(same && Report!.State=="stalled") return Report.State;
+        if(same && Report!.State=="blocked")
+        {
+            if(JumpLifecycle.ReuseBlock(Report,start,s.Pos,s.Time,blockedExit,jumpExit)) return "blocked";
+            same=false;
+        }
         if(same && Report!.State=="arrived")
         {
             if(s.Pos.Flat(p)<.6f) return "arrived";
@@ -266,6 +270,8 @@ internal sealed class Movement(bool field,RunShutdown run,Func<bool>? cancelled)
         if(walls.Length>0)
         {
             Release();
+            start=s.Pos;
+            blockedExit=jumpExit;
             goal=p;
             Report=new(p,null,"blocked",s.Time,null,walls,0);
             return "blocked";

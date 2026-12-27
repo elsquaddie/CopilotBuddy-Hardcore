@@ -93,6 +93,7 @@ internal sealed class Controls
         if(Denied) return run.Denial;
         if(a.Op==Op.Halt)
         {
+            if(Motion.KeepFlight(s,a)) return "held";
             bool owned=run.Owns(OwnedInput.Click|OwnedInput.Forward);
             Motion.CancelField();
             return owned?"halt":"held";
@@ -395,6 +396,8 @@ internal sealed class Controls
             case Op.SelectOffer when !turn && obs.SelectQuest(dialog,false,Authorize): return "offer";
             case Op.SelectTurnIn when turn && obs.SelectQuest(dialog,true,Authorize): return "turn-in";
             case Op.Accept when !turn && ui.Quest==dialog && ui.Pane==Pane.Offer && s.Status(dialog)==Stage.Absent:
+                if(q.CurrentShownQuestId!=dialog) return "changed";
+                if(Denied) return run.Denial;
                 q.AcceptQuest(); return "accept";
             case Op.Continue when turn && ui.Quest==dialog && ui.Pane==Pane.Progress:
                 if(Lua.GetReturnVal<int>("return QuestFrameCompleteButton:IsEnabled() and 1 or 0",0)!=1) return "incomplete";

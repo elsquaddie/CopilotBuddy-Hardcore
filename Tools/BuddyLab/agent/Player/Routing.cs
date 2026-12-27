@@ -236,6 +236,7 @@ internal sealed class Corridor(Course course,Terrain surface)
     private float progress;
     public float Remaining=>arc[^1]-progress;
     internal Point[] Ahead=>path.Skip(leg).ToArray();
+    internal ReadOnlySpan<Point> Upcoming=>path.AsSpan(leg);
     internal bool LootCorridor(Snapshot s)
     {
         Point at=s.Pos;
@@ -438,15 +439,32 @@ internal sealed class DetourProgress
     private Goal? goal;
     private readonly Queue<(Point pos,double time)> ends=new();
 
+    // A moving patrol shifts the corners on each pass. Test two separated
+    // points inside the shared leg, including elevation, instead of requiring
+    // identical endpoints. One reversal alone is legitimate.
+    private static bool DeliveryLoop(Point a,Point b,Point c,Point d,Point receiver)
+    {
+        if(b.Flat(c)<28 || d.Flat(receiver)+4<b.Flat(receiver)) return false;
+        static bool Near(Point point,Point from,Point to)
+        {
+            float x=to.X-from.X,y=to.Y-from.Y;
+            float t=Math.Clamp(((point.X-from.X)*x+(point.Y-from.Y)*y)/Math.Max(.01f,x*x+y*y),0,1);
+            return Passage.Clearance(point,from,to)<=7 && Math.Abs(from.Z+(to.Z-from.Z)*t-point.Z)<=4;
+        }
+        bool Both(Point point)=>Near(point,a,b) && Near(point,c,d);
+        return Both(b.Toward(c,b.Distance(c)*.25f)) && Both(b.Toward(c,b.Distance(c)*.75f));
+    }
+
     internal bool Repeated(Goal current,Point at,double now)
     {
-        if(goal==null || current.Key!=goal.Key || current.Id!=goal.Id ||
+        if(goal==null || current.Key!=goal.Key || current.Id!=goal.Id || current.Job!=goal.Job || current.Quest!=goal.Quest ||
             current.Target.Flat(goal.Target)>4 || ends.Count>0 && now<ends.Last().time) ends.Clear();
         goal=current;
         while(ends.TryPeek(out var old) && (now-old.time>90 || ends.Count>=48)) ends.Dequeue();
         ends.Enqueue((at,now));
         if(ends.Count<4) return false;
         var p=ends.Select(e=>e.pos).ToArray();
+        if(current.Job==Job.HandIn && DeliveryLoop(p[^4],p[^3],p[^2],at,current.Target)) return true;
         // Repeating an ordered pair of turns is stronger evidence than
         // revisiting a single junction on the way around an obstacle.
         for(int i=1;i<p.Length-2;i++)
@@ -489,6 +507,7 @@ internal sealed class Travel(bool offline)
     public Goal? Focus {get;private set;}
     public string? ActiveKey=>Focus?.Key;
     public float? Remaining=>active?.Remaining;
+    internal ReadOnlySpan<Point> Upcoming=>active==null?[]:active.Upcoming;
     internal Point[] Path=>active?.Ahead??[];
     public void Complete(){Focus=null;failure=null;Interrupt();}
     public void Arrive(Goal task){Interrupt();Focus=task;}
@@ -550,6 +569,32 @@ internal sealed class Travel(bool offline)
         currentMap=map;
     }
 
+    // A distant patrol can move four yards before the next bend. Retain only
+    // the active corridor, never a pending search result. Keep the original
+    // anchor so successive small moves cannot accumulate without a replan.
+    internal static bool KeepHuntApproach(Snapshot s,Goal anchor,Goal now)
+    {
+        if(anchor.Job!=Job.Hunt || now.Job!=Job.Hunt || now.Id==0 || now.Id!=anchor.Id ||
+            now.Key!=anchor.Key || now.Quest!=anchor.Quest || now.Target.Distance(anchor.Target)>12 ||
+            s.Pos.Distance(now.Target)<=s.OpeningRange+12 || s.Pos.Distance(anchor.Target)<=s.OpeningRange+12 ||
+            !s.Moving || s.Motion is not {State:"advancing" or "issued",Issued:Point step} ||
+            s.Combat || s.Dead || s.Blocked || s.Casting || s.LinkRecovering || s.Guarding || s.Returning || s.Parking ||
+            s.Ui.Pane!=Pane.None || s.Units.Any(u=>u.Attacker && !u.Dead) || Passage.Unsafe(s,step)) return false;
+        var mob=s.Units.FirstOrDefault(u=>u.Id==now.Id);
+        return mob!=null && mob.Pos==now.Target && s.Wants(now.Quest,mob.Entry) &&
+            !s.CanTurnIn(now.Quest) && s.CanPosition(mob);
+    }
+
+    internal static bool CanResumeDelivery(Snapshot s,Goal goal,Point next)
+    {
+        if(goal.Job!=Job.HandIn || !CanDetour(s,goal) || FieldProgress.Paused(s) ||
+            s.Motion is not {State:"advancing" or "arrived",Issued:Point issued,Obstacles.Length:0} ||
+            issued.Flat(s.Pos)>=1.1f || next.Flat(s.Pos) is <1.2f or >13.5f || Passage.Unsafe(s,next)) return false;
+        // A side step can be heading away from an old bend. Never preserve
+        // the old course solely because a fresh search might turn around.
+        return (next.X-s.Pos.X)*MathF.Cos(s.Facing)+(next.Y-s.Pos.Y)*MathF.Sin(s.Facing)>0;
+    }
+
     public ActionPlan Go(Snapshot s,IEnumerable<Goal> candidates,bool rehearse=false,NeuralPolicy? neural=null,OpenAiStrategy? advisor=null,CombatExperience? memory=null)
     {
         EnterMap(s.Map);
@@ -580,7 +625,7 @@ internal sealed class Travel(bool offline)
             return s.Time-starvedAt>24 ? new(Op.Stop,"не осталось доступных подходов") :
                 Waiting(s,"жду изменения обстановки или окончания отсрочки");
         }
-        if(active!=null && !goals.Any(g=>Matches(g,active.Goal))) Interrupt();
+        if(active!=null && !goals.Any(g=>Matches(g,active.Goal) || KeepHuntApproach(s,active.Goal,g))) Interrupt();
         if(active==null)
         {
             if(search==null)
@@ -613,7 +658,7 @@ internal sealed class Travel(bool offline)
                 bool survey=ExpeditionSteps && goals is [{Job:Job.Recovery}];
                 search=offline && !survey ? Task.FromResult(Plan()) : Task.Run(Plan);
             }
-            if(!search.IsCompleted) return Waiting(s,"строю коридор");
+            if(!search.IsCompleted) return Waiting(s,"строю коридор") with {PlanningRoute=true};
             var batch=search.GetAwaiter().GetResult();
             search=null;
             if(planned!=generation || s.Pos.Distance(origin)>3)
@@ -661,6 +706,14 @@ internal sealed class Travel(bool offline)
         }
         active.ShortRequests=offline && ExpeditionSteps && current.Job is Job.Search or Job.Gather or Job.PickUp or Job.HandIn;
         var (step,issue)=space.Follow(s,active);
+        if(issue==LocalSpace.Reroute && active.LastStep is {} previous && CanResumeDelivery(s,current,previous))
+        {
+            // The side step ended. Reproject actual feet and run the full
+            // floor, local wall and patrol checks before continuing this leg.
+            // A failed rejoin falls back to the normal bounded replanner.
+            var resumed=space.Follow(s,active);
+            if(resumed.step.HasValue) (step,issue)=resumed;
+        }
         if(step.HasValue && current.Job==Job.Hunt && s.Work!=null &&
             s.Units.FirstOrDefault(u=>u.Id==current.Id && u.Hostile && !u.Dead) is { } target)
         {

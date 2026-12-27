@@ -35,16 +35,35 @@ internal sealed class QuestEligibility
             .ToLookup(link=>link.Item1,link=>link.Item2);
     }
 
-    public string? Reject(Snapshot s,int quest)
+    public string? Reject(Snapshot s,int quest)=>Reject(s,quest,false);
+
+    // A catalogue row never grants this exception. The very same quest must
+    // still be offered when selecting the menu row and when accepting it.
+    internal string? RejectOffer(Snapshot s,int quest)
+    {
+        if(!(s.Ui.Pane==Pane.Offer && s.Ui.Quest==quest ||
+            s.Ui.Pane==Pane.Gossip && s.Ui.Offers?.Contains(quest)==true)) return "not_offered";
+        if(!CanStartTimer(s,quest)) return "timer";
+        return Reject(s,quest,true);
+    }
+
+    private bool CanReserve(Snapshot s,Rule q)=>
+        q is {Info:0,TimeAllowed:0} && s.Slots>=2 && QuestAgenda.FreshJournal(s) &&
+        !s.Returning && !s.Guarding && !s.Parking && !s.Combat && !s.Casting && !s.Moving &&
+        !s.Units.Any(u=>u.Attacker && !u.Dead) && !Passage.Unsafe(s,s.Pos) &&
+        !s.Journal!.Any(j=>Find(j.Id)?.TimeAllowed>0);
+
+    private string? Reject(Snapshot s,int quest,bool offered)
     {
         if(!rules.TryGetValue(quest,out var q)) return "unknown_quest";
         if(!s.CanAccept(quest)) return "journal";
         if(s.Level<q.Minimum) return "min_level";
         if(q.Maximum>0 && s.Level>q.Maximum) return "max_level";
-        if(Solo(s,q) is string reason) return reason;
+        if(Solo(s,q) is string reason && !(offered && reason=="red" && CanReserve(s,q))) return reason;
         if(q.Classes!=0 && (q.Classes&classMask)==0) return "class";
         if(q.Races!=0 && (q.Races&raceMask)==0) return "race";
         if(q.Group>0 && groups[q.Group].Any(id=>id!=quest && Started(s,id))) return "exclusive";
+        if(offered) return null; // The live provider resolves incomplete local chain links.
         if(Started(s,q.Breadcrumb) || Started(s,q.RewardNext) ||
             breadcrumbs[quest].Any(id=>InJournal(s,id))) return "chain";
         if(previous.Contains(quest) && !previous[quest].Any(id=>Satisfied(s,id))) return "prerequisite";

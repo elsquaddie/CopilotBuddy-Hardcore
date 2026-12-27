@@ -34,13 +34,11 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
     {
         if(!s.CanAccept(id) || discovery.Unconfirmed(id) || execution && !TripCanTake(s,id)) return false;
         if(fieldRules==null) return true;
-        if(Agenda.Removed(id) || !fieldRules.CanStartTimer(s,id)) return false;
-        // A verified live offer supersedes incomplete local chain links.
-        // Difficulty, solo eligibility and manual exclusions still apply.
+        if(Agenda.Removed(id)) return false;
         if(s.Ui.Pane==Pane.Offer && s.Ui.Quest==id ||
             s.Ui.Pane==Pane.Gossip && s.Ui.Offers?.Contains(id)==true)
-            return fieldRules.RejectWork(s,id)==null;
-        return fieldRules.Reject(s,id)==null;
+            return fieldRules.RejectOffer(s,id)==null;
+        return fieldRules.CanStartTimer(s,id) && fieldRules.Reject(s,id)==null;
     }
     internal OpenAiStrategy? Advisor {get=>discovery.Advisor;init=>discovery.Advisor=value;}
     internal NeuralPolicy? Neural {get;init;}
@@ -333,6 +331,8 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
     {
         if(s.Seq!=lastSeq) return plan;
         if(FieldQuests) episodes.Select(s,Agenda.Primary);
+        if(plan.Op is Op.SelectOffer or Op.Accept && fieldRules?.RejectWork(s,plan.Quest)=="red")
+            plan=plan with {DeferredOffer=true};
         var final=episodes.Describe(s,plan);
         episodes.Budget.Plan(s,final,travel.Focus,travel.Remaining);
         return proposals.Keep(s.Seq,final);
@@ -387,7 +387,7 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
         if(FieldQuests && pull==0 && action is {Op:Op.Walk,GuardedSource:0,HuntApproach:false} &&
             travel.Focus is {Job:Job.Vendor or Job.Water or Job.Trainer or Job.HandIn or Job.PickUp or
                 Job.Bag or Job.Inn or Job.Search or Job.Gather} leg &&
-            OpenRoad(s,leg,action,travel.Remaining) is {} passage)
+            OpenPassage(s,leg,action) is {} passage)
             action=passage;
         if(FieldQuests && s.Seq==lastSeq && !s.Blocked) hunting.Track(s,action);
         if(TrackQuests && !s.Combat && !s.Dead && !s.Blocked && !s.Units.Any(u=>u.Attacker && !u.Dead))
@@ -491,6 +491,8 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
             if(druid.Response.Due || s.Vitals is {Gcd:false} && spellStarted && !s.Casting)
                 casting=false;
             bool surrounded=Druid.Surrounded(s) || druid.BrokenPlan(s);
+            if(!surrounded && !defenseOnly && !casting && (fleeing || druid.Response.Due) &&
+                druid.LastImpact(s,threat) is {} finish) return finish;
             if(!surrounded && !casting && druid.FirstResponse(s,threat) is { } protection)
                 return protection;
             if(FieldQuests && !surrounded && !defenseOnly && !casting && druid.SplitPair(s,threat) is { } separate)
@@ -1151,7 +1153,7 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
         if(unfinished.Length>0 && s.Slots>1) return WorkOnQuest(s,unfinished,managed);
         if(discovery.Remaining.Length>0) return new(Op.Stop,"сдача пока не подтверждена",discovery.Remaining[0]);
         if(unfinished.Length>0 && s.Slots<=1) return new(Op.Stop,"нужно освободить место в сумках",unfinished[0]);
-        if(fieldRules!=null && s.Journal!.FirstOrDefault(j=>j.Phase==Stage.Active &&
+        if(fieldRules!=null && s.Journal!.FirstOrDefault(j=>j.Phase==Stage.Active && !Agenda.WaitingForLevel(j.Id) &&
             fieldRules.RejectWork(s,j.Id)=="red") is { } red)
             return new(Op.Stop,$"задание №{red.Id} красное · уровень задания {fieldRules.Find(red.Id)!.Level}, героя {s.Level}",red.Id);
         if(s.Journal!.Length>0) return new(Op.Stop,"оставшиеся цели требуют другого действия",s.Journal[0].Id);
@@ -1336,7 +1338,9 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
         if(ui.Pane==Pane.Other || ui.Pane==Pane.Loot) return LeaveDialog(s,"постороннее окно при поиске заданий");
         if(District!=null) dialogQuest=0;
         discovery.CheckLater(contact.Key,s.Time+90);
-        return Once(s,new(Op.Close,"источник проверен, новых заданий нет",ui.Quest),contact.Key);
+        string reason=ui.Pane==Pane.Gossip && ui.Offers is {Length:>0} || ui.Pane==Pane.Offer && ui.Quest>0
+            ? "есть предложения, приём отложен" : "источник проверен, новых заданий нет";
+        return Once(s,new(Op.Close,reason,ui.Quest),contact.Key);
     }
 
     private ActionPlan? CheckJournal(Snapshot s)
@@ -1401,7 +1405,7 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
     private readonly Dictionary<ulong,double> approachRetry=[];
 
     private (Goal leg,ActionPlan walk,ulong id,int map,double until)? roadFight;
-    internal ActionPlan? OpenRoad(Snapshot s,Goal leg,ActionPlan planned,float? left,ulong committed=0)
+    internal ActionPlan? OpenRoad(Snapshot s,Goal leg,ActionPlan planned,float? left,ulong committed=0,ulong blocker=0)
     {
         if(!episodes.MayDivert(s,Agenda.Primary) && !episodes.Budget.Continuing(committed)) return null;
         if(s.Parking || s.Guarding || s.Returning || s.Combat || s.Casting || s.Blocked ||
@@ -1410,16 +1414,16 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
             s.Units.Any(u=>!u.Dead && u.Attacker)) return null;
         float direct=s.Pos.Flat(leg.Target);
         double extra=(left??direct)-direct;
-        if(committed==0 && extra<18 && step.Flat(leg.Target)<direct-.5f && !Passage.Unsafe(s,step)) return null;
+        if(blocker==0 && committed==0 && extra<18 && step.Flat(leg.Target)<direct-.5f && !Passage.Unsafe(s,step)) return null;
         foreach(var mob in s.Units.Where(u=>u.Hostile && !u.Dead && u.Sight && u.Free)
             .OrderBy(u=>u.Pos.Flat(s.Pos)))
         {
-            if(committed!=0 && committed!=mob.Id || !Passage.BlocksRoad(s,mob,leg.Target) || !travel.Allowed("hunt"+mob.Id,s.Time) ||
+            if(blocker!=0 && blocker!=mob.Id || committed!=0 && committed!=mob.Id || !Passage.BlocksRoad(s,mob,leg.Target) || !travel.Allowed("hunt"+mob.Id,s.Time) ||
                 approachRetry.GetValueOrDefault(mob.Id)>s.Time || !s.CanPosition(mob,leg.Target) ||
                 !strategy.SafeContact(s,mob,travel)) continue;
             var cost=BattleForecast.Estimate(s,mob,Memory);
             if(BattleForecast.Refuse(s,mob,cost)!=null ||
-                committed==0 && extra<Math.Min(64,cost.Seconds*5) && step.Flat(leg.Target)<direct && !Passage.Unsafe(s,step)) continue;
+                blocker==0 && committed==0 && extra<Math.Min(64,cost.Seconds*5) && step.Flat(leg.Target)<direct && !Passage.Unsafe(s,step)) continue;
             // The route can disappear during a halt or a casting approach. Only
             // the observed blocker owns this brief window, checked on each frame.
             if(committed==0) roadFight=(leg,planned,mob.Id,s.Map,s.Time+6);
@@ -1434,7 +1438,7 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
             {roadFight=null;return null;}
             return order with {Reason="расчищаю путь · "+order.Reason};
         }
-        if(committed==0 && (extra>=64 || Passage.Unsafe(s,step)) &&
+        if(blocker==0 && committed==0 && (extra>=64 || Passage.Unsafe(s,step)) &&
             PreparedPair(s,[],false,leg.Target) is {} pair) return pair;
         return null;
     }

@@ -509,6 +509,31 @@ internal sealed class Druid
         return s.Moving?new(Op.Halt,"путь для отрыва закрылся"):null;
     }
 
+    // A withdrawal remains armed until the hit is confirmed. Spending the GCD
+    // on a last instant is safe only if a miss still leaves time and mana to heal.
+    internal ActionPlan? LastImpact(Snapshot s,Actor? enemy)
+    {
+        if(!s.Combat || s.Dead || s.Blocked || s.LinkRecovering || s.Guarding || s.Parking ||
+            s.Returning || s.Casting || s.Ui.Pane!=Pane.None || s.Hp<60 || Response.Imminent ||
+            s.Vitals is not {Stunned:false,Silenced:false,Gcd:false,CastingId:0,MaxHealth:>0} v ||
+            enemy is not {Id:>0,Attacker:true,Dead:false,Elite:false,Hostile:true,Sight:true,
+                Dotted:false,Health:>0,Hp:>0 and <=7} || enemy.Id!=s.Target ||
+            enemy.Level<=0 || enemy.Level>s.Level+Snapshot.QuestLevelGap ||
+            s.Units.Any(u=>u.Id!=enemy.Id && !u.Dead && (u.Attacker ||
+                u.Hostile && Math.Min(u.Pos.Flat(s.Pos),s.Ahead(u).Flat(s.Pos))<Passage.Buffer(u))) ||
+            Ready(s,5185) is not {Cost:>0} heal ||
+            Ready(s,8921,Math.Max(Budget(s,enemy),heal.Cost)) is not {CastMs:0,Cost:>0} moon ||
+            !moon.InRange(s.Pos.Distance(enemy.Pos)) || DecisionV2.Unavailable(moon,v,s)!=null ||
+            Response.Avoid(Op.Cast,moon.Rank) || lastShot is {} sent && sent.id==enemy.Id &&
+                sent.rank==moon.Rank && s.Time-sent.at<1.6) return null;
+        var rotation=new CombatRotation(s,enemy,Response.SoloRate(loss),decline);
+        if(!rotation.InstantFinish(moon,new CombatBook(s).Known(5176)) ||
+            rotation.After(1.5+CombatRotation.UntilHeal(s,heal))<=Forecast.SafetyReserve) return null;
+        var action=new ActionPlan(Op.Cast,"добиваю преследователя мгновенным ударом",
+            IntentPlanner.For(enemy,s),enemy.Id,Spell:moon.Rank);
+        return FieldSafety.Allowed(s,action)?action:null;
+    }
+
     private bool CanResume(Snapshot s,Actor enemy)
     {
         if(s.Vitals is not {MaxHealth:>0} life || life.Stunned || enemy.Elite || enemy.Level>Snapshot.ExperienceCeiling(s.Level) ||

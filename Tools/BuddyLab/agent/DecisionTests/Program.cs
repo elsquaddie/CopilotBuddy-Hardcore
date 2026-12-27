@@ -3,6 +3,13 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--delivery-turn"]) { DeliveryTurnTests.Run(); Console.WriteLine("PASS delivery turns"); return; }
+if(args is ["--moving-goal"]) { MovingGoalTests.Run(); Console.WriteLine("PASS moving target"); return; }
+if(args is ["--finish-contact",var contactPath]) { FinishContactTests.Run(contactPath); return; }
+if(args is ["--route-blocker"]) { RouteBlockerTests.Run(); Console.WriteLine("PASS road contact, cast, safety, retained quest"); return; }
+if(args is ["--bridge-replan",var bridgeCases]) { BridgeReplanTests.Run(bridgeCases); return; }
+if(args is ["--live-offer"]) { LiveOfferTests.Run(); return; }
+if(args is ["--jump-lifecycle"]) { JumpLifecycleTests.Run(); return; }
 if(args is ["--object-offer"]) { ObjectOfferTests.Run(); return; }
 if(args is ["--side-delivery"]) { SideDeliveryTests.Run(); Console.WriteLine("PASS delivery loops, different route, combat and ordinary detour"); return; }
 if(args is ["--road-work",var casesPath]) { RoadWorkTests.Run(casesPath); return; }

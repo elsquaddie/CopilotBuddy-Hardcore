@@ -625,10 +625,11 @@ public sealed class Agent : BotBase
             if(!StyxWoW.IsInWorld || !me.IsValid){WaitForClient("жду подтверждения мира");return;}
             if(s.Dead){Terminal(s with {CombatTotals=decisions?.FinalTotals},(Now-start)*1000);return;}
             if(!ConfirmClient(me,start)) return;
-            s=s with {Motion=controls.Motion.Observe(s),
+            s=s with {
                 LinkRecovering=mode=="f31" && !link.CanStartFight(Now),
                 Window=link.Window(mode=="f31" && !s.Blocked && Minimized(),Now,
                     mode=="f31" && !s.Blocked && safety?.NeedsTelemetry==true)};
+            s=s with {Motion=controls.Motion.Observe(s)};
             double readMs=(Now-start)*1000;
             if(worker!=null && ReadTicket(true)!=null){End("stop requested");return;}
             if(safety!=null && (!FieldIdentity(me) || !FieldSafety.Eligible(s with {Blocked=false})))

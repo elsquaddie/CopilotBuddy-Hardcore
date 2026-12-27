@@ -685,6 +685,9 @@ internal sealed class FieldSafety
         if(action.Op is Op.Stop or Op.Done or Op.Halt or Op.Wait) return true;
         if(!Eligible(s) || action.JumpExit!=null && !Landing(s,action) || !TravelState.Allowed(s,action)) return false;
         if(action.Trade!=null) return simulation && TradeEvidence.Allowed(s,action);
+        if(action.DeferredOffer && (action.Op is not (Op.SelectOffer or Op.Accept) ||
+            s.Journal==null || s.Completed==null || s.Slots<2 || s.Moving || s.Casting ||
+            s.Returning || s.Parking || s.Guarding || s.LinkRecovering || Passage.Unsafe(s,s.Pos))) return false;
         bool danger=s.Combat || s.Units.Any(u=>u.Attacker && !u.Dead);
         bool attacker=action.Id!=0 && s.Units.Any(u=>u.Id==action.Id && u.Attacker && !u.Dead);
         int? spell=s.Vitals?.Skills.FirstOrDefault(k=>k.Rank==action.Spell)?.Base;

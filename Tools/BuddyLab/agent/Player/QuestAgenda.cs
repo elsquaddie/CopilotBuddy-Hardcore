@@ -58,13 +58,16 @@ internal sealed partial class QuestAgenda
     private void PlanLevels(Snapshot s,QuestEligibility? rules)
     {
         levelWork.Clear();
-        if(!s.CarefulHunt || rules==null) return;
+        if(rules==null) return;
         foreach(var row in s.Journal!)
         {
             int id=row.Id;
-            if(row.Phase!=Stage.Active || s.CanTurnIn(id) || id==nominated ||
-                rules.Find(id) is not {Level:>0,Classes:0,TimeAllowed:0} rule ||
-                s.Level>=rule.Level+3 || rules.RejectWork(s,id)!=null) continue;
+            if(row.Phase!=Stage.Active || s.CanTurnIn(id) ||
+                rules.Find(id) is not {Level:>0,TimeAllowed:0} rule) continue;
+            var rejected=rules.RejectWork(s,id);
+            if(rejected=="red") levelWork[id]=rule.Level-4;
+            else if(rejected!=null) continue;
+            if(!s.CarefulHunt || id==nominated || rule.Classes!=0 || s.Level>=rule.Level+3) continue;
             // The green-level preference is an opening policy. Keep earned
             // progress through level-ups, unloading and restart. Danger and
             // route cooldowns still apply.
