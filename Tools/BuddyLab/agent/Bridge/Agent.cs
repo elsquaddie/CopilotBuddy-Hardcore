@@ -27,7 +27,7 @@ public sealed class Agent : BotBase
     private Task<bool>? health;
     private double checkedAt;
     private FieldLink link=new();
-    private bool waiting;
+    private bool waiting,awaitingSnapshot;
     private double nextWaitLog;
     private string realm="";
     private Controls controls=new();
@@ -94,7 +94,7 @@ public sealed class Agent : BotBase
         realm=me.RealmName;
         if(owner==0 || string.IsNullOrWhiteSpace(realm)) throw new HonorbuddyUnableToStartException("Missing character identity.");
         link=new();
-        waiting=false;
+        waiting=awaitingSnapshot=false;
         characterKey=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                 Encoding.UTF8.GetBytes($"field-v1|{realm.Trim()}|{me.Class}|{owner}")));
         lastSeen=null;
@@ -331,7 +331,7 @@ public sealed class Agent : BotBase
         End("pause");
         session=Guid.NewGuid().ToString("N");
     }
-    public override void OnResumed(){ link=new();waiting=false;observation.Refresh(Now);paused=false; }
+    public override void OnResumed(){ link=new();waiting=awaitingSnapshot=false;observation.Refresh(Now);paused=false; }
     public override void Stop()
     {
         paused=true;
@@ -505,14 +505,13 @@ public sealed class Agent : BotBase
             waiting=true;
             interrupted=inflight!=null;
             safety?.Suspend(now-fieldStart);
+        }
+        if(!awaitingSnapshot || now>=nextWaitLog)
+        {
             Logging.Write("[BuddyLab] Ожидание клиента · {0}",reason);
             nextWaitLog=now+10;
         }
-        else if(now>=nextWaitLog)
-        {
-            Logging.Write("[BuddyLab] Повторная проверка клиента · {0}",reason);
-            nextWaitLog=now+10;
-        }
+        awaitingSnapshot=true;
         if(missing) observation.Refresh(now);
         nextScan=link.NextCheck(now);
     }
@@ -577,7 +576,6 @@ public sealed class Agent : BotBase
         if(paused) return false;
         waiting=false;
         if(safety!=null) controls.Motion.CancelField();
-        Logging.Write("[BuddyLab] Связь восстановлена · повторная оценка по свежему снимку.");
         // Identity and motion checks can themselves block on the client.
         // Never dispatch the sample that preceded them.
         nextScan=Now;
@@ -640,6 +638,11 @@ public sealed class Agent : BotBase
             }
             if(decisions!=null) s=decisions.Observe(s);
             lastSeen=s;
+            if(awaitingSnapshot)
+            {
+                awaitingSnapshot=false;
+                Logging.Write("[BuddyLab] Связь восстановлена · получен свежий снимок {0}.",s.Seq);
+            }
             if(shelterUntil<=Now || !FieldSafety.Parked(s)) parkedSince=null;
             else parkedSince??=Now;
             Ticket(s);

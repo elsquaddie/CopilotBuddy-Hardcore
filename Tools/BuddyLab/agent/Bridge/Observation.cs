@@ -9,7 +9,7 @@ using Styx.Logic.Pathing;
 using Styx.WoWInternals;
 using Styx.WoWInternals.WoWObjects;
 
-internal sealed class MissingHeartbeatException() : IOException("Game heartbeat unavailable");
+internal sealed class MissingHeartbeatException(string reason="Game heartbeat unavailable") : IOException(reason);
 
 internal sealed class Observation
 {
@@ -298,7 +298,20 @@ internal sealed class Observation
                 end
             end
         end
-        return table.concat(fields,'|')
+        local payload=table.concat(fields,'|')
+        local parts={tostring(#payload)}
+        local first=1
+        while first<=#payload do
+            if #parts>128 then return end
+            local last=math.min(first+479,#payload)
+            while last<#payload and math.floor(string.byte(payload,last+1)/64)==2 do
+                last=last-1
+                if last<first then return end
+            end
+            parts[#parts+1]=#parts..':'..string.sub(payload,first,last)
+            first=last+1
+        end
+        return unpack(parts)
         """;
 
     // Combat needs live health, units, auras and UI ownership, not a bag, NPC,
@@ -359,8 +372,11 @@ internal sealed class Observation
             Lua.DoString("if QueryQuestsCompleted then QueryQuestsCompleted() end");
             nextQuery=time+(history?60:8);
         }
-        var fields=(Lua.GetReturnVal<string>(ReadUi,0)??"").Split('|');
-        if(fields.Length<16) throw new MissingHeartbeatException();
+        var parts=Lua.GetReturnValues(ReadUi);
+        var payload=PollReply.Join(parts) ??
+            throw new MissingHeartbeatException($"Неполный ответ опроса · получено частей с заголовком: {parts?.Count??0}");
+        var fields=payload.Split('|');
+        if(fields.Length<16) throw new MissingHeartbeatException($"Неполный снимок · полей: {fields.Length}");
         PulseClock(fields[0]);
         var bind=fields[10].Split('~');
         Medicine.Read(bind.ElementAtOrDefault(9));
