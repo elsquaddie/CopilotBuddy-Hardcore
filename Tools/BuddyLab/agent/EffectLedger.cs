@@ -140,13 +140,46 @@ internal static class ServiceEvidence
     }
 }
 
+internal static class LootEvidence
+{
+    internal static bool Competing(Op op)=>op is Op.Claim or Op.Gather or Op.Learn or Op.Sell or
+        Op.BuyBag or Op.Cook or Op.Equip or Op.MakeRoom or Op.StockWater or Op.StockReagent or
+        Op.BuyRecipe or Op.MergeWater or Op.MakeBandage or Op.Reel;
+    internal static bool Owned(Snapshot before,ActionPlan a)=>a.Id!=0 &&
+        before.Units.Any(u=>u.Id==a.Id && u.Dead && u.OwnLoot) &&
+        (a.Op==Op.Interact && before.Ui.Pane==Pane.None ||
+         a.Op==Op.TakeLoot && before.Ui.Pane==Pane.Loot && before.Ui.LootId==a.Id);
+
+    internal static bool Empty(Snapshot now,ActionPlan a)=>now.Ui.Pane==Pane.None &&
+        now.Units.Any(u=>u.Id==a.Id && u.Dead && !u.OwnLoot && u.Exhausted);
+
+    internal static string? Read(Snapshot before,Snapshot now,ActionPlan a)
+    {
+        if(before.Map!=now.Map || now.Dead || now.LinkRecovering ||
+            now.Units.Any(u=>u.Id==a.Id && !u.Dead) ||
+            now.Ui.Pane==Pane.Loot && now.Ui.LootId!=a.Id) return "loot_invalidated";
+        bool open=now.Ui.Pane==Pane.Loot;
+        if(a.Op==Op.Interact && open) return "loot_open";
+        int entry=before.Units.First(u=>u.Id==a.Id).Entry;
+        bool credit=before.Work?.Any(w=>w.Item>0 && w.Creatures.Contains(entry) &&
+            now.Work?.Any(x=>x.Quest==w.Quest && x.Item==w.Item && x.Current>w.Current)==true)==true;
+        bool gain=credit || now.Camp?.Coins>before.Camp?.Coins || now.BagUnits>before.BagUnits ||
+            now.Bag?.Water>before.Bag?.Water || now.Slots>=0 && now.Slots<before.Slots;
+        if(gain) return open || now.Units.Any(u=>u.Id==a.Id && u.OwnLoot)?"loot_partial":"loot_received";
+        return null;
+    }
+}
+
 internal sealed class EffectLedger
 {
     private sealed record Pending(Receipt Receipt,Snapshot Before,double Until);
     private readonly List<Pending> pending=[];
+    private long ambiguousThrough=-1;
     public void Start(Receipt r,Snapshot before)
     {
         if(DecisionV2.Outcome(r)!="pending") return;
+        if(LootEvidence.Competing(r.Command.Op) && pending.Count>0)
+            ambiguousThrough=Math.Max(ambiguousThrough,pending[^1].Receipt.Seq);
         // Passive readback horizon follows the existing action windows. This
         // never delays dispatch or makes a command eligible for a retry.
         double window=r.Command.Op switch
@@ -173,12 +206,31 @@ internal sealed class EffectLedger
         // A single observed payment or inventory transition also has only
         // one owner. Resolve overlaps now so the next identical snapshot
         // cannot confirm a second copy of the same operation.
-        bool serviceUsed=false;
+        bool serviceUsed=false,haltUsed=false;
+        int lootCount=pending.Count(p=>LootEvidence.Owned(p.Before,p.Receipt.Command));
         foreach(var item in pending.ToArray())
         {
             var r=item.Receipt;
             if(s.Seq<=item.Before.Seq || s.Time<=r.At) continue;
-            var outcome=s.Time>item.Until?new Resolution(r.Seq,"unknown","expired"):Read(item,s,signals,ref serviceUsed);
+            Resolution? outcome;
+            if(s.Time>item.Until)
+                outcome=s.Time<=item.Until+.75 && item.Before.Map==s.Map && !s.Dead && !s.LinkRecovering &&
+                    lootCount==1 && r.Seq>ambiguousThrough && LootEvidence.Owned(item.Before,r.Command) &&
+                    LootEvidence.Empty(s,r.Command)?new(r.Seq,"empty","loot_empty"):new(r.Seq,"unknown","expired");
+            else if(LootEvidence.Owned(item.Before,r.Command))
+            {
+                string? proof=LootEvidence.Read(item.Before,s,r.Command);
+                if(lootCount>1 || r.Seq<=ambiguousThrough) outcome=new(r.Seq,"unknown","ambiguous_loot");
+                else if(proof==null) continue;
+                else outcome=new(r.Seq,proof switch {
+                    "loot_open"=>"opened","loot_partial"=>"partial","loot_received"=>"confirmed",_=>"unknown"},proof);
+            }
+            else outcome=Read(item,s,signals,ref serviceUsed);
+            if(outcome?.Evidence=="halted")
+            {
+                if(haltUsed) outcome=new(r.Seq,"unknown","same_stop");
+                haltUsed=true;
+            }
             if(outcome==null) continue;
             pending.Remove(item);
             yield return outcome;

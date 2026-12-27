@@ -19,7 +19,7 @@ internal static class BattleForecast
         double baseline=casts*swing;
         double duration=Math.Max(baseline,learned.Seconds);
         double exposed=Math.Max(1,baseline-Math.Min(3,match.Distance/8));
-        int exposure=resourceGuard?Math.Min(1,match.Neighbors):match.Neighbors;
+        int exposure=match.Neighbors;
         double danger=Math.Min(1,learned.Danger+.09*exposure+.08*tougher);
         double sustained=exposed*(3.1+tougher*.7)+7;
         int damage=Math.Max(memory.SoloDeficit(match),
@@ -38,7 +38,7 @@ internal static class BattleForecast
     {
         if(s.Vitals!.Mana<f.Mana+f.Reserve) return "не хватит маны на бой и лечение";
         if(ExcessiveLoss(s.Hp,f)) return "прогноз потерь слишком высок";
-        if(!resourceGuard && (f.Neighbors>=3 || f.Neighbors>=2 && (u.Level>=s.Level || f.Seconds>=10)))
+        if(f.Neighbors>=2 || s.CarefulHunt && f.Neighbors==1 && f.Plan==null)
             return "слишком много соседей на время боя";
         if(s.Bag is {Water:0} && f.Mana+f.Reserve>s.Vitals.Mana*.8)
             return "питьё закончилось, выбираю лёгкую цель";

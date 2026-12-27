@@ -117,16 +117,19 @@ internal sealed partial class TrialWorld
             var observed=s.Units.FirstOrDefault(x=>x.Id==a.Id);
             if(unit==null || observed==null || observed.Dead || !observed.Sight ||
                 !spell.InRange(observed.Pos.Distance(pos),!Fighting)) return "out-of-range";
-            if(Fighting?!observed.Attacker:!(s.Wants(a.Quest,observed.Entry) || Journey?.Plan.Authorized(a.Id)==true) ||
-               !s.CanEngage(observed) || a.Forecast?.Fits(s,observed)!=true)
+            bool field=a.Forecast?.Plan!=null || a.LootGuard!=0 || a.ExperiencePull || a.GuardedSource!=0 || a.RoadEnd!=null;
+            bool allowed=Fighting ? observed.Attacker && a.Forecast==null :
+                field ? FieldSafety.Opening(s,a) :
+                (s.Wants(a.Quest,observed.Entry) || Journey?.Plan.Authorized(a.Id)==true) &&
+                s.CanEngage(observed) && a.Forecast?.Fits(s,observed)==true;
+            if(!allowed)
             {
                 BadCommands++;
                 return "unsafe";
             }
             if(spell.Base==339)
             {
-                if(!Fighting || observed.Stunned || observed.Rooted || observed.Melee) return "held";
-                Roots++;
+                if(!Fighting || !FieldSafety.Allowed(s,a) || observed.RootImmune || s.Travel?.Outdoors==false) return "held";
             }
             else target=a.Id;
         }

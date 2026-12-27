@@ -5,6 +5,9 @@ using System.Text.Json;
 // A risk estimate, not proof of aggro: NPC-to-NPC LOS is not in the feed.
 internal static class Assistance
 {
+    internal const string MeleeFile="plain-melee-v1.json";
+    private static volatile HashSet<int> melee=[];
+    internal static bool KnownMelee(int entry)=>melee.Contains(entry);
     internal const string FileName="assistance-v1.json";
     internal sealed record Profile(int Faction,bool Calls,bool Responds,int ScriptRange,int[]? Formation);
     private static volatile Dictionary<int,Profile> profiles=[];
@@ -19,6 +22,15 @@ internal static class Assistance
         catch(Exception e) when(e is IOException or JsonException or UnauthorizedAccessException)
         {
             profiles=[];
+        }
+        try
+        {
+            using var input=File.OpenRead(Path.Combine(folder,MeleeFile));
+            melee=JsonSerializer.Deserialize<HashSet<int>>(input)??[];
+        }
+        catch(Exception e) when(e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            melee=[];
         }
     }
 

@@ -3,6 +3,31 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--auto-cycle"])
+{
+    AutoLoot.Run();
+    LootTrial.Run();
+    AutoTargets.Run();
+    AutoPairs.Run();
+    return;
+}
+if(args is ["--auto-recordings"])
+{
+    ArchiveReplay.Run();
+    AutoTargets.Archive();
+    return;
+}
+if(args is ["--auto-index"]) { WorldCompiler.BuildCombatIndex();return; }
+if(args is ["--kit-board"]) { GuardedPriorityRegression.Run();return; }
+if(args is ["--kit-review"]) { BuddyLabReview.Run();return; }
+if(args is ["--kit-resource"]) { ResourceGuardRegression.Run();return; }
+if(args is ["--auto-clear"]) { LootTrial.Run();return; }
+if(args is ["--auto-loot"]) { AutoLoot.Run();return; }
+if(args is ["--auto-targets"]) { AutoTargets.Run();return; }
+if(args is ["--auto-exit"]) { AutoTargets.Archive();return; }
+if(args is ["--auto-pairs"]) { AutoPairs.Run();return; }
+if(args is ["--r01-pairs"]) { AutoPairs.Diagnose();return; }
+if(args is ["--auto-replay"]) { ArchiveReplay.Run();return; }
 if(args is ["--m-defense"]) { CombatResponseTests.Run(); return; }
 if(args is ["--m-grounds"]) { ExperienceGroundsTests.Run(); return; }
 if(args is ["--m-leveling"]) { LevelingTests.Run(); return; }

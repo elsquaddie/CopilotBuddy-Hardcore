@@ -473,16 +473,22 @@ internal sealed class FieldSafety
 
     internal static bool Opening(Snapshot s,ActionPlan a)
     {
-        if(s.LinkRecovering) return false;
+        if(s.LinkRecovering || s.Combat || s.Units.Any(u=>u.Attacker && !u.Dead)) return false;
         var mob=s.Units.FirstOrDefault(u=>u.Id==a.Id);
+        if(a.LootGuard!=0 && (s.Slots<2 || mob==null || !s.Units.Any(u=>u.Id==a.LootGuard &&
+            u.Dead && u.OwnLoot && (a.RoadEnd==null || u.Pos==a.RoadEnd) &&
+            Math.Min(Passage.Clearance(mob.Pos,s.Pos,u.Pos),Passage.Clearance(s.Ahead(mob),s.Pos,u.Pos))<Passage.Buffer(mob)))) return false;
         if(a.RoadEnd is Point end)
             return mob!=null && !s.Moving && a.Quest==0 && !a.ExperiencePull && a.GuardedSource==0 &&
-                Passage.BlocksRoad(s,mob,end) && s.CanEngage(mob,road:end) &&
+                (a.Forecast?.Plan is {} road?Passage.RoadCandidate(s,mob,end) && road.Allows(s,mob,a):
+                    Passage.BlocksRoad(s,mob,end) && s.CanEngage(mob,road:end)) &&
                 mob.Pos.Distance(s.Pos)<=s.OpeningRange && a.Forecast?.Fits(s,mob)==true;
         return mob is {Dead:false,Free:true,Elite:false,Sight:true} && s.Ui.Pane==Pane.None &&
-            (a.ExperiencePull?a.Quest==0 && a.GuardedSource==0 && !s.Moving && !s.Objective(mob) && s.ExperienceTarget(mob):
+            (a.ExperiencePull?a.Quest==0 && a.GuardedSource==0 && !s.Moving && !s.Objective(mob) &&
+                (a.Forecast?.Plan==null?s.ExperienceTarget(mob):s.ExperienceCandidate(mob)):
                 a.GuardedSource==0?s.Wants(a.Quest,mob.Entry):!s.Moving && s.GuardInRange(mob) && Guarded(s,a.Quest,a.GuardedSource,mob)) &&
-            (ResourceGuard(s,a.GuardedSource)?s.CanEngage(mob,true,true):
+            (a.Forecast?.Plan is {} plan ? plan.Allows(s,mob,a) :
+                ResourceGuard(s,a.GuardedSource)?s.CanEngage(mob,true,true):
                 s.CanPullGroup(mob) && s.CanEngage(mob,a.GuardedSource!=0)) &&
             a.Forecast?.Fits(s,mob)==true;
     }
@@ -546,10 +552,12 @@ internal sealed class FieldSafety
         MedicalStock.ClothFor(m.Recipe)==m.Cloth && m.Cloth>0 && m.Material>=m.Required && m.Required is 1 or 2 &&
         m.Owned<20 && s.Work!=null && !s.Work.Any(w=>w.Item==m.Cloth) &&
         s.Camp?.Skills?.Contains(129)==true && s.Slots>=2 && s.Calm && s.Hp>=90 && s.Mana>=75 &&
-        !s.Moving && !s.Returning && !s.Guarding && !s.Parking && !s.Units.Any(u=>u.OwnLoot);
+        !s.Moving && !s.Returning && !s.Guarding && !s.Parking && !s.LocalLoot;
 
     private static bool MedicalAction(Snapshot s,ActionPlan a,bool danger)
     {
+        if(a.Op is Op.OpenAid or Op.MakeBandage && a.DeferredBodies is {Length:>0 and <=32})
+            s=s with {DeferredLoot=a.DeferredBodies};
         if(s.Medicine is not {} m || s.LinkRecovering || s.Casting || s.Blocked || s.Vitals is not {Stunned:false} ||
             s.Bag?.BindPrompt==true || s.Ui.Pane!=Pane.None || s.Travel is {Active:true} or {Summoning:true} or {Swimming:true}) return false;
         if(a.Op==Op.Potion) return danger && s.Hp<=38 && m.PotionReady && m.Potions>0 &&
@@ -564,7 +572,7 @@ internal sealed class FieldSafety
                 m.Bandages>0 && a.Item==m.Bandage && MedicalStock.ClothFor(a.Item)>0 && !s.WorkItem(a.Item),
             Op.OpenAid=>!m.Open && m.Material>0 && m.Cloth>0 && !s.WorkItem(m.Cloth) &&
                 m.Bandages<20 && s.Work!=null && s.Slots>=2 && s.Hp>=90 && s.Mana>=75 && s.Camp?.Skills?.Contains(129)==true &&
-                !s.Units.Any(u=>u.OwnLoot) && s.Sources?.Any(x=>x.Reach && x.TurnIn)!=true,
+                !s.LocalLoot && s.Sources?.Any(x=>x.Reach && x.TurnIn)!=true,
             Op.MakeBandage=>a.Item==m.Recipe && CanCraft(s,m),
             _=>false
         };
@@ -634,7 +642,7 @@ internal sealed class FieldSafety
                     s.Units.Any(u=>u.Id==action.Id && u.Sight && !u.Rooted && !u.Stunned && !u.Dotted &&
                         k.InRange(s.Pos.Distance(u.Pos)))) &&
                 s.Units.Any(u=>u.Attacker && !u.Dead && u.Id!=action.Id),
-            Op.Cast=>attacker && spell is 5176 or 8921 ||
+            Op.Cast=>attacker && action.Forecast==null && spell is 5176 or 8921 ||
                 !danger && spell is 5176 or 8921 && Opening(s,action),
             Op.Stomp=>danger && action.Spell==20549 && s.CanStomp,
             Op.Escape=>danger && step && CombatPane(s,action) && EscapeStep(s,action,action.Point!.Value),

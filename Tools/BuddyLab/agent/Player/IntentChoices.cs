@@ -36,7 +36,7 @@ internal static class IntentChoices
         if(s.Ui.Pane!=Pane.None || s.Slots<1) return null;
 
         var bodies=s.Units.Where(u=>u.Dead && u.OwnLoot && (u.Reach || !s.Guarding && !s.Returning) &&
-            s.Pos.Distance(u.Pos)<40).Select(u=>(u.Id,u.Pos));
+            s.LootCapacity(u)).Select(u=>(u.Id,u.Pos));
         var loot=Prefer(s,IntentKind.Loot,bodies,current,allowed);
         if(loot!=null) return loot;
 

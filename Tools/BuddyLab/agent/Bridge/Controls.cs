@@ -14,6 +14,7 @@ internal sealed class Controls(bool field=false)
     private bool attacking;
     private double nextCast, nextUse;
     private ulong ownLoot, npc;
+    private bool ownBody;
     public double ReturningUntil {get; private set;}
     private static WoWObject? Provider(Snapshot s,ulong id)
     {
@@ -195,6 +196,7 @@ internal sealed class Controls(bool field=false)
                 if(ObjectManager.GetObjectByGuid<WoWGameObject>(a.Id) is {IsValid:true,CanFish:true,Distance:<35} bobber &&
                     bobber.CreatedByGuid==me.Guid && bobber.SubObj is WoWFishingBobber {IsBobbing:true})
                 {
+                    ownBody=false;
                     ownLoot=bobber.Guid;
                     bobber.Interact();
                     obs.Refresh(s.Time);
@@ -222,6 +224,7 @@ internal sealed class Controls(bool field=false)
                 ObjectManager.GetObjectByGuid<WoWGameObject>(a.Id) is
                 {IsValid:true,IsChest:true,InUse:false,WithinInteractRange:true} obj && obj.Entry==site.Entry)
             {
+                ownBody=false;
                 ownLoot=obj.Guid;
                 npc=0;
                 obj.Interact();
@@ -250,7 +253,9 @@ internal sealed class Controls(bool field=false)
         }
         if(a.Op is Op.Cast or Op.Melee && u!=null && !u.Dead && u.Attackable && !u.IsFriendly)
         {
-            bool allowed=Observation.Attacking(u,me) ||
+            bool attacking=Observation.Attacking(u,me);
+            if(a.Forecast!=null && (attacking || danger || me.Combat)) return "threat-changed";
+            bool allowed=attacking ||
                 (!danger && s.Ui.Pane==Pane.None && !s.Guarding && !s.Returning && !u.Combat && !u.TaggedByOther && !u.Elite &&
                  (field ? FieldSafety.Opening(s,a) :
                     s.Wants(a.Quest,(int)u.Entry) && s.Units.Any(x=>x.Id==a.Id && s.CanEngage(x) &&
@@ -305,6 +310,7 @@ internal sealed class Controls(bool field=false)
         if(a.Op==Op.Interact && u!=null)
         {
             if(!u.Dead || !u.CanLoot || !u.KilledByMe || !s.Units.Any(body=>body.Id==a.Id && s.CanLoot(body))) return "excluded";
+            ownBody=true;
             ownLoot=a.Id;
             npc=0;
             u.Interact();
@@ -315,6 +321,11 @@ internal sealed class Controls(bool field=false)
         if(a.Op is Op.TakeLoot or Op.LeaveLoot && ownLoot!=0 && ownLoot==a.Id && ui.Pane==Pane.Loot &&
             ui.LootId==ownLoot && LootFrame.Instance.LootingObjectGuid==ownLoot)
         {
+            if(a.Op==Op.TakeLoot && ownBody &&
+                (ObjectManager.GetObjectByGuid<WoWUnit>(a.Id) is not
+                    {IsValid:true,Dead:true,CanLoot:true,KilledByMe:true,WithinInteractRange:true} ||
+                 !s.Units.Any(body=>body.Id==a.Id && body.Dead && body.OwnLoot && body.Reach)))
+                return "loot-changed";
             if(a.Op==Op.LeaveLoot) Lua.DoString("CloseLoot()");
             else if(a.Item>0)
                 Lua.DoString($"""

@@ -78,7 +78,7 @@ internal sealed partial class TrialWorld
         // Merely issuing a movement command is not a kite. Require both travel
         // and a subsequent successful attack on the same engagement.
         if(kiteFrom is { } origin && !retreat && s.Pos.Flat(origin)>3 &&
-            a.Op==Op.Cast && effect=="cast" && a.Spell!=339) kite=true;
+            a.Op==Op.Cast && effect=="cast" && Spec.Skills.Any(k=>k.Rank==a.Spell && k.Base!=339)) kite=true;
     }
 
     public string CheckEncounter()

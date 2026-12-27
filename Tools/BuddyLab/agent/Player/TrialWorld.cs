@@ -93,6 +93,11 @@ internal sealed partial class TrialWorld
     public int BadCommands {get;private set;}
     public int Kills {get;private set;}
     public int HitsTaken {get;private set;}
+    internal bool LinkedMelee {get;init;}
+    internal bool RootResisted {get;init;}
+    internal double RootSeconds {get;init;}=7;
+    internal Dictionary<ulong,int> HitsBy {get;}=[];
+    internal int AppliedRoots=>Roots;
     public int Denied {get;private set;}
     public double Distance {get;private set;}
 
@@ -153,6 +158,17 @@ internal sealed partial class TrialWorld
                 resources.Add(new(++next,-c.Entry,c.Pos,false,Cache:true));
     }
 
+    // Fork a test at a verified start with an already active quest log.
+    // No commands, combat outcomes or inventory changes are injected.
+    internal void StartWith(params int[] quests)
+    {
+        if(now!=0 || accepted.Count!=0 || issued.Count!=0 || quests.Except(Spec.Quests).Any() ||
+            Spec.Start is not { } start || Tour!=null || Journey!=null)
+            throw new InvalidDataException("Invalid trial boundary");
+        pos=physics.Map(start,start,Spec.Map).Ground(start);
+        accepted.UnionWith(quests);
+    }
+
     private void SpawnAt(Spawn spawn)
     {
         ulong id=++next;
@@ -191,7 +207,7 @@ internal sealed partial class TrialWorld
         var units=enemies.Where(u=>u.State.Pos.Distance(pos)<90 || u.State.Attacker).Select(u=>u.State with
         {
             Melee=u.State.Pos.Distance(pos)<4.5,Reach=Near(u.State.Pos),Rooted=now<u.RootUntil,
-            Stunned=now<u.StunnedUntil,Hp=Percent(u.State.Health,u.Full)
+            KnownMelee=LinkedMelee || u.State.KnownMelee,Stunned=now<u.StunnedUntil,Hp=Percent(u.State.Health,u.Full)
         }).ToArray();
         var sites=resources.Where(r=>r.Pos.Distance(pos)<(r.Cache?45:85)).Select(r=>r with {Reach=Near(r.Pos)}).ToArray();
         var bag=new Supplies(false,"",water>0?159:0,now<drinkUntil,null,0,Journey==null?117:0,now<foodUntil,Water:water);
@@ -208,7 +224,8 @@ internal sealed partial class TrialWorld
         return observations.Update(new(tick,now,pos,Stage.Absent,Stage.Absent,units,ui,Slots:slots,
             Level:Spec.Level,Hp:Percent(hp,Spec.Hp),Mana:Percent(mana,Spec.Mana),Combat:Fighting,Moving:destination!=null,
             Casting:casting!=null || rescue!=null || Village?.Casting==true,Dead:Dead,Map:Spec.Map,Zone:local!=null?ServiceZone:Journey?.Plan.Zone??Tour?.Zone??Spec.Zone,Vitals:life,Journal:book,Sources:sources,
-            Motion:movement,Completed:paid.Order().ToArray(),Bag:bag,Target:target,Last:receipt,Camp:town,Work:work,Resources:sites,Local:local));
+            Motion:movement,Completed:paid.Order().ToArray(),Bag:bag,Target:target,Last:receipt,Camp:town,Work:work,Resources:sites,Local:local)
+            {Travel=LinkedMelee?new(true,true,false,false,false,0,0,0,0,0):null});
     }
 
     private void Credit(int entry,bool item,bool node=false)
@@ -239,7 +256,18 @@ internal sealed partial class TrialWorld
             Kills++;
             ScheduleRespawn(u.State.Id);
         }
-        if(!u.State.Attacker) u.NextHit=now+u.Swing;
+        if(!u.State.Attacker)
+        {
+            u.NextHit=now+u.Swing;
+            if(LinkedMelee)
+                foreach(var ally in enemies.Where(e=>e!=u && e.State is {Dead:false,Hostile:true,Attacker:false}))
+                    if(Assistance.Radius(u.State,ally.State) is >0 and var radius &&
+                        u.State.Pos.Distance(ally.State.Pos)<=radius)
+                    {
+                        ally.NextHit=now+ally.Swing;
+                        ally.State=ally.State with {Attacker=true};
+                    }
+        }
         if(damage>0) u.RootUntil=0;
         u.State=u.State with {Health=left,Dead=left==0,Attacker=left>0,OwnLoot=left==0};
     }
@@ -257,7 +285,10 @@ internal sealed partial class TrialWorld
             case 467: thorns=true;break;
             case 774: recovery.Apply(spell.Rank,now);break;
             case 5185: hp=Math.Min(Spec.Hp,hp+CampaignStats.Heal(Spec.Level,spell.Rank,healing));break;
-            case 339 when u!=null: u.RootUntil=now+7;break;
+            case 339 when u?.State is {Attacker:true,Dead:false,RootImmune:false} && !RootResisted:
+                u.RootUntil=now+RootSeconds;
+                Roots++;
+                break;
             case 8921 when u!=null: Strike(u,Spec.Hit);u.State=u.State with {Dotted=true};break;
             case 5176 when u!=null: Strike(u,Journey==null?Spec.Hit+random.Next(-2,3):CampaignStats.Hit(Spec.Level,spell.Rank,random));break;
         }
@@ -382,6 +413,7 @@ internal sealed partial class TrialWorld
                 unit.NextHit=now+unit.Swing;
                 hp-=Journey==null?Spec.Damage+Math.Max(0,mob.Level-Spec.Level):CampaignStats.Damage(mob.Entry,mob.Level);
                 HitsTaken++;
+                HitsBy[mob.Id]=HitsBy.GetValueOrDefault(mob.Id)+1;
                 if(thorns) Strike(unit,3);
             }
         }

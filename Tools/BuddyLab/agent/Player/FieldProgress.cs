@@ -5,6 +5,7 @@ internal sealed class FieldProgress
     private double started,last,walked;
     private Point anchor,previous;
     private int? state;
+    private int measuredQuest;
     private string? key;
     private int changes;
     private float? remaining;
@@ -45,6 +46,11 @@ internal sealed class FieldProgress
             hash.Add(p.Creatures.FirstOrDefault());hash.Add(p.Objects.FirstOrDefault());
         }
         return hash.ToHashCode();
+    }
+    internal void PauseSearch(Snapshot s)
+    {
+        if(state!=null) started+=Math.Max(0,s.Time-last);
+        last=s.Time;previous=s.Pos;
     }
     private void Start(Snapshot s)
     {
@@ -104,7 +110,8 @@ internal sealed class FieldProgress
         if(s.Combat || s.Dead || s.Blocked || s.Casting || s.Ui.Pane!=Pane.None ||
             s.Bag is {Eating:true} or {Drinking:true} || s.Units.Any(u=>u.Attacker && !u.Dead))
         {
-            Start(s);
+            if(s.Dead || s.Blocked) { state=null;Start(s); }
+            else PauseSearch(s);
             passes.Clear();
             return null;
         }
@@ -112,7 +119,7 @@ internal sealed class FieldProgress
         // hearth. Split the leg before replacing the last known position.
         if(state!=null && DisconnectedLeg(last,previous,s))
         {
-            Start(s);
+            if(s.Time<last) Start(s); else PauseSearch(s);
             passes.Clear();
         }
         if(Paused(s))
@@ -132,7 +139,9 @@ internal sealed class FieldProgress
         // Changing the primary while working the same journal is not
         // progress. A delivery keeps its own destination-specific window.
         bool shared=ComparePasses && RequireObjective && goal.Job!=Job.HandIn;
-        int now=State(s,shared?0:Primary);
+        if(!shared || measuredQuest==0 || s.Status(measuredQuest)!=Stage.Active)
+            measuredQuest=Primary;
+        int now=State(s,measuredQuest);
         if(state!=now)
         {
             state=now;

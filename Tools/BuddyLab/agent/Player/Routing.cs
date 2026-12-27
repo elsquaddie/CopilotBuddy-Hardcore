@@ -235,6 +235,16 @@ internal sealed class Corridor(Course course,Terrain surface)
     private float progress;
     public float Remaining=>arc[^1]-progress;
     internal Point[] Ahead=>path.Skip(leg).ToArray();
+    internal bool LootCorridor(Snapshot s)
+    {
+        Point at=s.Pos;
+        foreach(var end in path.AsSpan(leg))
+        {
+            if(!LootRoute.BothWays(s with {Pos=at},end)) return false;
+            at=end;
+        }
+        return true;
+    }
     private Point? lastPosition;
     private double best=double.MaxValue;
     private double advancedAt,observedAt;
@@ -606,6 +616,12 @@ internal sealed class Travel(bool offline)
             space.Start(map);
         }
         var current=active.Goal;
+        if(current.Job==Job.Loot && !active.LootCorridor(s))
+        {
+            // A patrol crossing the actual mesh route can miss the direct chord.
+            Defer(current.Key,s.Time+1);
+            return Waiting(s,"патруль на пути к добыче · перепроверка через секунду");
+        }
         var (step,issue)=space.Follow(s,active);
         if(step.HasValue && current.Job==Job.Hunt && s.Work!=null &&
             s.Units.FirstOrDefault(u=>u.Id==current.Id && u.Hostile && !u.Dead) is { } target)

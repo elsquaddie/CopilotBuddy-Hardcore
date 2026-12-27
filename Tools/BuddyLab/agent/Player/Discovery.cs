@@ -216,7 +216,7 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
     {
         if(s.Bag is not {CanHearth:true} bag || hearthOrigin!=null || s.Time<nextHome ||
             !s.Calm || s.Casting || bag.BindPrompt ||
-            s.Ui.Pane!=Pane.None || s.Units.Any(u=>u.Dead && u.OwnLoot)) return null;
+            s.Ui.Pane!=Pane.None || s.LocalLoot) return null;
         var inn=homeDue && home is { } h && h.name==bag.Bind ? h.inn : (Point?)null;
         Point? target=inn ?? RewardHome(s,offer,bag.Bind,travel.Focus);
         if(target==null || hearthAttempts>=3) return null;

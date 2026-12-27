@@ -9,7 +9,7 @@ internal static partial class WorldCompiler
     private static readonly string[] Tables=["creature_classlevelstats","creature_template","creature","gameobject","gameobject_template",
         "creature_questitem","gameobject_questitem","quest_template","quest_template_addon","creature_loot_template","gameobject_loot_template",
         "item_template","npc_vendor","factiontemplate_dbc","game_event_creature","game_event_gameobject","pool_creature","pool_gameobject",
-        "creature_formations","smart_scripts"];
+        "creature_formations","smart_scripts","creature_template_spell","creature_template_addon"];
     private static string Source(string name)=>Path.Combine(Db,name+".sql");
 
     private sealed record Row(Dictionary<string,int> Columns,string[] Fields)
@@ -196,9 +196,11 @@ internal static partial class WorldCompiler
         string stamp=Path.Combine(AreaIndex.Folder,"sources.txt");
         if(File.Exists(stamp) && File.ReadAllText(stamp)==signature && File.Exists(AreaIndex.Objectives) && File.Exists(TrialFile)
             && File.Exists(Path.Combine(AreaIndex.Folder,Assistance.FileName))
+            && File.Exists(Path.Combine(AreaIndex.Folder,Assistance.MeleeFile))
             && File.Exists(Path.Combine(AreaIndex.Folder,"normal-bags.json")))
         {Console.WriteLine("World index is current.");return;}
         BuildAssistance();
+        BuildCombatIndex();
         Dictionary<int,HashSet<int>> drops=[],credit=[],loot=[],chests=[];
         var species=SpeciesIndex(loot,credit);
         Write(Path.Combine(AreaIndex.Folder,"factions.json"),species.ToDictionary(pair=>pair.Key,pair=>pair.Value.Enemies));

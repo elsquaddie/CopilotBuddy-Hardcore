@@ -32,7 +32,7 @@ internal static class HomeChoice
     private static string? Pending(Snapshot s,bool? localWork)
     {
         if(!s.Calm) return "threat";
-        if(s.Ui.Pane==Pane.Loot || s.Units.Any(u=>u.Dead && u.OwnLoot)) return "own_loot";
+        if(s.Ui.Pane==Pane.Loot || s.LocalLoot) return "own_loot";
         if(s.Moving || s.Casting || s.Ui.Pane!=Pane.None ||
             s.Bag is {BindPrompt:true} or {Drinking:true} or {Eating:true}) return "busy";
         return localWork switch { null=>"local_unchecked", true=>"local_work", false=>null };

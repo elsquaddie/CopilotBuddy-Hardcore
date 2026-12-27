@@ -18,6 +18,8 @@ internal sealed class Observation
     internal int Clock {get;private set;}
     internal bool FullScan {get;private set;}
     private int meat,feathers,belts,heads,slots;
+    private int? bagUnits;
+    private int[]? openStacks;
     private bool history,blocked,stompReady;
     private bool subscribed;
     private volatile bool historyConfirmed;
@@ -192,6 +194,22 @@ internal sealed class Observation
         local stomp=ss and sd and se==1 and (ss==0 or ss+sd<=GetTime())
         local water=#waterCount#
         local drops={}
+        local units,partial=0,{}
+        for bag=0,4 do
+            local full=GetContainerNumFreeSlots(bag)==0
+            for slot=1,GetContainerNumSlots(bag) do
+                local link=GetContainerItemLink(bag,slot)
+                if link then
+                    local _,count=GetContainerItemInfo(bag,slot)
+                    local id=string.match(link,'item:(%d+)')
+                    units=units+(count or 0)
+                    if id and count and full then
+                        local maximum=select(8,GetItemInfo(link))
+                        if maximum and maximum>count then table.insert(partial,id) end
+                    end
+                end
+            end
+        end
         if pane==1 and GetLootSlotLink then
             for i=1,GetNumLootItems() do
                 local id=string.match(GetLootSlotLink(i) or '','item:(%d+)')
@@ -202,7 +220,7 @@ internal sealed class Observation
             #medicine#
         end
         local medOk,med=pcall(medical)
-        table.insert(fields,table.concat({GetBindLocation() or '',GetSubZoneText() or '',bindPrompt and 1 or 0,stomp and 1 or 0,water,UnitFactionGroup('player')=='Alliance' and 3 or 5,spellClocks(),IsOutdoors() and 1 or 0,table.concat(drops,','),medOk and med or ''},'~'))
+        table.insert(fields,table.concat({GetBindLocation() or '',GetSubZoneText() or '',bindPrompt and 1 or 0,stomp and 1 or 0,water,UnitFactionGroup('player')=='Alliance' and 3 or 5,spellClocks(),IsOutdoors() and 1 or 0,table.concat(drops,','),medOk and med or '',units,table.concat(partial,',')},'~'))
         local drinking,eating=0,0
         for i=1,40 do
             local name,_,_,_,_,_,_,_,_,_,id=UnitBuff("player",i)
@@ -320,6 +338,8 @@ internal sealed class Observation
         PulseClock(fields[0]);
         var bind=fields[10].Split('~');
         Medicine.Read(bind.ElementAtOrDefault(9));
+        bagUnits=int.TryParse(bind.ElementAtOrDefault(10),out int units)?units:null;
+        openStacks=bind.ElementAtOrDefault(11)?.Split(',').Select(Number).Where(id=>id>0).Distinct().ToArray();
         bool prompt=bind.ElementAtOrDefault(2)=="1";
         stompReady=bind.ElementAtOrDefault(3)=="1";
         ReadCooldowns(bind.ElementAtOrDefault(6),time);
@@ -542,14 +562,15 @@ internal sealed class Observation
             int entry=(int)u.Entry;
             bool threat=Attacking(u,me),important=work.Any(t=>t.Creatures.Contains(entry));
             bool mine=u.Dead && u.CanLoot && u.KilledByMe;
+            bool exhausted=u.Dead && !u.CanLoot && u.Distance<7 && u.KilledByMe;
             bool recipient=Pilot.ItemUses.Any(t=>t.Target==entry && work.Any(w=>w.Quest==t.Quest && w.Current>=w.Need));
-            if(!threat && !mine && (u.Dead || u.IsQuestGiver && !recipient)) continue;
+            if(!threat && !mine && !exhausted && (u.Dead || u.IsQuestGiver && !recipient)) continue;
             bool hostile=!u.Dead && Hostile(u,now);
             bool experience=!recipient && !threat && !combat && !u.Dead && u.Distance<(me.Level>=Snapshot.SoloHuntStart?40:32) &&
                 u.Level<=Snapshot.ExperienceCeiling(me.Level) && u.Level>Snapshot.GrayLevel(me.Level) && !u.Elite &&
                 (u.IsBeast || u.IsHumanoid || me.Level>=Snapshot.SoloHuntStart && !u.IsCritter && !u.IsTotem && !u.IsNonCombatPet) &&
                 !u.IsFriendly && !u.IsGuard && !u.IsVendor && !u.IsTrainer && u.Attackable;
-            if(!threat && !important && !mine && !hostile && !experience && !recipient && !(u.Distance<10 && u.Attackable && !u.IsFriendly)) continue;
+            if(!threat && !important && !mine && !exhausted && !hostile && !experience && !recipient && !(u.Distance<10 && u.Attackable && !u.IsFriendly)) continue;
             // A live quest source can be guarded by a creature absent from the kill list.
             // Only query spell sight for relevant actors inside casting distance.
             if(!combat && hostile && !important && CheckGuards && (sources.Length>0 || resources.Length>0))
@@ -562,18 +583,22 @@ internal sealed class Observation
                         ? Passage.Covers(pos,aggro,node.Pos) || Passage.Screens(pos,aggro,At(me.Location),node.Pos)
                         : Passage.Covers(pos,aggro,node.Pos) && work.Any(w=>w.Current<w.Need && w.Objects.Contains(node.Entry)));
             }
+            bool blocker=hostile && !combat && !recipient && !u.Elite && u.Distance<32 &&
+                u.Attackable && !u.IsFriendly && !u.IsGuard && !u.IsVendor && !u.IsTrainer && !u.IsCritter;
             bool visible=false;
-            if((threat || !combat && (important || recipient || experience)) && !u.Dead && u.Distance<32)
+            if((threat || !combat && (important || recipient || experience || blocker)) && !u.Dead && u.Distance<32)
             {
                 if(!sight.TryGetValue(u.Guid,out var old) || old.until<=now)
                     sight[u.Guid]=old=(now+.22,u.InLineOfSpellSight);
                 visible=old.sight;
             }
+            bool meleeProfile=Assistance.KnownMelee(entry);
+            bool checkAuras=threat || meleeProfile && visible && !combat && !u.Dead && !u.TaggedByOther;
             yield return new(u.Guid,entry,At(u.Location),u.Level,threat,hostile,
-                !recipient && (important || experience) && !u.Dead && !u.Combat && u.Attackable && !u.TaggedByOther,visible,
+                !recipient && (important || experience || blocker) && !u.Dead && !u.Combat && u.Attackable && !u.TaggedByOther,visible,
                 u.WithinInteractRange,u.Dead,mine,
-                (int)u.HealthPercent,threat && Aura(u,8921),threat && Aura(u,339),hostile?u.MyAggroRange:0,u.IsWithinMeleeRange,
-                u.CurrentHealth,u.Elite,u.Stunned,experience,u.IsBeast);
+                (int)u.HealthPercent,checkAuras && Aura(u,8921),checkAuras && Aura(u,339),hostile?u.MyAggroRange:0,u.IsWithinMeleeRange,
+                u.CurrentHealth,u.Elite,u.Stunned,experience,u.IsBeast,KnownMelee:meleeProfile){Blocker=blocker,Exhausted=exhausted};
         }
     }
     public Snapshot Read(LocalPlayer me,long seq,double time,bool resync=false,bool quick=false)
@@ -627,6 +652,6 @@ internal sealed class Observation
             Sources:sources,Journal:journal,Completed:rewards.ToArray(),Radar:radar,Bag:supplies,Target:me.CurrentTargetGuid,Camp:camp,Work:work,Resources:resources,GroupMask:groupMask,Form:(int)me.Shapeshift,
             Local:local,Travel:Pilot.LocalMap((int)me.MapId)?Transport.Read(me):null)
             {Fishing=combat || me.IsMoving?null:Fishing(me),Medicine=CheckKitchen?Medicine.Stock:null,
-                Xp=me.CurrentXP,NextXp=me.XPToNextLevel,HealthPoints=me.CurrentHealth,AutoAttacking=me.IsAutoAttacking});
+                BagUnits=bagUnits,OpenStacks=slots==0?openStacks:null,Xp=me.CurrentXP,NextXp=me.XPToNextLevel,HealthPoints=me.CurrentHealth,AutoAttacking=me.IsAutoAttacking});
     }
 }

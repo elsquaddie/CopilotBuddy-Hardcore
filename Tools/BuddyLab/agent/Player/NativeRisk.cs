@@ -108,7 +108,9 @@ internal sealed record NativeRisk(double Risk,double Win,double ContextRisk,doub
         if(s.Level is <6 or >30 || s.Vitals is not {MaxHealth:>0,Max:>0} v ||
             ground==null || s.Blocked || s.Dead || target.Dead) return null;
         Actor[] allies=s.Units.Where(u=>!u.Dead && u.Attacker).ToArray();
-        Actor[] enemies=allies.Length==0?[target]:allies;
+        // Possible helpers influence the opening projection but are not
+        // attackers yet. They do not authorize control or defensive casts.
+        Actor[] enemies=allies.Length==0?[target,..s.Helpers(target).Take(3)]:allies;
         if(enemies.Length>3 || enemies.Any(u=>u.Health<=0 || u.Hp<=0 || u.Level<=0)) return null;
         var heal=v.Skills.FirstOrDefault(a=>a.Base==774);
         bool free=!s.Casting && !v.Stunned && !v.Silenced && !v.Gcd;
@@ -126,7 +128,8 @@ internal sealed record NativeRisk(double Risk,double Win,double ContextRisk,doub
             free && !v.Hot && heal is {Ready:true} && heal.Cost<=v.Mana?1:0,
             heal==null?0:Math.Min(20,v.Mana/(double)Math.Max(1,heal.Cost)),
             free && v.Skills.Any(a=>a.Base==339 && a.Ready && v.Mana>=a.Cost &&
-                allies.Any(u=>u.Sight && !u.Rooted && !u.Dotted && a.InRange(u.Pos.Distance(s.Pos))))?1:0,
+                allies.Any(u=>!u.Ranged && !u.RootImmune && u.Sight && !u.Rooted && !u.Dotted &&
+                    a.InRange(u.Pos.Distance(s.Pos))))?1:0,
             s.CanStomp?1:0,0,0,enemies.Count(u=>u.Rooted),v.Hot?1:0,0,0,exits.open,exits.clear,exits.gain,
             s.Units.Count(u=>u.Hostile && !u.Dead && u.Pos.Flat(s.Pos)<55 && !enemies.Contains(u)),
             enemies.Min(u=>u.Hp)/100d,0,0,0,0];

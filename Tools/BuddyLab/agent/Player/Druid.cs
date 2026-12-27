@@ -75,8 +75,10 @@ internal sealed class Druid
     public Actor? Threat(Snapshot s)
     {
         exit.Observe(s);
+        var pair=forecast?.Plan;
         var target=s.Units.Where(a=>a.Attacker && !a.Dead).OrderBy(u=>u.Stunned)
             .ThenBy(u=>u.Rooted)
+            .ThenByDescending(u=>u.Id==pair?.Focus && s.Time-opened<=forecast!.Seconds+2 && u.Sight)
             .ThenByDescending(u=>u.Hp<=15 && (u.Melee || u.Sight))
             .ThenByDescending(u=>u.Melee || u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange+.5f)
             .ThenByDescending(u=>s.RecentEnemyHit && s.HitBy==u.Id)
@@ -126,18 +128,51 @@ internal sealed class Druid
 
     // Use the learned costs even while a spell is temporarily unavailable.
     // Keep two direct heals and a mobile heal when several enemies can hit.
-    private static int GroupReserve(Vital life)
+    internal static int GroupReserve(Vital life)
     {
         int Cost(int family)=>life.Skills.FirstOrDefault(k=>k.Base==family)?.Cost??0;
-        return 2*Cost(5185)+Cost(774);
+        return 2*Cost(5185)+(life.Hot?0:Cost(774));
     }
 
     // Compare two clocks over several hits. One crit or an almost finished
     // opponent is insufficient evidence to abandon an otherwise winnable fight.
     internal static bool Surrounded(Snapshot s)=>s.Work!=null && s.Units.Count(u=>u.Attacker && !u.Dead)>3;
+
+    // A prepared exit is a prediction. If a patrol enters the corridor,
+    // switch to Disengage, whose navigation tests alternative legs against
+    // the latest attackers. After a kill use the normal single-enemy policy.
+    internal bool BrokenPlan(Snapshot s)
+    {
+        if(forecast is not {Plan:{} p,Exit:{} path} || !exposed) return false;
+        var focus=s.Units.FirstOrDefault(u=>u.Id==p.Focus && !u.Dead && u.Attacker);
+        var other=s.Units.FirstOrDefault(u=>u.Id==p.Other && !u.Dead && u.Attacker);
+        if(focus==null && other==null) return false;
+        if(focus==null || other==null || s.LinkRecovering || s.Map!=p.Map ||
+            s.Units.Any(u=>u.Attacker && !u.Dead && u.Id!=p.Other && u.Id!=p.Focus) ||
+            !focus.KnownMelee || !other.KnownMelee || focus.Ranged || other.Ranged ||
+            s.Vitals is not {} v || v.Mana<GroupReserve(v)) return true;
+        if(p.RootRank!=0 && !other.Rooted)
+        {
+            var root=v.Skills.FirstOrDefault(k=>k.Rank==p.RootRank && k.Base==339);
+            if(root==null || other.RootImmune || s.Travel?.Outdoors!=true) return true;
+            if(rootAt>=opened && s.Time-rootAt>root.CastMs*.001+.35 &&
+                (focus.Health>CampaignStats.MinimumHit(s.Level,p.WrathRank) || s.Hp<75 ||
+                 Ready(s,5176,GroupReserve(v))==null)) return true;
+            if(rootAt<opened && !v.Gcd && !s.Casting && !s.Moving &&
+                (!EncounterPlan.Controllable(s,other,root) || root.Cost+GroupReserve(v)>v.Mana)) return true;
+        }
+        var frame=s;
+        foreach(var step in path)
+        {
+            if(Passage.Unsafe(frame,step,escaping:true)) return true;
+            frame=frame with {Pos=step};
+        }
+        return false;
+    }
+
     private bool Outmatched(Snapshot s,Actor enemy)
     {
-        if(Surrounded(s)) return true;
+        if(Surrounded(s) || BrokenPlan(s)) return true;
         if(s.Vitals==null || s.Journal==null || enemy.Stunned && !exposed) return false;
         if(exposed)
         {
@@ -229,12 +264,21 @@ internal sealed class Druid
             focus.Hp<=15 || focus.Rooted || Response.Imminent) return null;
         var other=s.Units.FirstOrDefault(u=>u.Id!=focus.Id && ActiveThreat(u));
         if(other==null || other.Elite || other.Level>s.Level+1) return null;
+        if(forecast?.Plan is {} pair && s.Time-opened<=forecast.Seconds+2)
+        {
+            if(focus.Id!=pair.Focus || other.Id!=pair.Other || pair.RootRank==0) return null;
+            if(!other.Rooted && rootAt>=opened)
+            {
+                if(s.Time-rootAt<1.85) return new(Op.Wait,"проверяю корни на втором противнике");
+                return null;
+            }
+        }
         if(other.Rooted)
         {
             if(other.Pos.Flat(s.Pos)>=9)
             {
                 if(s.Moving) return new(Op.Halt,"дистанция для боя с первым противником");
-                if(!v.Gcd && v.Hot && s.Hp>=68 && !UnderPressure(s,focus) &&
+                if(!v.Gcd && (v.Hot || forecast?.Plan!=null) && s.Hp>=68 && !UnderPressure(s,focus) &&
                     AfterHeal(s,Ready(s,5185))>=52 && Ready(s,5176,GroupReserve(v))!=null)
                 {
                     var strike=Fight(s,focus,true);
@@ -617,7 +661,8 @@ internal sealed class Druid
             }
         }
         var distance=unit.Pos.Distance(s.Pos);
-        if(unit.Sight && defend && (moonTarget!=unit.Id || s.Time-moonAt>=9) && !unit.Dotted && unit.Hp>=65 && s.Mana>45 && (decline<.5 || unit.Hp/decline>6) &&
+        if(unit.Sight && defend && forecast?.Plan==null && (moonTarget!=unit.Id || s.Time-moonAt>=9) &&
+            !unit.Dotted && unit.Hp>=65 && s.Mana>45 && (decline<.5 || unit.Hp/decline>6) &&
             Ready(s,8921,reserve) is { } moon && moon.InRange(distance,!defend))
             return new(Op.Cast,"лунный огонь",quest,unit.Id,Spell:moon.Rank);
         if(unit.Sight && Ready(s,5176,reserve) is { } wrath && wrath.InRange(distance,!defend && !guard))

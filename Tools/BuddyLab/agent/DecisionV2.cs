@@ -88,7 +88,7 @@ internal static class DecisionV2
         {
             schema_version=Schema,source="bridge",run,hero_id=hero,seq=s.Seq,snapshot_id=Id(s.Seq),@event="decision",
             decision_id=id,command_id=id,ms=r.At*1000,snapshot_ms=s.Time*1000,
-            age_ms=double.IsFinite(ageMs)?(double?)ageMs:null,action=a.Op.ToString(),reason=a.Reason,
+            age_ms=double.IsFinite(ageMs)?(double?)ageMs:null,action=a.Op.ToString(),reason=a.Reason,episode=a.Episode,
             combat=s.Combat,hp_pct=s.Hp,mana_pct=s.Mana,damage_events=s.CombatTotals?.DamageEvents,
             damage_total=s.CombatTotals?.Damage,self_healing=s.CombatTotals?.SelfHealing,
             direct_source_id=s.RecentEnemyHit?s.HitBy.ToString(CultureInfo.InvariantCulture):null,hit_ms=s.RecentEnemyHit?s.MobHitAt*1000:(double?)null,
@@ -181,15 +181,35 @@ internal sealed class ExecutionLane : IDisposable
         if((a.HuntApproach || a.Op==Op.Walk && a.GuardedSource!=0) &&
             (a.Op!=Op.Walk || !FieldSafety.Allowed(f,a))) return false;
         if(a.Op==Op.CloseRange && (!FieldSafety.Allowed(s,a) || !FieldSafety.Allowed(f,a))) return false;
-        if(a.Op==Op.Cast && a.Forecast!=null && (s.CarefulHunt || f.CarefulHunt) &&
-            (!f.CarefulHunt || s.Level!=f.Level ||
-             s.Units.FirstOrDefault(u=>u.Id==a.Id)?.Level!=f.Units.FirstOrDefault(u=>u.Id==a.Id)?.Level ||
-             !FieldSafety.Opening(f,a))) return false;
+        if(LootEvidence.Owned(s,a) && (!LootEvidence.Owned(f,a) || f.LinkRecovering ||
+            !f.Units.Any(u=>u.Id==a.Id && u.Reach && u.Pos.Distance(f.Pos)<=3.75f) ||
+            !FieldSafety.Allowed(f,a))) return false;
+        if(a.Op==Op.Cast && a.Forecast!=null)
+        {
+            // Never convert an obsolete opener into a defensive cast. An
+            // attacker can be visible one pulse before the Combat flag.
+            var before=s.Units.FirstOrDefault(u=>u.Id==a.Id);
+            var mob=f.Units.FirstOrDefault(u=>u.Id==a.Id);
+            if(before==null || mob==null || before.Entry!=mob.Entry || before.Level!=mob.Level ||
+                s.Level!=f.Level || s.CarefulHunt!=f.CarefulHunt || f.Hp<s.Hp ||
+                f.HealthPoints<s.HealthPoints || f.Moving || f.Combat || f.Units.Any(u=>u.Attacker && !u.Dead) ||
+                !FieldSafety.Opening(s,a) || !FieldSafety.Opening(f,a) ||
+                f.Vitals?.Skills.Any(k=>k.Rank==a.Spell && k.Base is 5176 or 8921 &&
+                    k.InRange(f.Pos.Distance(mob.Pos),a.GuardedSource==0))!=true) return false;
+        }
         if(a.TrailOrigin!=null && (s.HitBy!=f.HitBy || !FieldSafety.Allowed(f,a))) return false;
         if(a.TelemetryDefense && (!FieldSafety.DefenseAllowed(s,a) || !FieldSafety.DefenseAllowed(f,a))) return false;
         if(a.Op is Op.Cast or Op.Focus or Op.Melee && !f.Units.Any(u=>u.Id==a.Id && !u.Dead)) return false;
         if(a.Op is not (Op.Heal or Op.Cast or Op.Stomp)) return true;
         var skill=f.Vitals?.Skills.FirstOrDefault(k=>k.Rank==a.Spell);
+        // An already active fight may acquire another attacker without a
+        // Combat transition. Reconsider damage spells before a new rescue
+        // window is lost. Keep heals, control and withdrawal independent.
+        if(a is {Op:Op.Cast,Forecast:null} && skill?.Base is 5176 or 8921 &&
+            (s.Combat || s.Units.Any(u=>u.Attacker && !u.Dead)) &&
+            (f.Hp<s.Hp || f.HealthPoints<s.HealthPoints ||
+             f.Units.Any(u=>u.Attacker && !u.Dead && !s.Units.Any(old=>old.Id==u.Id && old.Attacker && !old.Dead))))
+            return false;
         if(a.Op==Op.Heal && skill?.Base==774 && !FieldSafety.SelfHeal(f,774)) return false;
         return skill!=null && skill.Ready && skill.Cost<=f.Vitals!.Mana &&
             s.Vitals?.Skills.Any(k=>k.Rank==a.Spell && k.Base==skill.Base)==true;

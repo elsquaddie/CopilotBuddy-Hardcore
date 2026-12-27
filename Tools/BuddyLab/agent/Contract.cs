@@ -155,7 +155,16 @@ internal sealed record Actor(ulong Id, int Entry, Point Pos, int Level=1,
     bool Rooted=false, float Aggro=0, bool Melee=false,
     int Health=0,bool Elite=false,bool Stunned=false,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Experience=false,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Beast=false);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Beast=false,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool KnownMelee=false,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Ranged=false,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool RootImmune=false)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Blocker {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Exhausted {get;init;}
+}
 internal sealed record FishingState(int Spell,ulong Bobber,bool Bite,int BagCount);
 internal sealed record ItemTask(int Quest,int Item,int Target,int Spell,int[] Sources,float Range);
 internal static class Pilot
@@ -324,12 +333,14 @@ internal static class Passage
         return Clearance(mob.Pos,s.Pos,source)<mob.Aggro+3;
     }
     internal static bool BlocksRoad(Snapshot s,Actor mob,Point end)=>
+        RoadCandidate(s,mob,end) && s.Neighbors(mob)==0;
+    internal static bool RoadCandidate(Snapshot s,Actor mob,Point end)=>
         s.CarefulHunt && !s.Returning && !s.Guarding && !s.Parking && !s.LinkRecovering &&
         !s.Combat && !s.Casting && !s.Blocked && s.Ui.Pane==Pane.None && s.Hp>=90 && s.Mana>=85 &&
         s.Slots>=0 && s.Bag is not ({Drinking:true} or {Eating:true}) &&
         s.Travel is not ({Active:true} or {Swimming:true}) &&
         Pilot.Inside(s.Map,end) && mob is {Hostile:true,Free:true,Dead:false,Elite:false,Attacker:false,Sight:true} &&
-        mob.Level>0 && mob.Level<=s.Level+1 && mob.Aggro>0 && s.Neighbors(mob)==0 &&
+        mob.Level>0 && mob.Level<=s.Level+1 && mob.Aggro>0 &&
         mob.Pos.Distance(s.Pos)<=s.OpeningRange+6 && mob.Pos.Flat(end)+5<s.Pos.Flat(end) &&
         Clearance(mob.Pos,s.Pos,end)<Buffer(mob);
     // A small change in the lookahead point is not a new turn. Keep the already
@@ -473,11 +484,12 @@ internal sealed record Snapshot(
     internal const int SoloHuntStart=5;
     internal static int ExperienceCeiling(int level)=>level>=SoloHuntStart?level+QuestLevelGap:level;
     public static int GrayLevel(int level)=>level<=5?0:level<=39?level-5-level/10:level<=59?level-1-level/5:level-9;
-    public bool ExperienceTarget(Actor u,bool approach=false)=>(u.Experience || CarefulHunt && Objective(u)) && u.Free && !u.Dead && !u.Elite && !u.Attacker &&
+    public bool ExperienceTarget(Actor u,bool approach=false)=>ExperienceCandidate(u,approach) && Neighbors(u)==0;
+    internal bool ExperienceCandidate(Actor u,bool approach=false)=>(u.Experience || CarefulHunt && Objective(u)) && u.Free && !u.Dead && !u.Elite && !u.Attacker &&
         u.Level>GrayLevel(Level) && u.Level<=ExperienceCeiling(Level) &&
         (approach && CarefulHunt ? u.Pos.Distance(Pos)<=OpeningRange+10 : u.Sight && u.Pos.Distance(Pos)<=OpeningRange) &&
         Work!=null && !Returning && !Guarding && !Combat && !Casting &&
-        Travel is not ({Swimming:true} or {Active:true}) && Hp>=90 && Mana>=85 && Neighbors(u)==0;
+        Travel is not ({Swimming:true} or {Active:true}) && Hp>=90 && Mana>=85;
     [JsonIgnore] public bool Calm=>!Combat && !Dead && !Blocked && !Units.Any(u=>!u.Dead &&
         (u.Attacker || u.Hostile && Math.Min(u.Pos.Flat(Pos),Ahead(u).Flat(Pos))<Math.Max(48,Passage.Buffer(u)+14)));
     [JsonIgnore] public bool CanStomp=>Vitals is {StompReady:true,Gcd:false,Stunned:false,Silenced:false} v &&
@@ -558,8 +570,16 @@ internal sealed record Snapshot(
         && Status(w.Quest)==Stage.Active)==true;
     // WithinInteractRange also reports corpses over five yards away.
     // Use the position of the specific corpse before attempting auto-loot.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int[]? OpenStacks {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int? BagUnits {get;init;}
+    [JsonIgnore] internal ulong[]? DeferredLoot {get;init;}
+    [JsonIgnore] public bool LocalLoot=>Units.Any(u=>u.Dead && u.OwnLoot && DeferredLoot?.Contains(u.Id)!=true && LootCapacity(u) &&
+        (CanLoot(u) || Pos.Distance(u.Pos)<40 && !Passage.Unsafe(this,u.Pos)));
     internal bool LootCapacity(Actor body)=>Slots>0 || Slots==0 && Objective(body) &&
-        (Camp?.Merge is {Fits:true} || FieldSafety.CheapestTrash(this)!=null);
+        (Camp?.Merge is {Fits:true} || FieldSafety.CheapestTrash(this)!=null ||
+         OpenStacks!=null && Work!.Any(w=>w.Current<w.Need && w.Creatures.Contains(body.Entry) && OpenStacks.Contains(w.Item)));
     internal bool CanLoot(Actor body)=>body is {Dead:true,OwnLoot:true,Reach:true} &&
         body.Pos.Distance(Pos)<=3.75f && LootCapacity(body);
     private bool Joining(Actor enemy,Actor u,bool objective)=>!u.Dead && u.Id!=enemy.Id &&
@@ -577,6 +597,11 @@ internal sealed record Snapshot(
     {
         bool objective=Objective(enemy);
         return Units.Count(u=>Joining(enemy,u,objective));
+    }
+    internal IEnumerable<Actor> Helpers(Actor enemy)
+    {
+        bool objective=Objective(enemy);
+        return Units.Where(u=>Joining(enemy,u,objective));
     }
     public bool CanPullGroup(Actor enemy)
     {
@@ -604,7 +629,7 @@ internal sealed record Snapshot(
     {
         if(!mob.Free || mob.Dead || mob.Level<=0 || TooStrong(mob,blockedSource)) return false;
         if(Work==null) return true;
-        if(CarefulHunt && !resourceGuard && Neighbors(mob)!=0) return false;
+        if(CarefulHunt && Neighbors(mob)!=0) return false;
         if(Hp<85 || Mana<75 || Slots<=1 && (road is not Point end || !Passage.BlocksRoad(this,mob,end)) ||
             mob.Health<=0 || Vitals is not
             {Stunned:false,Silenced:false,Rooted:false,MaxHealth:>0,Max:>0} v) return false;
@@ -675,10 +700,65 @@ internal static class WearRules
     };
 }
 
+internal readonly record struct PairBudget(int CastMs,int HitCost,int RootMs,int RootCost,
+    int HealCost,int HotCost,bool Hot,bool Thorns)
+{
+    internal static PairBudget Read(Vital v,Ability hit,Ability? root)=>new(hit.CastMs,hit.Cost,
+        root?.CastMs??0,root?.Cost??0,v.Skills.FirstOrDefault(k=>k.Base==5185)?.Cost??0,
+        v.Skills.FirstOrDefault(k=>k.Base==774)?.Cost??0,v.Hot,v.Thorns);
+}
+
+// A short lease on one checked composition. A motivation (quest, loot,
+// road...) is validated separately and can never increase the risk limit.
+internal sealed record EncounterPlan(int Map,double At,Point Start,ulong Focus,ulong Other,
+    int FocusEntry,int OtherEntry,int FocusHealth,int OtherHealth,int FocusLevel,int OtherLevel,
+    int Hp,int Mana,int RootRank,double FirstKill,int MinHp,int ManaLeft,int FailedControlHp,
+    int WrathRank,int Reserve,Point Separation,PairBudget Budget,float FocusGap,float OtherGap)
+{
+    internal static float Gap(Snapshot s,Actor u)=>Math.Min(u.Pos.Flat(s.Pos),s.Ahead(u).Flat(s.Pos));
+
+    internal static bool Candidate(Snapshot s,Actor u)=>u is
+        {Id:>0,Level:>0,Free:true,Dead:false,Elite:false,Sight:true,Attacker:false,Health:>0,
+         KnownMelee:true,Ranged:false} &&
+        u.Level<=s.Level+1 && u.Pos.Distance(s.Pos)<=s.OpeningRange &&
+        Gap(s,u)>=Math.Max(15,u.Aggro+2);
+
+    internal static bool Controllable(Snapshot s,Actor other,Ability root)=>s.Travel?.Outdoors==true &&
+        other is {KnownMelee:true,RootImmune:false,Ranged:false,Dotted:false,Rooted:false,Stunned:false,Sight:true} &&
+        root.Base==339 && root.Rank>0 && root.InRange(s.Pos.Distance(other.Pos)) &&
+        s.Vitals is {} v && DecisionV2.Unavailable(root,v,s)==null;
+
+    internal bool Allows(Snapshot s,Actor mob,ActionPlan a)
+    {
+        if(!s.CarefulHunt || s.Map!=Map || s.Time-At is not (>=0 and <=.8) ||
+            s.Pos.Distance(Start)>.75 || s.Slots<2 || s.Moving || s.Blocked || s.Casting ||
+            s.Combat || s.Dead || s.Parking || s.Guarding || s.Returning || s.LinkRecovering ||
+            s.Travel is {Active:true} or {Swimming:true} || s.Hp<Hp || s.Mana<85 ||
+            s.Vitals is not {Rooted:false} v || v.Mana<Mana || v.Mana<Reserve ||
+            MinHp<Forecast.SafetyReserve || FailedControlHp<Forecast.SafetyReserve || ManaLeft<Reserve ||
+            s.Units.Any(u=>u.Attacker && !u.Dead) || s.Ui.Pane!=Pane.None ||
+            a is not {Op:Op.Cast,Forecast:{Exit:{Length:3} path,Neighbors:1} f} ||
+            path[0]!=Separation || !f.Fits(s,mob) || a.Spell!=WrathRank || a.Id!=Focus ||
+            mob.Id!=Focus || mob.Entry!=FocusEntry || mob.Health>FocusHealth || mob.Level>FocusLevel ||
+            !Candidate(s,mob) || Gap(s,mob)<FocusGap ||
+            v.Skills.FirstOrDefault(k=>k.Base==5176 && k.Rank==WrathRank) is not {} hit ||
+            DecisionV2.Unavailable(hit,v,s)!=null || !hit.InRange(s.Pos.Distance(mob.Pos),true)) return false;
+        var root=RootRank==0?null:v.Skills.FirstOrDefault(k=>k.Base==339 && k.Rank==RootRank);
+        var other=s.Helpers(mob).FirstOrDefault();
+        return other!=null && other.Id==Other && other.Entry==OtherEntry && other.Health<=OtherHealth &&
+            other.Level<=OtherLevel && Candidate(s,other) && Gap(s,other)>=OtherGap &&
+            PairBudget.Read(v,hit,root)==Budget &&
+            !s.Helpers(other).Any(u=>u.Id!=Focus) &&
+            (RootRank==0 || root!=null && Controllable(s,other,root));
+    }
+}
+
 internal sealed record Forecast(double Seconds,int DamagePct,int Mana,int Reserve,double Risk,int Neighbors,
     int Similar,int Health,Point[]? Exit=null)
 {
     public const int SafetyReserve=35;
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public EncounterPlan? Plan {get;init;}
     public bool Excessive(int hp)=>DamagePct>hp-SafetyReserve || !double.IsFinite(Risk) || Risk>=.6;
     public bool Fits(Snapshot s,Actor u)=>s.Vitals is { } v && v.Mana>=Mana+Reserve && !Excessive(s.Hp) &&
         u.Health<=Health && s.Neighbors(u)<=Neighbors && !s.MissingBuff &&
@@ -689,6 +769,12 @@ internal sealed record ActionPlan(Op Op, string Reason, int Quest=0, ulong Id=0,
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ulong GuardedSource {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ulong LootGuard {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? Episode {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ulong[]? DeferredBodies {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool ExperiencePull {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -746,9 +832,15 @@ internal sealed record RecoveryDecision(long Seq,int Quest,string Option,string 
 internal sealed record QuestDecision(int Quest,Stage Phase,int Remaining,string Reason,QuestDelay[] Deferred,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] RecoveryDecision? Recovery=null);
 internal sealed record CaptureStatus(int Attempt,string State,string? Error);
+// Compiled into each side of the pipe. Never infer a remote identity on deserialization.
+internal sealed record FieldBuild(string Schema,Guid Module,int Pid)
+{
+    internal static readonly FieldBuild Here=new("R01.1",typeof(FieldBuild).Module.ModuleVersionId,Environment.ProcessId);
+}
 internal sealed record Answer(long Seq,ActionPlan Action,double ComputeMs,Vision? View=null,long Plans=0,
     QuestDecision? Agenda=null,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FieldAdvice? Advice=null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CaptureStatus? Capture=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CaptureStatus? Capture=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FieldBuild? PlayerBuild=null);
 internal sealed record FieldAdvice(int PaceSamples,int Tactics,int Encounters,string Choice,int Changes,int[] Withdrawn,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] NeuralTrace? Neural=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] StrategyTrace? OpenAI=null);

@@ -21,7 +21,7 @@ internal static class EconomyRules
     {
         if(a.Op!=Op.TakeLoot || a.Id==0 || s.Ui.Pane!=Pane.Loot || s.Ui.LootId!=a.Id) return false;
         if(s.Units.FirstOrDefault(u=>u.Id==a.Id) is { } body)
-            return body.Dead && body.Reach && body.OwnLoot && Safe(s,body.Pos);
+            return !s.Dead && !s.Combat && s.CanLoot(body) && !Passage.Unsafe(s,body.Pos);
         return s.Resources?.FirstOrDefault(r=>r.Id==a.Id) is {Reach:true} r && Safe(s,r.Pos) &&
             (r.Cache ? Caches.Value.Contains(r.Entry) && s.Work?.Any(w=>w.Objects.Contains(r.Entry))==false :
                 s.Work?.Any(w=>s.Wants(w.Quest,r.Entry,true))==true);
@@ -66,7 +66,7 @@ internal static class EconomyProof
         !after.Units.Any(u=>u.Id==action.Id && u.OwnLoot) &&
         after.Resources?.Any(r=>r.Id==action.Id)==false &&
         after.Slots>=0 && !(after.Camp?.Coins<before.Camp?.Coins) &&
-        (addedItem || after.Slots<before.Slots ||
+        (addedItem || LootEvidence.Owned(before,action) && LootEvidence.Read(before,after,action)=="loot_received" || after.Slots<before.Slots ||
             before.Bag?.Water>=0 && after.Bag?.Water>before.Bag.Water ||
             before.Camp?.Coins>=0 && after.Camp?.Coins>before.Camp.Coins);
 }

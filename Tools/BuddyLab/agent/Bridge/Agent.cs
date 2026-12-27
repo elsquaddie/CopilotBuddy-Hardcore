@@ -390,7 +390,7 @@ public sealed class Agent : BotBase
         nextReport=Now+(worker==null || quiet?1:f.Combat?.12:.45);
         var row=JsonSerializer.Serialize(new {utc=DateTimeOffset.UtcNow,session,pid,endpoint,heroId=characterKey,
             parked=f.Parking && parkedSince is double since && Now-since>=2.5 && FieldSafety.Parked(f),
-            mode,book=observation.Book,
+            mode,book=observation.Book,bridgeBuild=FieldBuild.Here,playerPid=worker?.Id,
             log=Path.GetFileName(trace),hostPid=Environment.ProcessId,hostStarted=HostStarted,hostPath=HostPath,
             lastReason,startedSeq=safety?.StartedSeq??0,cameraHold=safety?.AwaitingImage??false,frame=f,answer,ageMs=age,readMs,effect});
         if(record) File.AppendAllText(trace,row+Environment.NewLine);

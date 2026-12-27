@@ -8,6 +8,11 @@ Console.OutputEncoding=new UTF8Encoding(false);
 Console.InputEncoding=new UTF8Encoding(false);
 try
 {
+    if(args is ["--field-version"])
+    {
+        Console.WriteLine(JsonSerializer.Serialize(FieldBuild.Here));
+        return 0;
+    }
     if(args is ["field-review",var log])
     {
         Pilot.UseLocalIndex();
@@ -77,7 +82,7 @@ try
                     Stopwatch.GetElapsedTime(since).TotalMilliseconds,probe && FieldSafety.Fresh(sample)?sample:view,field.Plans,
                     decision,initializing?null:field.Advice,background?
                         new CaptureStatus(camera.Status?.Attempt??0,!FieldSafety.Background(frame)?"waiting-clock":
-                            probe?"telemetry":"minimized",camera.Status?.Error):camera.Status)));
+                            probe?"telemetry":"minimized",camera.Status?.Error):camera.Status,FieldBuild.Here)));
                 field.Publish(frame,decision,action);
                 initializing=false;
                 continue;
@@ -107,7 +112,7 @@ try
                 result=new(Op.Stop,"конец проверки движения");
             Console.WriteLine(JsonSerializer.Serialize(new Answer(frame.Seq,result,
                 Stopwatch.GetElapsedTime(start).TotalMilliseconds,view,director.Plans,
-                mode=="auto"?agenda.Describe(frame,result):null)));
+                mode=="auto"?agenda.Describe(frame,result):null,PlayerBuild:FieldBuild.Here)));
         }
         // EOF ends this executor. The optional offline reviewer has no camera,
         // game identity or launch permissions and never sends a field ticket.

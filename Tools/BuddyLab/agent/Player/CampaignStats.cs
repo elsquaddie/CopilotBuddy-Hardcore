@@ -46,6 +46,8 @@ internal static class CampaignStats
     }
 
     public static int Hit(int level,int rank,Random random)=>Roll(5176,level,rank,random);
+    internal static int MinimumHit(int level,int rank)=>spells.FirstOrDefault(k=>
+        k.Family==5176 && k.Id==rank && k.Level<=level) is {} spell?spell.BasePoints(level)+1:0;
     internal static int Heal(int level,int rank,Random random)=>Roll(5185,level,rank,random);
 
     // SpellEffectInfo::CalcValue truncates the per-level increment before
