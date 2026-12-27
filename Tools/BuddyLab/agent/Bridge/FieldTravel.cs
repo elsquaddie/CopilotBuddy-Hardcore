@@ -59,13 +59,14 @@ internal sealed class FieldTravel
             mount,bonus,cast,preferred?.Id??0,preferred?.PowerCost??0,swimming,catSpeed,active,Flights.Current(me));
     }
 
-    internal string Execute(ActionPlan action,Snapshot s,LocalPlayer me)
+    internal string Execute(ActionPlan action,Snapshot s,LocalPlayer me,System.Action authorize)
     {
         var live=Read(me);
         if(!TravelState.Allowed(s with {Travel=live},action) || me.OnTaxi || me.IsFlying || me.IsFalling)
             return "held";
         if(action.Op==Op.Dismount)
         {
+            authorize();
             if(live.Summoning) Lua.DoString("SpellStopCasting()");
             else if(live.Mounted) Lua.DoString("Dismount()");
             else if(live.Form) Lua.DoString("CancelShapeshiftForm()");
@@ -75,8 +76,12 @@ internal sealed class FieldTravel
         if(me.Combat || me.IsActuallyInCombat || me.IsCasting ||
             (action.Op==Op.Mount || action.Spell==783) && !me.IsOutdoors) return "held";
         if(action.Op==Op.TravelForm && Preferred(me.IsSwimming) is { } form && form.Id==action.Spell)
+        {
+            authorize();
             return SpellManager.Cast(form,me)?nameof(Op.TravelForm):"cast-rejected";
+        }
         if(action.Op!=Op.Mount || me.IsMoving) return "held";
+        authorize();
         int issued=Lua.GetReturnVal<int>($$"""
             if not IsMounted() and IsOutdoors() and not UnitAffectingCombat('player') then
                 for i=1,GetNumCompanions('MOUNT') do

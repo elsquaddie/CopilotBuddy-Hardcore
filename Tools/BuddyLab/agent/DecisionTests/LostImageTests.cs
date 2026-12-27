@@ -36,9 +36,10 @@ internal static class LostImageTests
         int calls=0;
         Receipt Dispatch(Snapshot fresh,bool stop=false)=>lane.Run(s,fresh,answer,25,gate.Drop,
             a=>{calls++;return a.Op.ToString().ToLowerInvariant();},cancelled:()=>stop);
-        Check(Dispatch(next,true).Effect=="stopped" && calls==0,"stop wins");
         Check(Dispatch(next with {Dead=true}).Effect=="stale" && calls==0,"death");
         Check(Dispatch(next).Issued && calls==1,"send once");
+        Check(Dispatch(next,true).Effect=="stopped" && calls==1,"stop wins");
+        Check(Dispatch(next).Effect=="stopped" && calls==1,"no restart");
         Check(gate.Reject(s,answer,.3,250)==null && gate.Drop,"late observation");
         return action;
     }

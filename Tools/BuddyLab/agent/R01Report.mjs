@@ -1,26 +1,31 @@
-// Read only. From BuddyLab: node agent/R01Report.mjs [--log field-YYYYMMDD-HHMMSS.jsonl] [--through SEQ]
-import {createReadStream,existsSync,readFileSync,readdirSync,statSync} from 'node:fs';
+// Read only. From BuddyLab: node agent/R01Report.mjs [--log field-YYYYMMDD-HHMMSS.jsonl] [--through SEQ] [--trace]
+import {existsSync,readFileSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
-import {createInterface} from 'node:readline';
-const {values:args}=parseArgs({options:{root:{type:'string'},log:{type:'string'},through:{type:'string'}}});
-const dir=join(args.root??process.env.BUDDYLAB_ROOT??'.','datasets','agent');
+import {pathToFileURL} from 'node:url';
+import {decisionIndex,inc,isField,parse,records,round,sample as bump} from './R01Input.mjs';
+import {initTrace,traceRow,finishTrace} from './R01Trace.mjs';
+import {initEvidence,readEvidence,finishEvidence,competing,confirm} from './R01Evidence.mjs';
 const AL='field-20261221-151614.jsonl',endAL=14536;
-const isField=name=>/^field-\d{8}-\d{6}\.jsonl$/.test(name);
-const files=args.log?[args.log]:readdirSync(dir).filter(isField).sort().reverse();
-const limit=Number(args.through??Number.MAX_SAFE_INTEGER);
-if(!isField(files[0])||!Number.isSafeInteger(limit)||limit<1)throw Error('Invalid --log or --through');
-const round=x=>Math.round(x*100)/100;
-const inc=(obj,key,n=1)=>obj[key]=(obj[key]??0)+n;
-const parse=line=>JSON.parse(line.replace(/"(Id|LootGuard|LootId|Target)":(\d+)/g,'"$1":"$2"'));
 const range=f=>({seq:f.Seq,level:f.Level,hp:f.Hp,time:round(f.Time)});
-const bump=(a,v)=>{if(a.length<10)a.push(v)};
-const workKey=w=>[w.Quest,w.Item,...w.Item?[]:[...w.Creatures,...w.Objects]].join('/');
+const sorted=ids=>[...(ids??[])].sort((a,b)=>a-b).join(',');
+const workKey=w=>[w.Quest,w.Item,w.Need,w.Item?'':sorted(w.Creatures),w.Item?'':sorted(w.Objects)].join('/');
+function workIndex(rows){
+  const map=new Map();
+  for(const w of rows??[]){
+    const k=workKey(w);
+    map.set(k,map.has(k)?null:w);
+  }
+  return map;
+}
+function validPart(w){
+  return !!w&&w.Quest>0&&w.Current>=0&&(w.Need==null||w.Current<=w.Need);
+}
 const own=u=>u?.Dead&&u.OwnLoot;
 const key=(f,id)=>f.Map+'/'+id;
 const close=(a,b)=>a.Map===b.Map&&a.Time>=b.Time&&a.Time-b.Time<1;
 const increase=(before,after)=>Number.isFinite(before)&&after>before;
-const interrupted=(s,f)=>!!s.prev&&!close(f,s.prev);
+const interrupted=(s,f)=>!!s.prev&&(f.Seq<=s.prev.Seq||!close(f,s.prev));
 const moved=f=>f.Moving||f.Casting||f.Combat||f.Bag?.Eating||f.Bag?.Drinking;
 const credit=d=>d.xp||d.credits;
 const observed=(f,id)=>f.Units.find(u=>u.Id===id);
@@ -31,36 +36,6 @@ const maxTime=(obj,from,to)=>{
   if(dt>obj.seconds)Object.assign(obj,{seconds:round(dt),from:from.Seq,to:to.Seq});
 };
 
-// Read a fixed byte range, tolerating only an unfinished trailing line of a growing log.
-async function* records(name,stats){
-  const path=join(dir,name),size=statSync(path).size;
-  if(size===0)return;
-  const input=createReadStream(path,{end:size-1});
-  const stream=createInterface({input,crlfDelay:Infinity});
-  try{
-    for await(const line of stream){
-      if(!line.endsWith('}')){
-        if(!input.readableEnded)throw Error('Incomplete internal row');
-        stats.partialTail=true;
-        break;
-      }
-      yield parse(line);
-    }
-  }finally{input.destroy()}
-}
-async function decisionIndex(run,limit){
-  if(!/^[a-f0-9]{32}$/i.test(run))throw Error('Invalid session');
-  const file='decisions-'+run+'.jsonl',stats={decisions:0,schemas:{},episodes:0};
-  const notes=new Map();
-  if(existsSync(join(dir,file)))for await(const row of records(file,stats)){
-    if(row.run!==run)throw Error('Mismatched decisions session');
-    if(row.seq>limit)break;
-    if(row.event!=='decision')continue;
-    stats.decisions++;inc(stats.schemas,row.schema_version);
-    if(row.episode){notes.set(row.seq,row);stats.episodes++}
-  }
-  return {stats,notes};
-}
 function experience(d,old,f){
   const level=f.Level-old.Level;
   const xp=f.Xp-old.Xp+(level===1?old.NextXp:0);
@@ -68,14 +43,19 @@ function experience(d,old,f){
   else d.invalid=true;
 }
 function gains(old,f){
-  const d={xp:0,work:[],credits:0};
+  const d={xp:0,work:[],credits:0,changes:[]};
   if(!old)return d;
   experience(d,old,f);
 
-  const before=new Map((old.Work??[]).map(w=>[workKey(w),w.Current]));
-  for(const w of f.Work??[]){
-    const add=w.Current-before.get(workKey(w));
-    if(add>0){d.work.push(w);d.credits+=add}
+  if(old.LinkRecovering||f.LinkRecovering||old.Time>f.Time)return d;
+  const before=workIndex(old.Work);
+  for(const [k,w] of workIndex(f.Work)){
+    const part=before.get(k);
+    if(!validPart(w)||!validPart(part)||w.Current===part.Current)continue;
+    const add=w.Current-part.Current;
+    if(add>0){d.work.push(part);d.credits+=add}
+    d.changes.push({quest:w.Quest,item:w.Item,before:part.Current,after:w.Current,delta:add,
+      quality:f.Time-old.Time>.75||old.Map!==f.Map?'gap':'observed'});
   }
   return d;
 }
@@ -85,7 +65,7 @@ function progress(s,row,d){
   if(credit(d))s.progress=f;
   maxTime(r.longestNoGain,s.progress,f);
   const gap=f.Time-(s.prev?.Time??f.Time);
-  if(gap>1)r.gaps++;
+  if(gap>=1)r.gaps++;
   if(moved(f)||gap>1||credit(d))s.idle=f;
   maxTime(r.longestStill,s.idle,f);
 }
@@ -127,45 +107,88 @@ function windowTick(s,f,enemies,d){
 function seeBodies(s,f){
   for(const u of f.Units){
     const k=key(f,u.Id);
-    if(!u.Dead){s.bodies.delete(k);continue}
+    if(!u.Dead){
+      s.bodies.delete(k);
+      if(u.Attacker)s.contact.set(k,f.Seq);
+      continue;
+    }
     if(!own(u))continue;
     if(!s.bodies.has(k)){
-      const b={life:s.history.length+1,entry:u.Entry,from:f.Seq,attempts:0};
-      s.bodies.set(k,b);s.history.push(b);
+      const b={life:s.history.length+1,entry:u.Entry,contact:s.contact.get(k),from:f.Seq,attempts:0};
+      s.bodies.set(k,b);s.history.push(b);s.contact.delete(k);
     }
     const b=s.bodies.get(k);b.last=f.Seq;
     b.far=Math.hypot(f.Pos.X-u.Pos.X,f.Pos.Y-u.Pos.Y)>40;
   }
 }
 function bagChanged(before,f){
-  return increase(before.BagUnits,f.BagUnits)||increase(before.Bag?.Water,f.Bag?.Water)||f.Slots>=0&&f.Slots<before.Slots;
+  if(!before.ItemCounts&&!f.ItemCounts)return increase(before.BagUnits,f.BagUnits)||increase(before.Bag?.Water,f.Bag?.Water);
+  if(!before.ItemCounts||!f.ItemCounts)return false;
+  const ids=before.Ui?.LootItems?.length?before.Ui.LootItems:Object.keys(f.ItemCounts);
+  return ids.some(id=>(f.ItemCounts[id]??0)>(before.ItemCounts[id]??0));
 }
 function gainProof(before,f,b){
-  if(f.Camp?.Coins>before.Camp?.Coins)return 'coins';
+  if(before.Camp?.Coins>=0&&f.Camp?.Coins>before.Camp.Coins)return 'coins';
   if(bagChanged(before,f))return 'bag';
-  if(gains(before,f).work.some(w=>w.Item>0&&w.Creatures.includes(b.entry)))return 'item-credit';
+  if(gains(before,f).work.some(w=>w.Item>0&&w.Creatures?.includes(b.entry)))return 'item-credit';
 }
 function invalidLoot(s,f,u,before){
-  return f.Time-before.Time>3||interrupted(s,f)||f.Dead||u&&!u.Dead;
+  return f.Time-before.Time>6||s.break||f.Dead||f.LinkRecovering||u&&!u.Dead;
+}
+function proofDelta(a,b){
+  return Number.isFinite(a)&&Number.isFinite(b)?b-a:undefined;
+}
+function closeLoot(s,f,b,before,t,proof,u){
+  b.gain=f.Seq;b.proof=proof;b.units=proofDelta(before.BagUnits,f.BagUnits);
+  b.coins=proofDelta(before.Camp?.Coins,f.Camp?.Coins);b.slots=proofDelta(before.Slots,f.Slots);
+  b.exhausted=!!u?.Exhausted;b.visible=!!u;
+  b.work=s.report.work.filter(w=>w.seq>before.Seq&&w.seq<=f.Seq&&w.item>0);
+  if(t){
+    confirm(t,f,proof);
+    t.late=!!(t.late||b.partial||f.Time-before.Time>3);t.progress=b.work;
+  }
+  s.pending=null;
+}
+function emptyLoot(s,f,u){
+  const {b,t,before}=s.pending;
+  const age=f.Time-before.Time;
+  if(b.partial||age<=3||age>3.75||f.Ui?.Pane!=='None')return;
+  if(!u?.Dead||u.OwnLoot||!u.Exhausted)return;
+  b.empty=f.Seq;b.exhausted=true;
+  if(t){t.state='empty';t.observed=f.Seq;t.quality='exhausted'}
+  s.pending=null;
 }
 function readResult(s,f){
   if(!s.pending)return;
-  const {b,id,before}=s.pending,u=observed(f,id);
-  if(invalidLoot(s,f,u,before)){s.pending=null;return}
-  if(f.Ui.Pane==='Loot'&&f.Ui.LootId!==id){s.pending=null;return}
+  const {b,id,before,t}=s.pending,u=observed(f,id);
+  if(invalidLoot(s,f,u,before)||u&&u.Entry!==b.entry){s.pending=null;return}
+  if(f.Ui?.Pane==='Loot'&&f.Ui.LootId!==id){s.pending=null;return}
+  if(f.Ui?.Pane==='Loot')b.opened??=f.Seq;
   const proof=gainProof(before,f,b);
-  if(!proof)return;
-  if(own(u)||f.Ui.Pane==='Loot'){b.partial=f.Seq;return}
-  b.gain=f.Seq;b.proof=proof;s.pending=null;
+  if(!proof){
+    if(f.Slots>=0&&f.Slots<before.Slots&&!own(u)&&f.Ui?.Pane!=='Loot'&&f.Time-before.Time<=3)b.slotSignal??=f.Seq;
+    emptyLoot(s,f,u);return;
+  }
+  if(own(u)||f.Ui?.Pane==='Loot'){
+    b.partial??=f.Seq;
+    if(t){t.state='partial';t.observed=b.partial;t.quality=proof}
+    return;
+  }
+  closeLoot(s,f,b,before,t,proof,u);
 }
-function attempt(s,{frame:f,answer,effect}){
+function attempt(s,{frame:f,answer,effect},t){
   const a=answer?.Action;
   if(!a||!['interact','loot'].includes(effect))return;
+  if(effect==='interact'&&(a.Op!=='Interact'||f.Ui?.Pane!=='None'))return;
+  if(effect==='loot'&&(a.Op!=='TakeLoot'||f.Ui?.Pane!=='Loot'||f.Ui.LootId!==a.Id))return;
+  if(t?.problem&&t.problem!=='missing_decision'||t?.sent===false)return;
   const b=s.bodies.get(key(f,a.Id));
   if(!b||!own(observed(f,a.Id)))return;
   b.attempts++;b.attempt??=f.Seq;
-  if(s.pending&&s.pending.id!==a.Id)s.ambiguous=f.Time+3;
-  s.pending=f.Time<s.ambiguous?null:{id:a.Id,b,before:f};
+  b.command??=String(answer.Seq);b.recorded??=t?.recorded;b.readback??=t?.observed;
+  if(t){t.state='unknown';delete t.observed}
+  if(s.pending&&s.pending.id!==a.Id)s.ambiguous=f.Time+6;
+  s.pending=f.Time<s.ambiguous?null:{id:a.Id,b,before:f,t};
 }
 function transition(s,f,text,parent){
   const [kind,body,state]=text.split(' '),e=s.report.episodes;
@@ -174,6 +197,7 @@ function transition(s,f,text,parent){
     const b=s.bodies.get(key(f,body.split('/')[2]));
     if(b){
       b.state=state;
+      if(state==='loot_received')b.episodeGain??=f.Seq;
       if(['corridor','deferred','recover','bags','verify-right'].includes(state))b.defer={state,seq:f.Seq};
     }
   }
@@ -192,7 +216,7 @@ function notes(s,{answer,frame:f,effect}){
 }
 function episodeText(s,answer,effect){
   const a=answer.Action,e=s.report.episodes,r=s.index.notes.get(answer.Seq);
-  const valid=r?.action===a.Op&&r.adapter===effect;
+  const valid=!s.current?.problem&&r?.action===a.Op&&r.adapter===effect;
   if(r&&(!valid||a.Episode&&r.episode!==a.Episode))e.mismatch++;
   return a.Episode||(valid?r.episode:null);
 }
@@ -245,7 +269,7 @@ function commands(s,row){
   if(effect==='stale')r.stale++;
   if(row.ageMs>250)r.ageAbove250++;
   if(overage(f,answer))r.lateReplies++;
-  if(['Claim','Gather','Sell','Cook','Equip','StockWater','BuyBag','Reel','MakeRoom','Learn','StockReagent','BuyRecipe','MergeWater','MakeBandage'].includes(answer?.Action.Op))s.pending=null;
+  if(competing.has(answer?.Action.Op)&&s.current?.accepted)s.pending=null;
 }
 function countHalts(s,f,effect){
   const r=s.report;
@@ -257,26 +281,30 @@ function countHalts(s,f,effect){
 }
 function sample(s,row){
   const {frame:f}=row,r=s.report;
+  s.break=interrupted(s,f);
+  s.current=traceRow(s,row);
   s.progress??=f;s.idle??=f;r.from??=range(f);r.to=range(f);r.rows++;
-  const d=gains(s.prev,f),enemies=f.Units.filter(u=>u.Attacker&&!u.Dead);
+  const d=gains(s.prev&&s.prev.Seq<f.Seq?s.prev:null,f),enemies=f.Units.filter(u=>u.Attacker&&!u.Dead);
+  readEvidence(s,row,s.current,d);
   if(f.Hp<r.minHP){r.minHP=f.Hp;r.minHPAt=f.Seq}
   r.maxAttackers=Math.max(r.maxAttackers,enemies.length);
   if(f.Dead)r.firstDead??=f.Seq;
   if(enemies.length>1)r.firstMultiple??=f.Seq;
   progress(s,row,d);engagement(s,f,enemies);windowTick(s,f,enemies,d);
-  seeBodies(s,f);readResult(s,f);notes(s,row);commands(s,row);attempt(s,row);followCases(s,row);
+  seeBodies(s,f);readResult(s,f);notes(s,row);commands(s,row);attempt(s,row,s.current);followCases(s,row);
   s.prev=f;
 }
 function result(b){
-  return b.gain?'gains':b.state==='loot_empty'?'empty':b.partial?'partial':b.attempts?'unknown':'untouched';
+  return b.gain?'gains':b.empty?'empty':b.partial?'partial':b.attempts?'unknown':'untouched';
 }
 function summarizeBodies(s){
-  const r={lives:s.history.length,attempts:0,gains:0,partial:0,unknown:0,untouched:0,empty:0,departuresToReview:0,unresolved:[]};
+  const r={lives:s.history.length,attempts:0,gains:0,partial:0,unknown:0,untouched:0,empty:0,slotOnly:0,departuresToReview:0,unresolved:[]};
   for(const b of s.history){
     r.attempts+=b.attempts;
     const state=result(b);
     r[state]++;
     if(state==='gains'||state==='empty')continue;
+    if(b.slotSignal)r.slotOnly++;
     if(b.far&&!b.defer&&!b.attempts&&s.report.to.seq>b.last+10)r.departuresToReview++;
     bump(r.unresolved,b);
   }
@@ -286,51 +314,62 @@ function monitor(file){
   return {report:{file,rows:0,xp:0,credits:0,xpDiscontinuities:0,minHP:100,maxAttackers:0,gaps:0,
     longestStill:{seconds:0},longestNoGain:{seconds:0},halt:0,repeatHalt:0,stale:0,ageAbove250:0,lateReplies:0,
     fights:{solo:0,soloKills:0,multiple:0},soloExamples:[],episodes:{withField:0,rows:0,transitions:{},examples:[],mismatch:0},cases:[]},
-    windows:[],history:[],bodies:new Map(),intent:new Map(),tracked:new Map()};
+    windows:[],history:[],bodies:new Map(),intent:new Map(),tracked:new Map(),contact:new Map()};
 }
 function status(row){
   return {seq:row.frame.Seq,utc:row.utc,mode:row.mode,parked:row.parked,hostPid:row.hostPid,pid:row.pid,
     playerPid:row.playerPid,bridgeBuild:row.bridgeBuild,playerBuild:row.answer?.PlayerBuild,
     hp:row.frame.Hp,combat:row.frame.Combat,attackers:row.frame.Units.filter(u=>u.Attacker&&!u.Dead).length};
 }
-async function openSession(file,run,limit){
+async function openSession(file,run,options,ordinal){
   const s=monitor(file);
-  s.run=run;s.index=await decisionIndex(run,limit);
-  s.report.session=run.slice(0,8);s.report.decisions=s.index.stats;
+  s.run=run;s.index=await decisionIndex(options.dir,run,options.limit);
+  s.report.session='run-'+ordinal;s.report.decisions=s.index.stats;
+  initTrace(s,options.release,options.trace);initEvidence(s);
   return s;
 }
-function finish(s,meta){
+function finish(s,dir){
   const r=s.report;
-  Object.assign(r,meta);
   if(!r.rows)return s;
   const marker=join(dir,r.file+'.ended');
   r.endMarkerMatches=existsSync(marker)&&readFileSync(marker,'utf8').trim()===s.run;
   r.seconds=round(r.to.time-r.from.time);r.loot=summarizeBodies(s);r.fights.open=!!s.fight;
+  r.lives=s.history.map(b=>({...b,episode:b.state,state:result(b)}));
+  r.cutoff=!!s.cut;
+  finishEvidence(s);finishTrace(s);
   r.tenConfirmedSolo=r.fights.soloKills>=10;
   return s;
 }
-async function analyze(file,limit){
-  const meta={sessions:0};
-  let s=monitor(file);
-  for await(const row of records(file,meta)){
-    if(row.frame.Seq>limit)break;
-    if(row.mode!=='f31')continue;
-    if(row.session!==s.run){s=await openSession(file,row.session,limit);meta.sessions++}
-    if(row.frame.Seq<=s.report.latest?.seq){
-      if(row.effect==='dead-last-known'){s.report.terminal=row.effect;continue}
-      throw Error('Sequence discontinuity in f31');
-    }
-    s.report.latest=status(row);
-    sample(s,row);
-  }
-  return finish(s,meta);
+function observeSequence(s,row){
+  const r=s.report,diff=row.frame.Seq-r.latest?.seq;
+  if(diff<=0){
+    if(row.effect==='dead-last-known'){r.terminal=row.effect;return}
+    r.integrity.sequenceBreaks++;
+  }else if(diff>1)r.integrity.skippedSeq+=diff-1;
+  r.latest=status(row);
+  sample(s,row);
 }
-async function latestSession(){
-  for(const file of files){
-    const s=await analyze(file,limit);
-    if(s.run)return s;
+async function analyze(file,options){
+  const {dir,limit}=options;
+  const meta={sessions:0,modes:Object.create(null)},runs=[];
+  let s=monitor(file);
+  for await(const row of records(join(dir,file),meta)){
+    inc(meta.modes,row.mode);
+    if(row.mode!=='f31')continue;
+    if(row.frame.Seq>limit){
+      if(row.session===s.run)s.cut=true;
+      continue;
+    }
+    if(row.session!==s.run){
+      if(s.run)runs.push(finish(s,dir).report);
+      s=await openSession(file,row.session,options,++meta.sessions);
+    }
+    observeSequence(s,row);
   }
-  return monitor(files[0]);
+  finish(s,dir);
+  if(runs.length)s.report.runs=[...runs,{...s.report}];
+  Object.assign(s.report,meta);
+  return s;
 }
 function compare(al,s){
   const pool=[...al.windows],matches=[];
@@ -340,19 +379,39 @@ function compare(al,s){
   }
   return {alWindows:al.windows.length,currentWindows:s.windows.length,count:matches.length,matches};
 }
-const current=await latestSession();
-if(current.run&&current.report.file!==AL&&existsSync(join(dir,AL))){
-  const baseline=await analyze(AL,endAL);
-  current.report.comparable60s=compare(baseline,current);
-}
-function currentStatus(){
+function currentStatus(dir,current){
   const path=join(dir,'current.json');
   if(!existsSync(path))return;
   const row=parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));
   const sameSession=row.session===current.run&&row.log===current.report.file;
   return {...status(row),sameSession,ageSec:round((Date.now()-Date.parse(row.utc))/1000)};
 }
-if(!args.through)current.report.live=currentStatus();
-const latest=current.report.latest;
-if(latest)latest.ageAtReportSec=round((Date.now()-Date.parse(latest.utc))/1000);
-console.log(JSON.stringify(current.report,null,2));
+export async function readReport(root,file,{through,trace=false,baseline=false}={}){
+  const dir=join(root,'datasets','agent'),path=join(root,'agent','FieldRelease.json');
+  const release=existsSync(path)?parse(readFileSync(path,'utf8').replace(/^\uFEFF/,'')):null;
+  const limit=Number(through??Number.MAX_SAFE_INTEGER);
+  if(!isField(file)||!Number.isSafeInteger(limit)||limit<1)throw Error('Invalid --log or --through');
+  const current=await analyze(file,{dir,limit,release,trace});
+  if(baseline&&current.run&&file!==AL&&existsSync(join(dir,AL))){
+    const base=await analyze(AL,{dir,limit:endAL,release,trace:false});
+    current.report.comparable60s=compare(base,current);
+  }
+  if(!through)current.report.live=currentStatus(dir,current);
+  const latest=current.report.latest;
+  if(latest)latest.ageAtReportSec=round((Date.now()-Date.parse(latest.utc))/1000);
+  return current.report;
+}
+async function main(){
+  const {values:args}=parseArgs({options:{root:{type:'string'},log:{type:'string'},
+    through:{type:'string'},trace:{type:'boolean'},'no-compare':{type:'boolean'}}});
+  const root=args.root??process.env.BUDDYLAB_ROOT??'.';
+  const files=args.log?[args.log]:readdirSync(join(root,'datasets','agent')).filter(isField).sort().reverse();
+  if(!files.length)throw Error('No field logs');
+  let report;
+  for(const file of files){
+    report=await readReport(root,file,{...args,baseline:!args['no-compare']});
+    if(report.rows)break;
+  }
+  console.log(JSON.stringify(report,null,2));
+}
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)await main();

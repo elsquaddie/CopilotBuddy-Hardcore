@@ -5,7 +5,8 @@ internal static class LootRoute
         !Passage.Unsafe(s with {Pos=end},s.Pos);
     internal static Point? Approach(Snapshot s,Actor u)
     {
-        if(s.CanLoot(u) || BothWays(s,u.Pos)) return u.Pos;
+        if(s.CanLoot(u)) return FieldSafety.BodyAccess(s,u)?u.Pos:null;
+        if(BothWays(s,u.Pos)) return u.Pos;
         if(s.Pos.Distance(u.Pos)<3.75f) return null;
         var edge=u.Pos.Toward(s.Pos,2.85f);
         if(BothWays(s,edge)) return edge;

@@ -16,7 +16,8 @@ internal sealed class IntentPlanner(bool rite,bool pair,CombatExperience? experi
     public long Count {get;private set;}
     public int[] Quests {get;private set;}=rite?[757]:pair?[747,752]:[747];
     public static int For(Actor actor,Snapshot s,int[]? allowed=null)=>s.Work!=null ?
-        s.Work.FirstOrDefault(t=>(allowed==null || allowed.Contains(t.Quest)) && s.Wants(t.Quest,actor.Entry))?.Quest??0 : actor.Entry switch {2955=>747,2952 or 2953=>757,8554=>3376,_=>0};
+        WorkEvidence.Pending(s,allowed).FirstOrDefault(t=>t.Creatures.Contains(actor.Entry))?.Quest??0 :
+        actor.Entry switch {2955=>747,2952 or 2953=>757,8554=>3376,_=>0};
 
     public void Observe(Snapshot s)
     {
@@ -53,7 +54,20 @@ internal sealed class IntentPlanner(bool rite,bool pair,CombatExperience? experi
         }
         return true;
     }
-    public void SkipArea(Snapshot s,double seconds,Point? site=null)=>grounds.Avoid(site??s.Pos,s.Time+seconds,routeOnly:true);
+    internal bool HasAlternative(Snapshot s,Travel travel,int quest)=>
+        QuestRanking.Options(s,[quest],travel,this).Any();
+
+    internal void SkipArea(Snapshot s,Travel travel,Goal goal,string reason,int seconds,QuestAgenda? agenda)
+    {
+        if(agenda==null || goal.Quest<=0)
+        {
+            travel.Defer(goal.Key,s.Time+seconds,reason);
+            return;
+        }
+        travel.Defer(s,goal,reason,seconds,agenda,suspend:false);
+        if(agenda.Primary==goal.Quest && !HasAlternative(s,travel,goal.Quest) &&
+            agenda.Delays.Find(goal.Key) is {} d) agenda.Schedule(s,d with {Suspend=true});
+    }
     private double Risk(Snapshot s,Actor a)
     {
         // Only shortlisted actors need a scan. A new actor, a moving patrol
@@ -94,7 +108,9 @@ internal sealed class IntentPlanner(bool rite,bool pair,CombatExperience? experi
         (District?.Safe(s,u.Pos,u.Id)??true) && Risk(s,u)<1;
     public Actor[] Targets(Snapshot s,int[] unfinished,Travel travel,bool contact=false)
     {
-        return s.Units.Where(u=>unfinished.Contains(For(u,s,unfinished)) && (contact?s.CanPosition(u):s.CanEngage(u)) &&
+        var entries=s.Work==null?null:WorkEvidence.Pending(s,unfinished).SelectMany(t=>t.Creatures).ToHashSet();
+        return s.Units.Where(u=>(entries?.Contains(u.Entry)??unfinished.Contains(For(u,s,unfinished))) &&
+            (contact?s.CanPosition(u):s.CanEngage(u)) &&
             u.Pos.Distance(s.Pos)<(contact?s.OpeningRange+8:s.Work==null?65:90) &&
             SafeContact(s,u,travel,contact) &&
             (s.Work==null || u.Level<=s.Level || s.Vitals==null ||

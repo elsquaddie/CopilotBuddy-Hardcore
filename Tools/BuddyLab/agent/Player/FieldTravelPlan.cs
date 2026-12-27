@@ -2,6 +2,9 @@
 // Distance is remaining navmesh length, not the next short CTM step.
 internal sealed partial class FieldTravelPlan
 {
+    private readonly bool expeditions;
+    internal FieldTravelPlan(bool expeditions=false)=>this.expeditions=expeditions;
+
     private (Op action,long seq,double until,int spell)? pending;
     private double mountAfter,formAfter,dismountAfter;
     private int dismountFailures;
@@ -9,6 +12,7 @@ internal sealed partial class FieldTravelPlan
     internal void Discard(Snapshot s)
     {
         if(pending?.seq==s.Seq) pending=null;
+        if(returning?.Before.Seq==s.Seq) returning=null;
         if(flight?.Seq==s.Seq) ReleaseBoard(s);
     }
 
@@ -54,15 +58,42 @@ internal sealed partial class FieldTravelPlan
         return null;
     }
 
-    internal ActionPlan Choose(Snapshot s,ActionPlan goal,float? remaining,Point? target=null)
+    private static TripPath? Direct(Snapshot s,float? remaining)=>
+        remaining is >0 and <float.PositiveInfinity
+            ? new(remaining.Value,0,s.Travel?.Swimming==true?remaining.Value:0,0,true):null;
+
+    internal ActionPlan Choose(Snapshot s,ActionPlan goal,float? remaining,Point? target=null,
+        TripMetric? metric=null,HomeInn? inn=null,bool? localWork=null,int reserve=FlightView.ServiceFloor,bool manual=false)
     {
-        if(s.Travel is not { } t || goal.Op==Op.Stop) return goal;
+        if(goal.Op==Op.Stop)
+        {
+            pending=null;
+            returning=null;
+            ReleaseBoard(s);
+            return goal;
+        }
+        if(s.Travel is not { } t) return goal;
         bool danger=TravelState.Danger(s);
         if(danger || !t.Active && !t.Summoning) {dismountAfter=0;dismountFailures=0;}
         if(danger && pending?.action is Op.Mount or Op.TravelForm) pending=null;
         if(Confirm(s,t) is { } check) return check;
         if(t.Taxi is {Flying:true}) return new(Op.Wait,"полёт");
-        if(!danger && goal.Op==Op.Walk && VisitMaster(s,remaining,target) is { } flight) return flight;
+        var path=Direct(s,remaining);
+        if(!danger && !manual && goal.Op==Op.Walk && localWork!=true)
+        {
+            if(VisitMaster(s,remaining,target,metric,reserve,inn,localWork) is { } board) return board;
+            if(expeditions && target is { } end)
+            {
+                if(metric!=null) path=metric(s.Pos,end);
+                if(returning!=null && ObserveHearth(s) is { } wait) return wait;
+                if(ticket==null && returning==null && flight==null && inn!=null && t.Taxi?.Open!=true &&
+                    TripTransport.Best(s,end,path,metric,inn,localWork,reserve)?.Mode==TripMode.Hearth)
+                {
+                    returning=new(s,inn);
+                    return new(Op.Hearth,"вернуться к месту привязки",Item:6948,Point:inn.Pos);
+                }
+            }
+        }
         if(t.Summoning || t.Active)
         {
             if(!danger && t.Summoning) return new(Op.Wait,"призыв транспорта");
@@ -75,13 +106,9 @@ internal sealed partial class FieldTravelPlan
         if(goal.WaterLevel!=null && !t.Swimming) return goal;
         if(goal.Op!=Op.Walk || remaining is not >0 || !float.IsFinite(remaining.Value) ||
             !t.Safe(s) || goal.Point is not { } step || Passage.Unsafe(s,step)) return goal;
-        double foot=remaining.Value/(t.Swimming?4.72:7);
-        // Include the time spent mounting and a margin for changing form.
-        double shift=s.Time>=formAfter && t.CanShift(s)?foot/(1+t.ShiftBonus/100d)+.5:double.PositiveInfinity;
-        double ride=t.Outdoors && t.Grounded && !t.Swimming && s.Time>=mountAfter && t.MountSpell>0 && t.Bonus is >0 and <=100 && t.CastMs>0
-            ? foot/(1+t.Bonus/100d)+t.CastMs/1000d+.65:double.PositiveInfinity;
-        if(foot-Math.Min(ride,shift)<.75) return goal;
-        if(shift<=ride) return Request(s,Op.TravelForm,t.FormSpell,t.FormSpell switch
+        var mode=TripTransport.Ground(s,path,s.Time>=formAfter,s.Time>=mountAfter)?.Mode;
+        if(mode is not (TripMode.Form or TripMode.Mount)) return goal;
+        if(mode==TripMode.Form) return Request(s,Op.TravelForm,t.FormSpell,t.FormSpell switch
         {
             1066=>"водный облик",768=>"ускорение в облике кошки",_=>"походная форма"
         },1.5);

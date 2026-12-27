@@ -4,7 +4,8 @@ internal sealed class QuestEligibility
 {
     internal sealed record Rule(int Id,int Level=0,int Minimum=0,int Maximum=0,
         int Info=0,int Suggested=0,uint Flags=0,uint Classes=0,uint Races=0,
-        int Previous=0,int Next=0,int Group=0,int Breadcrumb=0,int RewardNext=0,int TimeAllowed=0,bool TimedDelivery=false);
+        int Previous=0,int Next=0,int Group=0,int Breadcrumb=0,int RewardNext=0,int TimeAllowed=0,bool TimedDelivery=false,
+        int StartItem=0,bool Delivery=false);
 
     // The current lab profile is a Tauren druid. Snapshot.GroupMask is a
     // faction hostility mask, not a race or class. See SharedDefines.h.
@@ -13,6 +14,8 @@ internal sealed class QuestEligibility
         ()=>new(WorldCompiler.QuestRules(),Druid,Tauren));
     public static QuestEligibility Load()=>catalog.Value;
     internal Rule? Find(int quest)=>rules.GetValueOrDefault(quest);
+    internal IEnumerable<Rule> Rules=>rules.Values;
+    internal IEnumerable<int> Prerequisites(int quest)=>previous[quest];
 
     private readonly uint classMask,raceMask;
     private readonly Dictionary<int,Rule> rules;
@@ -99,15 +102,22 @@ internal static partial class WorldCompiler
             // quest_template_addon is optional. Its SQL defaults are zero.
             int Extra(string column)=>a?.Int(column)??0;
             int limit=q.Int("TimeAllowed");
-            bool delivery=limit>0 && q.Int("RequiredPlayerKills")==0 &&
+            int startItem=q.Int("StartItem");
+            bool delivery=q.Int("RequiredPlayerKills")==0 &&
                 Enumerable.Range(1,4).All(i=>q.Int("RequiredNpcOrGo"+i)==0) &&
                 Enumerable.Range(1,6).All(i=>q.Int("RequiredItemId"+i) is 0 ||
-                    q.Int("RequiredItemId"+i)==q.Int("StartItem") && q.Int("RequiredItemCount"+i)==1);
+                    q.Int("RequiredItemId"+i)==startItem && q.Int("RequiredItemCount"+i)==1);
+            // Missing objective rows do not prove a delivery. Only forecast
+            // ordinary hand-ins without a separate event, cost or reputation.
+            bool ordinary=delivery && q.Int("QuestType")==2 && q.Int("RewardMoney")>=0 &&
+                q.Int("RequiredFactionId1")==0 && q.Int("RequiredFactionId2")==0 &&
+                Extra("SourceSpellID")==0 && (Extra("SpecialFlags")&0x22)==0 &&
+                (startItem==0 || Extra("ProvidedItemCount")>0);
             yield return new(id,q.Int("QuestLevel"),q.Int("MinLevel"),Extra("MaxLevel"),
                 q.Int("QuestInfoID"),q.Int("SuggestedGroupNum"),Mask(q,"Flags"),
                 a==null?0:Mask(a,"AllowableClasses"),Mask(q,"AllowableRaces"),Extra("PrevQuestID"),
                 Extra("NextQuestID"),Extra("ExclusiveGroup"),Extra("BreadcrumbForQuestId"),
-                q.Int("RewardNextQuest"),limit,delivery);
+                q.Int("RewardNextQuest"),limit,limit>0 && delivery,startItem,ordinary);
         }
     }
 }

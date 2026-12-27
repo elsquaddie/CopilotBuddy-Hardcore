@@ -4,7 +4,7 @@
 internal sealed record StudyPlan(Lesson? Next,int Due,int Future,int[] MissingForms,int[] QuestForms,
     string Talents,int[] MissingTrades,bool ShouldReview)
 {
-    public int Reserve=>checked(Due+Future);
+    public int Reserve=>(int)Math.Min(int.MaxValue,(long)Due+Future);
 
     public static StudyPlan Review(int level,int coins,int[] spells,int[] skills,int[] primary,
         int? talentPoints,Lesson[] offers,int reviewedLevel=0)
@@ -13,7 +13,7 @@ internal sealed record StudyPlan(Lesson? Next,int Due,int Future,int[] MissingFo
         var pending=StudyCatalog.Reachable(even+2,spells).ToArray();
         var current=pending.Where(c=>c.Level<=level).ToArray();
         var menu=CurrentMenu(level,spells,skills,offers);
-        int due=current.Sum(c=>menu.TryGetValue(c.Token,out var offer)?offer.Price:c.Price);
+        int due=(int)Math.Min(int.MaxValue,current.Sum(c=>(long)(menu.TryGetValue(c.Token,out var offer)?offer.Price:c.Price)));
         int future=pending.Where(c=>c.Level>level).Sum(c=>c.Price);
         bool review=even>=2 && (reviewedLevel<even || reviewedLevel>level || due>0);
 
@@ -47,15 +47,14 @@ internal sealed record StudyPlan(Lesson? Next,int Due,int Future,int[] MissingFo
     private static Dictionary<int,Lesson> CurrentMenu(int level,int[] spells,int[] skills,Lesson[] offers)
     {
         var allowed=StudyCatalog.Offers(level,spells,skills).ToDictionary(l=>l.Token);
-        return offers.Where(l=>l.Index>0 && l.Price>=0 && allowed.TryGetValue(l.Token,out var course) &&
-                l.Trade==course.Trade && l.Price<=course.Price)
+        return offers.Where(l=>l.Index>0 && l.Price>=0 && l.TeachingSpell is int spell &&
+                allowed.TryGetValue(spell,out var course) && l.Token==course.Token && l.Trade==course.Trade)
             .GroupBy(l=>l.Token).Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>g.Single());
     }
 
     private static int[] Missing(int[] skills,int[] primary)
     {
-        int free=Math.Max(0,2-skills.Distinct().Count(StudyCatalog.Primary));
-        return [..Secondary.Trades.Keys.Except(skills),..primary.Where(StudyCatalog.Primary).Except(skills).Take(free)];
+        return [..Secondary.Trades.Keys.Except(skills),..ProfessionFrame.Selected(skills,primary)];
     }
 
     // Player::CalculateTalentsPoints, standard druid profile (rate 1, no bonuses).

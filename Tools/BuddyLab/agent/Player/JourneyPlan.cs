@@ -4,9 +4,33 @@ internal sealed class JourneyPlan
 {
     private double refresh;
     private static readonly Dictionary<int,ILookup<(int,int),Listing>> districts=[];
+    private sealed record Candidate(AtlasStop Stop,int Value,string Why,int Limit);
+    private TripDetours? terrain;
+    internal bool TerrainEnabled
+    {
+        get=>terrain!=null;
+        set
+        {
+            if(value==TerrainEnabled) return;
+            Invalidate();
+            terrain=value?new():null;
+        }
+    }
+    internal long TerrainRevision
+    {
+        get;
+        set
+        {
+            if(field==value) return;
+            field=value;
+            if(terrain!=null) Invalidate();
+        }
+    }
+    internal Task? TerrainPending=>terrain?.Pending;
     internal TaskOption? Main {get;private set;}
     internal SideTask[] Along {get;private set;}=[];
-    internal void Reset(){Main=null;Along=[];refresh=0;}
+    private void Invalidate(){Along=[];refresh=0;terrain?.Reset();}
+    internal void Reset(){Main=null;Invalidate();}
     internal double Bonus(string kind,int quest,Point at)
     {
         foreach(var side in Along)
@@ -32,28 +56,35 @@ internal sealed class JourneyPlan
     internal void Update(Snapshot s,FieldTasks tasks,QuestAgenda agenda,AtlasStop[] route,
         Travel travel,IntentPlanner planner,Func<Snapshot,int,bool>? canTake,bool force=false)
     {
-        if(!force && s.Time<refresh) return;
+        if(terrain!=null && (s.Dead || s.Parking || s.Guarding || s.LinkRecovering || TravelState.Danger(s)))
+        {Invalidate();return;}
+        if(!force && s.Time<refresh)
+        {
+            // Keep the original catalogue scan cadence. Cheap invalidation
+            // still removes a stale bonus between two scheduled scans.
+            if(terrain!=null && (!terrain.Current(s) || tasks.Selected is {} selected && selected!=Main?.Stop))
+            {terrain.Reset();Along=[];}
+            return;
+        }
         refresh=s.Time+1;
         var offers=tasks.Options;
         int primary=tasks.Selected?.Quest??agenda.Primary;
         var main=tasks.Selected??(primary>0 ?
             offers.FirstOrDefault(o=>o.Stop.Quest==primary)?.Stop??
             (Main?.Stop.Quest==primary?Main.Stop:null) : route.FirstOrDefault());
-        if(main==null){Main=null;Along=[];return;}
+        if(main==null){Reset();return;}
         var ranked=offers.FirstOrDefault(o=>o.Stop.Key==main.Key);
         if(ranked!=null) main=ranked.Stop;
         Main=ranked??new TaskOption(main,0);
-        var candidates=new List<SideTask>();
+        var candidates=new List<Candidate>();
         float trip=s.Pos.Distance(main.At);
         void Add(AtlasStop p,int value,string why,int limit)
         {
             if(p.Key==main.Key || p.Quest!=0 && p.Quest==main.Quest || p.Risk>1) return;
             float d=s.Pos.Distance(p.At);
             if(d>240 || !Pilot.Inside(s.Map,p.At)) return;
-            int extra=Math.Max(0,(int)Math.Round(d+p.At.Distance(main.At)-trip));
-            if(extra>limit || d>trip+30 && d>55) return;
-            int score=value-extra/2-(int)(d/10)-p.Risk*15;
-            if(score>0) candidates.Add(new(p,Math.Min(100,score),extra,why));
+            if(terrain==null && d>trip+30 && d>55) return;
+            candidates.Add(new(p,value,why,limit));
         }
         foreach(var option in offers)
         {
@@ -86,7 +117,37 @@ internal sealed class JourneyPlan
         foreach(var shop in s.Camp?.Shops??[])
             if(shop.Vendor && (s.Slots<=3 || s.Bag?.Water<=4))
                 Add(new("Vendor",0,shop.Pos,0,0),s.Slots<=1?100:82,s.Slots<=3?"разгрузка":"вода",80);
-        Along=candidates.OrderByDescending(t=>t.Weight).ThenBy(t=>t.ExtraYards)
+        Along=Compare(s,main,candidates).OrderByDescending(t=>t.Weight).ThenBy(t=>t.ExtraYards)
             .DistinctBy(t=>t.Stop.Key).Take(10).ToArray();
+    }
+
+    private IEnumerable<SideTask> Compare(Snapshot s,AtlasStop main,List<Candidate> candidates)
+    {
+        Dictionary<Point,TripDetours.Delta>? measured=null;
+        if(terrain!=null)
+        {
+            if(candidates.Count==0){terrain.Reset();yield break;}
+            // Shortlist by opportunity and proximity only. A cheap chord can
+            // nominate an edge for measurement but cannot confer any bonus.
+            candidates=candidates.OrderByDescending(c=>c.Value-c.Stop.Risk*15-s.Pos.Distance(c.Stop.At)/10)
+                .DistinctBy(c=>(c.Stop.Key,c.Stop.At)).Take(10).ToList();
+            measured=terrain.Read(s,TerrainRevision,main,candidates.Select(c=>c.Stop).ToArray());
+            if(measured==null) yield break;
+        }
+        foreach(var c in candidates)
+        {
+            var p=c.Stop;
+            TripDetours.Delta delta;
+            if(measured==null)
+            {
+                float distance=s.Pos.Distance(p.At);
+                int old=Math.Max(0,(int)Math.Round(distance+p.At.Distance(main.At)-s.Pos.Distance(main.At)));
+                delta=new(distance,old,old);
+            }
+            else if(!measured.TryGetValue(p.At,out delta)) continue;
+            if(delta.Cost>c.Limit) continue;
+            int score=c.Value-(int)Math.Round(delta.Cost)/2-(int)(delta.Approach/10)-p.Risk*15;
+            if(score>0) yield return new(p,Math.Min(100,score),(int)Math.Round(delta.Extra),c.Why);
+        }
     }
 }

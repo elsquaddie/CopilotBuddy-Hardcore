@@ -1,4 +1,4 @@
-internal static class AutoTargets
+internal static partial class AutoTargets
 {
     private static void Check(bool ok,string why)
     {
@@ -66,7 +66,7 @@ internal static class AutoTargets
         return world;
     }
 
-    private static Director Start(Snapshot s,int primary)
+    internal static Director Start(Snapshot s,int primary)
     {
         var player=new Director(false,offline:true,rite:true,autonomous:true,experience:CombatExperience.Empty()){FieldQuests=true};
 

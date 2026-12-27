@@ -79,6 +79,17 @@ internal static class TargetChoiceTests
                 Units=[alternative,second with {Free=effect!="claimed"}],
                 Last=new(shot.Seq,proposed,effect=="claimed"?"face":effect,shot.Time+.02)};
             var retry=player.Step(now);
+            if(effect=="stale")
+            {
+                var options=new LocalHunt().Rank(now,now.Units,[cast.Quest],cast.Quest,null,
+                    CombatExperience.Empty(),player.Ground(now),true,false,0);
+                foreach(var o in options) Console.WriteLine($"after stale hp={o.Mob.Hp} chosen={o.Mob.Id==retry.Id} "+
+                    $"fight={o.Cost.Fighting:F3} pickup={o.Cost.PickupYards:F3} recovery={o.Cost.Recovery:F3} "+
+                    $"cost={o.Seconds:F3} value={o.Value:F3} risk={o.Risk:F4} compared={picker.Trace.Comparisons}");
+                Check(options.Length==2 && options[0].Mob==alternative && options[0].Seconds<options[1].Seconds &&
+                    retry.Forecast?.Seconds>=options[1].Cost.Fighting,
+                    "wounded ordering must not reduce the safety forecast");
+            }
             bool retain=effect is "face" or "target";
             Check(retry.Op==Op.Cast && retry.Id==(retain?second.Id:first.Id) && FieldSafety.Allowed(now,retry),
                 effect+" lost valid preparation or missed a veto "+retry.Op+" "+retry.Id);

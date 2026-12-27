@@ -17,6 +17,8 @@ internal sealed class CampaignWorld
     private readonly int[] priorities;
     private readonly WaterPack pack;
     private ulong owner;
+    private TrainerMenu? menu;
+    private long menuVersion;
     public long Tick {get;set;}
     public int Collected {get;private set;}
     public int Sales {get;private set;}
@@ -100,7 +102,8 @@ internal sealed class CampaignWorld
         var nearby=Plan.Active?shops.Where(v=>v.Pos.Distance(pos)<60)
             .Select(v=>v with {Reach=v.Pos.Distance(pos)<=4.2f}).ToArray():[];
         town=town with {Shops=nearby,Junk=stock.Items.Select(i=>i.Stack).ToArray(),
-            Lessons=ui.Pane==Pane.Trainer && Plan.Needed is { } next?[next]:[],
+            Menu=menu,KnownLessonTokens=menu==null?null:known.ToArray(),
+            Lessons=ui.Pane==Pane.Trainer && Plan.Needed is { } next?[next with {Menu=menu}]:[],
             Water=ui.Pane==Pane.Merchant && town.Coins>=Plan.Budget+pack.Price?[pack]:[]};
     }
 
@@ -114,13 +117,16 @@ internal sealed class CampaignWorld
             case Op.VisitVendor when shop.Vendor && ui.Pane==Pane.None:
                 owner=a.Id;ui=new(Pane.Merchant);break;
             case Op.VisitTrainer when shop.Trainer && ui.Pane==Pane.None:
-                owner=a.Id;ui=new(Pane.Trainer);break;
+                owner=a.Id;menu=new(owner,shop.Entry,++menuVersion);ui=new(Pane.Trainer);break;
             case Op.Learn when ui.Pane==Pane.Trainer && a.Training is { } lesson &&
-                lesson==Plan.Needed && s.Camp.Lessons.Contains(lesson) && coins>=lesson.Price && known.Add(lesson.Token):
+                lesson.Menu==menu && lesson with {Menu=null}==Plan.Needed &&
+                TrainerMenu.MayLearn(s.Camp,a.Id,lesson,s.Level,simulation:true) &&
+                coins>=lesson.Price && lesson.TeachingSpell is int learned && known.Add(learned):
                 coins-=lesson.Price;
                 Lessons++;
-                Plan.Strategy?.Learned(lesson.Token);
+                Plan.Strategy?.Learned(learned);
                 Review(coins);
+                menu=new(owner,shop.Entry,++menuVersion);
                 break;
             case Op.Sell when ui.Pane==Pane.Merchant && a.Sale is { } sale && stock.Sell(sale,ref slots,ref coins):
                 Sales++;
@@ -131,7 +137,7 @@ internal sealed class CampaignWorld
                 water+=pack.Quantity;
                 break;
             case Op.LeaveService when ui.Pane is Pane.Trainer or Pane.Merchant:
-                ui=new();owner=0;break;
+                ui=new();owner=0;menu=null;break;
             default:throw new InvalidDataException("Unconfirmed service");
         }
         Write(a.Op.ToString(),s.Pos,s.Hp,coins,(long)a.Id,a.Training?.Token??a.Item);

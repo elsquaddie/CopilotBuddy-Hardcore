@@ -13,7 +13,7 @@ internal enum Op
     Close, Cast, Melee, Heal, TakeLoot, Done, CancelCast, Focus, Equip, Drink, Eat, Hearth,
     VisitVendor, VisitTrainer, ChooseService, Sell, Learn, LeaveService, Gather, VisitInn, ConfirmHome, BuyRecipe, StudyRecipe, InspectBook, Stomp, Escape, StockWater, OpenKitchen, Cook, CloseKitchen, EatBuff, BuyBag, EquipBag, Kite,
     DiscoverFlight, VisitMaster, StudySkill, LeaveMaster, Mount, TravelForm, Dismount, StockReagent, OpenFlight, TakeFlight, CloseFlight, LightCampfire, UseQuestItem, Fish, Reel, CloseRange,
-    MergeWater, MakeRoom, LeaveLoot, Potion, Bandage, MakeBandage, OpenAid, CloseAid
+    MergeWater, MakeRoom, LeaveLoot, Potion, Bandage, MakeBandage, OpenAid, CloseAid, HarvestTrade
 }
 
 internal sealed record Ability(int Base,int Rank,int Cost,int CastMs,float Range,bool Ready=true,
@@ -24,7 +24,11 @@ internal sealed record Ability(int Base,int Rank,int Cost,int CastMs,float Range
     public bool InRange(double distance,bool opening=false)=>double.IsFinite(distance) &&
         distance>=0 && Range>0 && distance<=Reach(opening);
 }
-internal sealed record Choice(int Index,int Item,int Score,bool Usable);
+internal sealed record Choice(int Index,int Item,int Score,bool Usable)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int? Quantity {get;init;}
+}
 internal sealed record Vision(long Frames,double Fps,double AgeMs,double Motion,double Left,double Center,
     double Right,int NameBands,int Markers,bool Repeated,Pin[]? Pins=null)
 {
@@ -92,7 +96,117 @@ internal sealed record WaterMove(DrinkStack From,DrinkStack To)
         .Select(g=>new WaterMove(g[0],g[^1])).Where(m=>m.Fits)
         .OrderByDescending(m=>m.From.Count+m.To.Count<=20).FirstOrDefault();
 }
-internal sealed record Lesson(int Index,int Token,string Name,int Price,int Trade=0);
+// A missing observation is distinct from zero or an observed empty list.
+// Recipe and Book entries are spell IDs. Trainer tokens are opaque.
+internal sealed record ProfessionSkill(int Skill,bool? Known,int? Value=null,int? Cap=null,
+    int[]? Recipes=null,int[]? Available=null);
+internal sealed partial record ProfessionFrame(ProfessionSkill[]? Skills=null,int[]? Book=null,
+    int[]? Tools=null,int[]? Equipment=null,int[]? Stations=null,int[]? Primary=null)
+{
+    [JsonIgnore] internal bool DruidTrial {get;init;}
+    internal ProfessionSkill? Find(int skill)=>Skills?.Where(x=>x.Skill==skill).Take(2).ToArray()
+        is [var one]?one:null;
+    // SharedDefines.h SkillType. The catalogue also checks this set against trainer_spell.
+    internal static readonly int[] MainSkills=[164,165,171,182,186,197,202,333,393,755,773];
+    internal static bool IsPrimary(int skill)=>MainSkills.Contains(skill);
+    internal static IEnumerable<int> Selected(int[] known,int[]? chosen)=>
+        (chosen??[]).Where(IsPrimary).Except(known).Take(Math.Max(0,2-known.Distinct().Count(IsPrimary)));
+
+    internal static int[]? Gear(string raw)
+    {
+        var slots=raw.Split(',');
+        if(slots.Length!=18) return null;
+        var result=new int[slots.Length];
+        for(int i=0;i<slots.Length;i++)
+            if(!int.TryParse(slots[i],out result[i]) || result[i]<0) return null;
+        return result;
+    }
+
+    // Both adapters call this with the actual skill lines they could read.
+    // The recipe arrays cover only the identified part of the local catalogue.
+    internal static ProfessionFrame Observe((int Skill,int? Value,int? Cap)[]? lines,int[]? book,Recipe[]? recipes,
+        int[]? tools=null,int[]? equipment=null,int[]? stations=null)
+    {
+        ProfessionSkill Read(int skill)
+        {
+            var found=lines?.Where(x=>x.Skill==skill).Take(2).ToArray();
+            if(found==null || found.Length>1) return new(skill,null);
+            if(found.Length==0) return new(skill,false);
+            var (_,value,cap)=found[0];
+            var rows=recipes?.Where(r=>r.Skill==skill && r.Spell>0).ToArray();
+            if(rows is not {Length:>0} || rows.Any(r=>!r.Checked && !r.Known)) rows=null;
+            return new(skill,true,value>=0?value:null,cap>=0?cap:null,
+                rows?.Where(r=>r.Known).Select(r=>r.Spell).Distinct().ToArray(),
+                rows?.Where(r=>!r.Known && (r.Owned || r.Slot>0)).Select(r=>r.Spell).Distinct().ToArray());
+        }
+        return new(MainSkills.Concat(Secondary.Trades.Keys).Select(Read).ToArray(),book,tools,equipment,stations);
+    }
+}
+internal sealed record TradeRank(int Required,int Cap,int Level,int Learned);
+internal sealed partial record TrainerMenu(ulong Owner,int Entry,long Version);
+
+// A revision lives only as long as this instance of the adapter. Compare all
+// rows including unavailable ones. Closing and reopening invalidates identical
+// contents too. A partial read never retains the last payable revision.
+internal sealed class TrainerWindow
+{
+    private long revision;
+    internal TrainerMenu? Current {get;private set;}
+    internal string? Signature {get;private set;}
+    internal sealed record Row(int Index,int Price,int Key,int Token,string Label);
+    internal Row[] Rows {get;private set;}=[];
+
+    internal void Clear()
+    {
+        Current=null;
+        Signature=null;
+        Rows=[];
+    }
+
+    internal void Read(ulong owner,int entry,string? raw)
+    {
+        if(Current?.Owns(owner,entry)==true && raw==Signature) return;
+        Clear();
+        if(owner==0 || entry<=0 || string.IsNullOrEmpty(raw)) return;
+        var fields=raw.Split('|');
+        if(!int.TryParse(fields[0],out int count) || count!=fields.Length-1) return;
+        List<Row> rows=[];
+        for(int i=1;i<=count;i++)
+        {
+            if(fields[i].Split(',') is not [var price,var key,var name,var rank,var status] ||
+                !int.TryParse(price,out int cost) || cost<0 || !int.TryParse(key,out int id) || id< -1 ||
+                !Hex(name) || !Hex(rank) || !Hex(status) || name.Length==0 || status.Length==0) return;
+            if(id<0) continue;
+            string title=Decode(name),label=Decode(rank);
+            if(Decode(status)!="available" || string.IsNullOrWhiteSpace(title)) return;
+            rows.Add(new(i,cost,id,InventoryEvidence.Token(title,label),title+" "+label));
+        }
+        Current=new(owner,entry,++revision);
+        Signature=raw;
+        Rows=[..rows];
+    }
+
+    private static bool Hex(string s)=>s.Length%2==0 && s.All(char.IsAsciiHexDigit);
+    private static string Decode(string s)=>System.Text.Encoding.UTF8.GetString(Convert.FromHexString(s));
+
+    internal Lesson[] Lessons(int trade)=>Rows.Where(r=>r.Key==trade)
+        .Select(r=>new Lesson(r.Index,r.Token,r.Label,r.Price,trade){Menu=Current}).ToArray();
+
+    internal LocalCourse[] Courses(LocalCourse[] catalog)=>catalog.SelectMany(c=>Rows
+        .Where(row=>row.Key==c.Spell && row.Price<=c.Cost && Rows.Count(r=>r.Key==c.Spell)==1)
+        .Select(row=>c with {Menu=Current,Index=row.Index,Cost=row.Price})).ToArray();
+}
+internal sealed record Lesson(int Index,int Token,string Name,int Price,int Trade=0)
+{
+    // Only StudyCatalog sets this on its in-process simulation rows. Neither
+    // live observations nor a serialized reply can turn a token into an ID.
+    [JsonIgnore] internal int? TeachingSpell {get;init;}
+    [JsonIgnore] internal int? TeachingLevel {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public TrainerMenu? Menu {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public TradeRank? Rank {get;init;}
+}
 internal sealed record Recipe(int Vendor,Point Position,int Item,int Spell,int Skill,int Required,int Rank,
     int Price,int Slot,bool Owned,bool Known,bool Checked=false);
 internal sealed record Material(int Item,int Required,int Owned);
@@ -101,7 +215,14 @@ internal sealed record KitchenState(bool Open,bool Owned,bool Fed,int Skill,int 
     bool CampfireReady=false);
 internal sealed record CampFrame(Shop[] Shops,Junk[] Junk,int Coins,Lesson[] Lessons,bool Loaded=false,int[]? Skills=null,Recipe[]? Recipes=null,int[]? Ingredients=null,WaterPack[]? Water=null,KitchenState? Kitchen=null,int ClassReviewed=0,BagState? Pouch=null,WaterPack[]? Reagents=null)
 {
+    internal static int ReadCoins(string? raw)=>int.TryParse(raw,out int coins) && coins>=0?coins:-1;
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ProfessionFrame? Professions {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public TrainerMenu? Menu {get;init;}
     public Dictionary<int,int>? Stock {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int[]? KnownLessonTokens {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public WaterMove? Merge {get;init;}
 }
@@ -424,10 +545,23 @@ internal sealed record Dialog(Pane Pane=Pane.None,int Quest=0,int[]? Offers=null
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public int[]? LootItems {get;init;}
+    // Total slots, including slots whose item link was unavailable.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int? LootSlots {get;init;}
 }
-internal sealed record LocalCourse(int Spell,int Skill,int Level,int Cost);
+internal sealed record LocalCourse(int Spell,int Skill,int Level,int Cost)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public TrainerMenu? Menu {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public int Index {get;init;}
+}
 internal sealed record LocalNpc(ulong Id,int Entry,Point Pos,bool Reach,int Node,LocalCourse[] Lessons);
-internal sealed record LocalFrame(int City,int Coins,int Reserve,int[] Nodes,int[] Skills,LocalNpc[] Npcs,ulong Menu=0);
+internal sealed record LocalFrame(int City,int Coins,int Reserve,int[] Nodes,int[] Skills,LocalNpc[] Npcs,ulong Menu=0)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public TrainerMenu? Trainer {get;init;}
+}
 
 internal sealed record Snapshot(
     long Seq, double Time, Point Pos, Stage Hunt, Stage Delivery,
@@ -463,6 +597,13 @@ internal sealed record Snapshot(
     public int? HealthPoints {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public CombatTotals? CombatTotals {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public long? LostSignals {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<int,int>? ItemCounts {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool InventoryTracked {get;init;}
+    internal int? ItemUnits(int item)=>item>0?ItemCounts?.GetValueOrDefault(item):null;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool AutoAttacking {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -561,7 +702,7 @@ internal sealed record Snapshot(
     {
         float gap=Passage.Clearance(pos,start,end);
         if(gap>=Passage.Buffer(other)+2) return true;
-        return Joining(target,other,true) && CanPullGroup(target) && gap>=Math.Max(12,other.Aggro)+2 &&
+        return Joining(target,other) && CanPullGroup(target) && gap>=Math.Max(12,other.Aggro)+2 &&
             end.Flat(pos)>start.Flat(pos) && gap>=start.Flat(pos)-.5f;
     }
 
@@ -582,27 +723,27 @@ internal sealed record Snapshot(
          OpenStacks!=null && Work!.Any(w=>w.Current<w.Need && w.Creatures.Contains(body.Entry) && OpenStacks.Contains(w.Item)));
     internal bool CanLoot(Actor body)=>body is {Dead:true,OwnLoot:true,Reach:true} &&
         body.Pos.Distance(Pos)<=3.75f && LootCapacity(body);
-    private bool Joining(Actor enemy,Actor u,bool objective)=>!u.Dead && u.Id!=enemy.Id &&
+    // Quest credit changes utility only. The same nearby patrol must cost
+    // the same HP and mana before and after progress changes in the journal.
+    private bool Joining(Actor enemy,Actor u)=>!u.Dead && u.Id!=enemy.Id &&
         (Assistance.Risk(this,enemy,u,23) || u.Hostile &&
             Math.Min(u.Pos.Flat(Pos),Ahead(u).Flat(Pos))<
-                ((objective || u.Beast && enemy.Beast) && !u.Elite && u.Level<=Level+2?Math.Max(12,u.Aggro)+3:
+                (u.Beast && enemy.Beast && !u.Elite && u.Level<=Level+2?Math.Max(12,u.Aggro)+3:
                 SeparatePatrol(enemy,u)?Passage.Buffer(u):Passage.Buffer(u)+12));
     // Known, non-linked factions outside assistance range are not a pack.
     // Keep the entire personal aggro buffer, including a projected patrol.
-    private bool SeparatePatrol(Actor mob,Actor other)=>CarefulHunt && Hp>=90 && Mana>=85 &&
-        !mob.Elite && !other.Elite && mob.Level<=Level+1 && other.Level<=Level+1 &&
-        Math.Min(mob.Pos.Flat(other.Pos),Ahead(mob).Flat(Ahead(other)))>12 &&
-        Assistance.Radius(mob,other) is 0 or 10 && !Assistance.Risk(this,mob,other,23);
-    public int Neighbors(Actor enemy)
-    {
-        bool objective=Objective(enemy);
-        return Units.Count(u=>Joining(enemy,u,objective));
-    }
-    internal IEnumerable<Actor> Helpers(Actor enemy)
-    {
-        bool objective=Objective(enemy);
-        return Units.Where(u=>Joining(enemy,u,objective));
-    }
+    private bool SeparatePatrol(Actor mob,Actor other)=>Hp>=90 && Mana>=85 &&
+        !mob.Elite && !other.Elite && mob.Level<=Level+QuestLevelGap && other.Level<=Level+QuestLevelGap &&
+        // The extra 12-yard separation matters for actual social assistance.
+        // Unrelated actors can stand together outside the shooter's buffer.
+        (Assistance.Radius(mob,other) switch
+        {
+            0=>true,
+            10=>Math.Min(mob.Pos.Flat(other.Pos),Ahead(mob).Flat(Ahead(other)))>12,
+            _=>false
+        }) && !Assistance.Risk(this,mob,other,23);
+    public int Neighbors(Actor enemy)=>Units.Count(u=>Joining(enemy,u));
+    internal IEnumerable<Actor> Helpers(Actor enemy)=>Units.Where(u=>Joining(enemy,u));
     public bool CanPullGroup(Actor enemy)
     {
         int adds=Neighbors(enemy);
@@ -610,7 +751,7 @@ internal sealed record Snapshot(
         if(CarefulHunt) return false;
         if(adds!=1 || !Objective(enemy) || Level<2 || enemy.Level>Level+1 || Hp<90 || Mana<85 ||
             Vitals is not {MaxHealth:>0,Mark:true} v) return false;
-        var helper=Units.First(u=>Joining(enemy,u,true));
+        var helper=Units.First(u=>Joining(enemy,u));
         int heal=v.Skills.FirstOrDefault(k=>k.Base==5185)?.Cost??0;
         int hit=v.Skills.FirstOrDefault(k=>k.Base==5176)?.Cost??0;
         return !helper.Elite && !helper.Attacker && helper.Health>0 && helper.Level<=Level+1 &&
@@ -628,7 +769,7 @@ internal sealed record Snapshot(
     private bool ReadyToPull(Actor mob,bool blockedSource,bool positioning,bool resourceGuard=false,Point? road=null)
     {
         if(!mob.Free || mob.Dead || mob.Level<=0 || TooStrong(mob,blockedSource)) return false;
-        if(Work==null) return true;
+        if(Work==null || Journal==null) return false;
         if(CarefulHunt && Neighbors(mob)!=0) return false;
         if(Hp<85 || Mana<75 || Slots<=1 && (road is not Point end || !Passage.BlocksRoad(this,mob,end)) ||
             mob.Health<=0 || Vitals is not
@@ -665,7 +806,7 @@ internal sealed record Snapshot(
                 ? Math.Max(12,u.Aggro)+3 : Passage.Buffer(u)+(close && !positioning && !SeparatePatrol(mob,u)?5:0)) ||
             close && Assistance.Radius(mob,u)==null && Passage.Clearance(p,Pos,mob.Pos)<15;
         bool pair=Objective(mob) && Neighbors(mob)==1 && CanPullGroup(mob);
-        return !Units.Any(u=>u.Id!=mob.Id && !u.Dead && (pair && Joining(mob,u,true)
+        return !Units.Any(u=>u.Id!=mob.Id && !u.Dead && (pair && Joining(mob,u)
             ? Math.Min(u.Pos.Flat(Pos),Ahead(u).Flat(Pos))<Math.Max(12,u.Aggro)+2
             : Assistance.Risk(this,mob,u,14) || u.Hostile && (Crowded(u,u.Pos) ||
                 ForecastPositions?.TryGetValue(u.Id,out var next)==true && Crowded(u,next))));
@@ -703,9 +844,19 @@ internal static class WearRules
 internal readonly record struct PairBudget(int CastMs,int HitCost,int RootMs,int RootCost,
     int HealCost,int HotCost,bool Hot,bool Thorns)
 {
-    internal static PairBudget Read(Vital v,Ability hit,Ability? root)=>new(hit.CastMs,hit.Cost,
-        root?.CastMs??0,root?.Cost??0,v.Skills.FirstOrDefault(k=>k.Base==5185)?.Cost??0,
-        v.Skills.FirstOrDefault(k=>k.Base==774)?.Cost??0,v.Hot,v.Thorns);
+    public int HealRank {get;init;}
+    public int HealMs {get;init;}
+    public int MobileRank {get;init;}
+    internal static PairBudget Read(Snapshot s,Ability hit,Ability? root)
+    {
+        var v=s.Vitals!;
+        var book=new CombatBook(s);
+        var heal=book.Ready(5185);
+        var mobile=v.Hot?null:book.Ready(774);
+        return new(hit.CastMs,hit.Cost,root?.CastMs??0,root?.Cost??0,heal?.Cost??0,
+            CombatBook.Learned(v,774)?.Cost??0,v.Hot,v.Thorns)
+            {HealRank=heal?.Rank??0,HealMs=heal?.CastMs??0,MobileRank=mobile?.Rank??0};
+    }
 }
 
 // A short lease on one checked composition. A motivation (quest, loot,
@@ -715,6 +866,8 @@ internal sealed record EncounterPlan(int Map,double At,Point Start,ulong Focus,u
     int Hp,int Mana,int RootRank,double FirstKill,int MinHp,int ManaLeft,int FailedControlHp,
     int WrathRank,int Reserve,Point Separation,PairBudget Budget,float FocusGap,float OtherGap)
 {
+    public int FailureMana {get;init;}
+    public bool BankMobile {get;init;}
     internal static float Gap(Snapshot s,Actor u)=>Math.Min(u.Pos.Flat(s.Pos),s.Ahead(u).Flat(s.Pos));
 
     internal static bool Candidate(Snapshot s,Actor u)=>u is
@@ -736,21 +889,31 @@ internal sealed record EncounterPlan(int Map,double At,Point Start,ulong Focus,u
             s.Travel is {Active:true} or {Swimming:true} || s.Hp<Hp || s.Mana<85 ||
             s.Vitals is not {Rooted:false} v || v.Mana<Mana || v.Mana<Reserve ||
             MinHp<Forecast.SafetyReserve || FailedControlHp<Forecast.SafetyReserve || ManaLeft<Reserve ||
+            Reserve<0 || FailureMana<Reserve || FailureMana>Mana || ManaLeft>Mana ||
+            BankMobile && (Budget.MobileRank<=0 || Budget.Hot || Budget.HotCost<=0 ||
+                Reserve<2L*Budget.HealCost+Budget.HotCost) ||
             s.Units.Any(u=>u.Attacker && !u.Dead) || s.Ui.Pane!=Pane.None ||
             a is not {Op:Op.Cast,Forecast:{Exit:{Length:3} path,Neighbors:1} f} ||
             path[0]!=Separation || !f.Fits(s,mob) || a.Spell!=WrathRank || a.Id!=Focus ||
-            mob.Id!=Focus || mob.Entry!=FocusEntry || mob.Health>FocusHealth || mob.Level>FocusLevel ||
+            mob.Id!=Focus || mob.Entry!=FocusEntry || mob.Health>FocusHealth || mob.Level!=FocusLevel ||
             !Candidate(s,mob) || Gap(s,mob)<FocusGap ||
             v.Skills.FirstOrDefault(k=>k.Base==5176 && k.Rank==WrathRank) is not {} hit ||
             DecisionV2.Unavailable(hit,v,s)!=null || !hit.InRange(s.Pos.Distance(mob.Pos),true)) return false;
-        var root=RootRank==0?null:v.Skills.FirstOrDefault(k=>k.Base==339 && k.Rank==RootRank);
+        var book=new CombatBook(s);
+        if(book.Ready(5176)!=hit || book.Ready(5185) is not {Cost:>0}) return false;
+        var root=RootRank==0?null:book.Ready(339);
         var other=s.Helpers(mob).FirstOrDefault();
         return other!=null && other.Id==Other && other.Entry==OtherEntry && other.Health<=OtherHealth &&
-            other.Level<=OtherLevel && Candidate(s,other) && Gap(s,other)>=OtherGap &&
-            PairBudget.Read(v,hit,root)==Budget &&
+            other.Level==OtherLevel && Candidate(s,other) && Gap(s,other)>=OtherGap &&
+            PairBudget.Read(s,hit,root)==Budget &&
             !s.Helpers(other).Any(u=>u.Id!=Focus) &&
-            (RootRank==0 || root!=null && Controllable(s,other,root));
+            (RootRank==0 || root!=null && root.Rank==RootRank && Controllable(s,other,root));
     }
+}
+
+internal enum PullAdmission
+{
+    Missing, Defend, Threat, Unavailable, Purpose, Mana, Damage, Supplies, Exit, Approach, Open
 }
 
 internal sealed record Forecast(double Seconds,int DamagePct,int Mana,int Reserve,double Risk,int Neighbors,
@@ -760,11 +923,29 @@ internal sealed record Forecast(double Seconds,int DamagePct,int Mana,int Reserv
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public EncounterPlan? Plan {get;init;}
     public bool Excessive(int hp)=>DamagePct>hp-SafetyReserve || !double.IsFinite(Risk) || Risk>=.6;
-    public bool Fits(Snapshot s,Actor u)=>s.Vitals is { } v && v.Mana>=Mana+Reserve && !Excessive(s.Hp) &&
-        u.Health<=Health && s.Neighbors(u)<=Neighbors && !s.MissingBuff &&
-        s.Bag is not ({Eating:true} or {Drinking:true}) && s.ClearExit(u,Exit);
+    // Used both when considering a fight (before route search) and at the
+    // dispatch boundary. No goal can turn a solo estimate into a pair plan.
+    internal PullAdmission? Refusal(Snapshot s)
+    {
+        if(s.Vitals is not {} v || DamagePct<0 || Mana<0 || Reserve<0 || Risk<0 || !double.IsFinite(Seconds))
+            return PullAdmission.Missing;
+        long total=(long)Mana+Reserve;
+        if(v.Mana<total) return PullAdmission.Mana;
+        if(Excessive(s.Hp)) return PullAdmission.Damage;
+        if(Neighbors!=(Plan==null?0:1)) return PullAdmission.Threat;
+        if(s.Bag is {Water:0} && total>v.Mana*.8) return PullAdmission.Supplies;
+        return null;
+    }
+    internal PullAdmission Validate(Snapshot s,Actor u)
+    {
+        if(Refusal(s) is {} why) return why;
+        if(u.Health>Health || s.Neighbors(u)!=Neighbors) return PullAdmission.Threat;
+        if(s.MissingBuff || s.Bag is {Eating:true} or {Drinking:true}) return PullAdmission.Unavailable;
+        return s.ClearExit(u,Exit)?PullAdmission.Open:PullAdmission.Exit;
+    }
+    public bool Fits(Snapshot s,Actor u)=>Validate(s,u)==PullAdmission.Open;
 }
-internal sealed record ActionPlan(Op Op, string Reason, int Quest=0, ulong Id=0, Point? Point=null,
+internal sealed partial record ActionPlan(Op Op, string Reason, int Quest=0, ulong Id=0, Point? Point=null,
     int Spell=0,int Reward=0,int Item=0,Junk? Sale=null,Lesson? Training=null,Recipe? Book=null,WaterPack? Pack=null,BagState? Pouch=null,Point? JumpExit=null,Forecast? Forecast=null,int Node=0,LocalCourse? Course=null)
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -773,6 +954,14 @@ internal sealed record ActionPlan(Op Op, string Reason, int Quest=0, ulong Id=0,
     public ulong LootGuard {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public string? Episode {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ActionIdentity? Identity {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LifeProof[]? LifeEvents {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ObjectiveProgress? Progress {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public TaskChange[]? TaskEvents {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ulong[]? DeferredBodies {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -791,11 +980,27 @@ internal sealed record ActionPlan(Op Op, string Reason, int Quest=0, ulong Id=0,
     public WaterMove? Merge {get;init;}
 }
 // Dispatch and world effects are separate. A receipt reports only what the adapter did.
+internal sealed record ActionIdentity(int Primary,long Revision,long Episode,int? Life,int? GuardLife=null);
+// Node and Life are local to the run carried by the enclosing decision.
+internal sealed record TaskChange(long Node,long Parent,int Quest,long Revision,int Map,int Zone,
+    string Kind,string Expected,string Requires,int Priority,double Deadline,int StartsLeft,double SecondsLeft,
+    string State,string Reason,string Wake,int? Life=null,double? RetryAt=null);
+internal sealed record LifeProof(string Target,int Life,long Episode,string State,string? Attempt,bool Contact,bool Dead,bool Right);
+internal sealed record ObjectiveProgress(int Primary,string Step,long Revision,string Quality,string Reason,
+    double Age,double Search,double Travel,double Diversion,double Defense,double Service,double Recovery,double Gap,
+    double Away,double WorkTime,int Starts,int RemainingStarts,double RemainingSeconds,int Credits,long Xp,
+    int Sites,int EmptyVisits,int ExaminedKills,int Drops,double? EmptyRate,double? DropRate,
+    double? ConfirmedAt,string Wake,double? RetryAt=null,int WaterGained=0,int SkillsGained=0,
+    int CookingGained=0,int Advances=0)
+{
+    [JsonIgnore] internal double Total=>Search+Travel+Diversion+Defense+Service+Recovery+Gap+Away+WorkTime;
+}
 internal sealed record Receipt(long Seq,ActionPlan Command,string Effect,double At,double? AgeMs=null)
 {
     [JsonIgnore] public bool Issued=>Command.Op switch
     {
         Op.Halt=>Effect=="halt",Op.CancelCast=>Effect=="cancel",
+        Op.HarvestTrade=>Effect=="harvest",
         Op.UseQuestItem=>Effect=="quest-item",
         Op.Fish=>Effect=="fish",Op.Reel=>Effect=="reel",
         Op.Interact=>Effect is "provider" or "interact",
@@ -835,12 +1040,13 @@ internal sealed record CaptureStatus(int Attempt,string State,string? Error);
 // Compiled into each side of the pipe. Never infer a remote identity on deserialization.
 internal sealed record FieldBuild(string Schema,Guid Module,int Pid)
 {
-    internal static readonly FieldBuild Here=new("R01.1",typeof(FieldBuild).Module.ModuleVersionId,Environment.ProcessId);
+    internal static readonly FieldBuild Here=new("Circle01",typeof(FieldBuild).Module.ModuleVersionId,Environment.ProcessId);
 }
 internal sealed record Answer(long Seq,ActionPlan Action,double ComputeMs,Vision? View=null,long Plans=0,
     QuestDecision? Agenda=null,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FieldAdvice? Advice=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CaptureStatus? Capture=null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FieldBuild? PlayerBuild=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FieldBuild? PlayerBuild=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Run=null);
 internal sealed record FieldAdvice(int PaceSamples,int Tactics,int Encounters,string Choice,int Changes,int[] Withdrawn,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] NeuralTrace? Neural=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] StrategyTrace? OpenAI=null);

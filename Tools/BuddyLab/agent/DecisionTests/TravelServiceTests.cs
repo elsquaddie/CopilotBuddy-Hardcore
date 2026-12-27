@@ -28,7 +28,8 @@ internal static class TravelServiceTests
             "receipt does not prove service");
         if(weapon)
         {
-            var menu=again with {Seq=5,Time=1.8,Local=frame with {Menu=npc.Id,Npcs=[npc with {Lessons=[course]}]}};
+            var menu=again with {Seq=5,Time=1.8,Local=SimulatedTrainer.Menu(
+                frame with {Menu=npc.Id,Npcs=[npc with {Lessons=[course]}]},1)};
             var buy=plan.Step(menu,travel)!;
             Check(buy.Op==Op.StudySkill && buy.Id==npc.Id,"weapon purchase");
             var known=menu with {Seq=6,Time=2,Last=new(5,buy,"StudySkill",1.85),

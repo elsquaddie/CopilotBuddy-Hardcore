@@ -10,7 +10,7 @@ internal static partial class AutoPairs
     // Side by side with the kit's resource site. Same faction (10 yards),
     // deterministic test health and loot, local MMAP, no injected combat flags.
     private static (TrialWorld world,Director director) Scene(int count,int seed,int health,int rootRank,
-        bool enabled=true,bool resist=false,double duration=7)
+        bool enabled=true,bool resist=false,double duration=7,bool pursuit=true,int incoming=7)
     {
         Pathfinder paths=new();
         var terrain=paths.Map(Start,Start);
@@ -22,12 +22,13 @@ internal static partial class AutoPairs
         var index=new AreaIndex([..spawn]);
         List<Ability> skills=[new(5176,5177,10,1700,30),new(5185,5185,20,1500,40)];
         if(rootRank!=0) skills.Add(new(339,rootRank,12,1500,30));
-        TrialSpec spec=new("pair",1,215,rootRank==1062?18:8,200,210,[Quest],[],[..skills],34,7,Start:origin);
+        TrialSpec spec=new("pair",1,215,rootRank==1062?18:8,200,210,[Quest],[],[..skills],34,incoming,Start:origin);
         QuestPart[] goals=[new(Quest,123,0,count+1,spawn.Select(a=>a.Entry).ToArray(),[],[At(42)])];
         TrialTables tables=new(spawn.Select(p=>new TrialMob(p.Entry,1,p.Entry,1,7.5f,2)).ToArray(),
             [new(1,6,health)],spawn.Select(p=>new TrialDrop(p.Entry,123,100)).ToArray(),[]);
         var data=new TrialData(spec,tables,goals,index);
-        var world=new TrialWorld(data,seed,paths){LinkedMelee=true,RootResisted=resist,RootSeconds=duration};
+        var world=new TrialWorld(data,seed,paths){SocialAggro=true,Outdoors=true,SyntheticMelee=true,
+            RootResisted=resist,RootSeconds=duration,Pursuit=pursuit};
         world.StartWith(Quest);
         var s=world.Observe(0);
         var d=new Director(1,data.Contacts,index,new(),CombatExperience.Empty(),null){FieldQuests=true,EnablePairs=enabled};
@@ -98,6 +99,26 @@ internal static partial class AutoPairs
             world.MinHp>=Forecast.SafetyReserve && world.BadCommands==0;
     }
 
+    internal static void PreparationLimit()
+    {
+        var (world,d)=Scene(2,2026,108,339);
+        var s=world.Observe(1);
+        var shot=d.Step(s);
+        Require(shot.Forecast?.Plan?.RootRank==339,"expected prepared pair");
+        var plan=shot.Forecast!.Plan!;
+        var lower=s with {Units=s.Units.Select(u=>u.Id==plan.Other?u with {Level=u.Level-1}:u).ToArray()};
+        bool accepted=FieldSafety.Opening(lower,shot);
+        int retries=0;
+        string[] drops=["target","face","held","stale"];
+        for(int i=1;i<=4;i++)
+        {
+            var gap=new Receipt(s.Seq+i-1,shot,drops[i-1],s.Time+(i-1)*1.6+.05);
+            shot=d.Step(s with {Seq=s.Seq+i,Time=s.Time+i*1.6,Last=gap});
+            if(shot.Op==Op.Cast) retries++;
+        }
+        Console.WriteLine($"prepared pair other-level-changed={accepted} retries={retries} after=6.4s final={shot.Op}");
+        Require(!accepted && retries==3 && shot.Op!=Op.Cast,"pair preparation restarted or changed helper");
+    }
     private static void Dispatch()
     {
         var (world,d)=Scene(2,2026,108,339);
@@ -207,7 +228,9 @@ internal static partial class AutoPairs
 
     private static void FailedRoots(bool resist,bool follow=false)
     {
-        var (world,d)=Scene(2,2026,108,339,resist:resist,duration:.3);
+        // --r01-pairs explicitly keeps the M00 no-leash negative control.
+        // --m05-escape measures the same inputs with physical pursuit.
+        var (world,d)=Scene(2,2026,108,339,resist:resist,duration:.3,pursuit:!follow);
         var homes=world.Observe(0).Units.ToDictionary(u=>u.Id,u=>u.Pos);
         int first=0,tick=0,quiet=0,attackers=0;
         float drift=0;

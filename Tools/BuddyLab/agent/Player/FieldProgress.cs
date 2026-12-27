@@ -17,7 +17,7 @@ internal sealed class FieldProgress
     internal bool ComparePasses {get;init;}=true;
     private readonly FieldReview passes=new();
     internal static bool Dropped(Snapshot s)=>s.Last is
-        {Issued:false,Effect:"stale" or "held" or "stopped" or "cooldown" or "disconnected"};
+        {Issued:false,Effect:"stale" or "held" or "stopped" or "cooldown" or "disconnected" or "pending-readback"};
 
     // Technical pauses are distinct from a confirmed blockage or a stalled stride.
     internal static bool Paused(Snapshot s)=>s.LinkRecovering || Dropped(s) || s.Vitals?.Rooted==true ||
@@ -61,26 +61,50 @@ internal sealed class FieldProgress
         remaining=null;
     }
 
-    public ActionPlan? Watch(Snapshot s,Travel travel,IntentPlanner strategy,QuestAgenda? agenda=null)
+    public ActionPlan? Watch(Snapshot s,Travel travel,IntentPlanner strategy,QuestAgenda? agenda=null,
+        ObjectiveBudget? budget=null)
     {
         bool RewardAvailable()=>s.Journal?.Any(j=>s.CanTurnIn(j.Id) && agenda?.Cooling(j.Id,s.Time)!=true)==true;
         if(SeekReward && !RewardAvailable()) SeekReward=false;
         if(travel.Focus is not { } goal) return null;
         bool delivery=RequireObjective && goal.Job==Job.HandIn && goal.Quest==Primary && s.CanTurnIn(Primary);
         if(!delivery && goal.Job is not (Job.Search or Job.Hunt or Job.Gather)) return null;
-        if(Measure(s,goal,travel.Remaining,strategy.Scans) is not { } signal) return null;
+        var signal=Measure(s,goal,travel.Remaining,strategy.Scans);
+        if(!delivery && budget!=null && goal.Quest==Primary && budget.Primary==Primary)
+        {
+            if(Paused(s) || s.Combat || s.Dead || s.Blocked || s.Casting || s.Ui.Pane!=Pane.None ||
+                s.Units.Any(u=>u.Attacker && !u.Dead) || s.Bag is {Eating:true} or {Drinking:true} ||
+                budget.Quality!="observed" || s.Status(Primary)!=Stage.Active) return null;
+            var trail=budget.Route;
+            // Local pass evidence can fire earlier. With a full search trail,
+            // small net displacement alone cannot turn a single U-turn into a loop.
+            if(signal is {Passes:0} && !trail.Loop && trail.Active>0) signal=null;
+            if(trail.Loop) signal??=new(s.Seq,s.Time,Primary,
+                $"повторный бесплодный поиск · {trail.Active:F0} с, пройдено {trail.Distance:F0}",
+                trail.Active,trail.Distance,0,0);
+        }
+        else budget=null;
+        if(signal==null) return null;
         var message=signal.Reason;
         if(delivery) return DeliveryLoop(s,travel,goal,message,agenda);
-        travel.Defer(goal.Key,s.Time+180);
+        if(budget!=null && agenda?.Primary==Primary && travel.TryDetour(s,goal))
+        {
+            budget.Review("change-approach","shorter-path-or-source",s.Time+90);
+            budget.Route.Reset();
+            Start(s);passes.Clear();
+            return new(s.Moving?Op.Halt:Op.Wait,message+" · проверяю другой подход");
+        }
         if(agenda!=null)
         {
             var repeatedSites=passes.RepeatedSearches(signal.Time-signal.Elapsed)
                 .Where(k=>k!=goal.Key && travel.Allowed(k,s.Time)).Distinct().ToArray();
-            foreach(var site in repeatedSites) travel.Defer(site,s.Time+180);
+            foreach(var site in repeatedSites) travel.Defer(site,s.Time+180,message);
             if(repeatedSites.Length>0) message+=$" · повторных мест поиска ещё {repeatedSites.Length}";
         }
-        strategy.SkipArea(s,180,goal.Job==Job.Search?goal.Target:null);
+        strategy.SkipArea(s,travel,goal,message,180,agenda);
         SeekReward=RewardAvailable();
+        budget?.Review(SeekReward?"seek-reward":"search-deferred","source-or-retry",s.Time+180);
+        budget?.Route.Reset();
         bool repeated=s.Time-lastFailure<240;
         lastFailure=s.Time;
         Start(s);
@@ -98,7 +122,8 @@ internal sealed class FieldProgress
         passes.Clear();
         if(agenda!=null && travel.TryDetour(s,goal))
             return new(s.Moving?Op.Halt:Op.Wait,message+" · обхожу препятствие на пути к сдаче");
-        travel.Defer(goal.Key,s.Time+(agenda!=null?DeliveryRetry:180));
+        if(agenda!=null) travel.Defer(s,goal,message,DeliveryRetry,agenda);
+        else travel.Defer(goal.Key,s.Time+180,message);
         return new(s.Moving?Op.Halt:Op.Wait,message+" · откладываю подход к получателю",goal.Quest);
     }
     // Both the live guard and the paired replay use this same measurement.
@@ -119,7 +144,7 @@ internal sealed class FieldProgress
         // hearth. Split the leg before replacing the last known position.
         if(state!=null && DisconnectedLeg(last,previous,s))
         {
-            if(s.Time<last) Start(s); else PauseSearch(s);
+            if(s.Time<last || previous.Flat(s.Pos)>45) Start(s); else PauseSearch(s);
             passes.Clear();
         }
         if(Paused(s))

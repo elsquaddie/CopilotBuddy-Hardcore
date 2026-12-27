@@ -33,7 +33,7 @@ internal sealed class AreaIndex
     }
     public IEnumerable<Spawn> Sources(int entry)=>entries[entry];
     public bool HasSources(QuestPart work)=>work.Creatures.Any(entries.Contains) || work.Objects.Any(id=>entries.Contains(-id));
-    private IEnumerable<Spawn> Around(Point point,float radius)
+    internal IEnumerable<Spawn> Around(Point point,float radius)
     {
         var (x,y)=Cell(point);
         int n=(int)Math.Ceiling(radius/60);

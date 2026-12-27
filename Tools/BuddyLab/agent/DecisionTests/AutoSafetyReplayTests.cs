@@ -1,6 +1,6 @@
 internal static class AutoSafetyReplayTests
 {
-    private static Dictionary<long,FieldRow> Read(string date,params long[] ids)
+    internal static Dictionary<long,FieldRow> Read(string date,params long[] ids)
     {
         var path=Path.Combine(Paths.Root,"datasets","agent",$"field-{date}.jsonl");
         var markers=ids.Select(id=>$"\"Seq\":{id},").ToArray();
@@ -11,7 +11,7 @@ internal static class AutoSafetyReplayTests
         return rows;
     }
 
-    private static Director Player(Snapshot s)
+    internal static Director Player(Snapshot s)
     {
         var d=new Director(false,rite:true,autonomous:true,experience:CombatExperience.Empty()){FieldQuests=true};
         if(!SpinWait.SpinUntil(()=>{d.Warm(s);return d.Ground(s)!=null;},TimeSpan.FromSeconds(8)))
@@ -34,6 +34,13 @@ internal static class AutoSafetyReplayTests
         if(!valid) errors.Add(reason);
     }
 
+    private static void DispatchDefense(Snapshot frame,ActionPlan a,Snapshot invalid)
+    {
+        Snapshot Next(Snapshot f)=>f with {Time=frame.Time+.1,Seq=frame.Seq+1};
+        int fresh=AutoTargets.Calls(frame,Next(frame),a),obsolete=AutoTargets.Calls(frame,Next(invalid),a);
+        Console.WriteLine($"dispatch {frame.Seq} {a.Op} {a.Spell} telemetry={a.TelemetryDefense} fresh={fresh} obsolete={obsolete}");
+        if(fresh!=1 || obsolete!=0) throw new InvalidDataException("defense dispatch "+a.Op);
+    }
     internal static void GuardedSites()
     {
         Pilot.UseLocalIndex();
@@ -100,6 +107,7 @@ internal static class AutoSafetyReplayTests
         var roots=Decide(duel,close,"second attacker in melee");
         if(roots.Op!=Op.Cast || roots.Spell!=339 || roots.Id!=close.Units.Single(u=>u.Attacker && u.Entry==2970).Id ||
             !FieldSafety.Allowed(close,roots)) throw new InvalidDataException("missed control window");
+        DispatchDefense(close,roots,close with {Units=close.Units.Where(u=>u.Id==roots.Id).ToArray()});
         var split=Clean(22446);
         if(Decide(Player(split),split,"77 percent under HoT") is not {Op:Op.Cast,Spell:339})
             throw new InvalidDataException("unnecessary early direct heal");
@@ -108,6 +116,7 @@ internal static class AutoSafetyReplayTests
         if(kite is not {Op:Op.Kite,Point:Point end} || !FieldSafety.Allowed(rooted,kite) ||
             end.Flat(rooted.Units.Single(u=>u.Id==roots.Id).Pos)<8)
             throw new InvalidDataException("no separation after roots");
+        DispatchDefense(rooted,kite,split);
         var apart=rooted with {Time=rooted.Time+1.8,Seq=rooted.Seq+20,Pos=end,Moving=false,Motion=null};
         var hit=Decide(duel,apart,"resume first target after separation");
         if(hit.Op!=Op.Cast || hit.Id!=apart.Target || hit.Spell==339 || !FieldSafety.Allowed(apart,hit))
@@ -143,6 +152,7 @@ internal static class AutoSafetyReplayTests
         if(rescue is not {Op:Op.Potion,Item:118} || !FieldSafety.Allowed(emergency,rescue) ||
             FieldSafety.Allowed(emergency with {Hp=77},rescue) || FieldSafety.Allowed(emergency with {Medicine=null},rescue))
             throw new InvalidDataException("emergency potion outside its window");
+        DispatchDefense(emergency,rescue,emergency with {Medicine=null});
         var injured=safe with {Hp=59,Mana=18,Medicine=bag,Resources=[],Last=null,Moving=false};
         var bandage=Decide(Player(injured),injured,"first aid");
         if(bandage is not {Op:Op.Bandage,Item:1251} || !FieldSafety.Allowed(injured,bandage) ||
@@ -497,7 +507,7 @@ internal static class AutoSafetyReplayTests
         }
     }
 
-    private static void ReturnFromCamp(List<string> errors)
+    internal static void ReturnFromCamp(List<string> errors)
     {
         long[] ids=[12300,12398,12711,12785,12800,12900,13000,13100,13200,13300,13400,13500,13600,13700,13793,16096];
         var rows=Read("20261221-101918",[..ids,4299,4355,21379,21455,33858,36911,36915,46196,46200]);
@@ -774,7 +784,7 @@ internal static class AutoSafetyReplayTests
         }
     }
 
-    private static (ActionPlan action,Snapshot frame) AwaitRoute(Director d,Snapshot s)
+    internal static (ActionPlan action,Snapshot frame) AwaitRoute(Director d,Snapshot s)
     {
         var tick=System.Diagnostics.Stopwatch.StartNew();
         var frame=s;
@@ -937,7 +947,7 @@ internal static class AutoSafetyReplayTests
             "merge water before destroying junk");
     }
 
-    private static void LastFight(List<string> errors)
+    internal static void LastFight(List<string> errors)
     {
         var rows=Read("20261221-055246",9733,9779,24126,24128,24189,24190,24222,24223,24262,24263,24264,24265,24266);
         var pair=rows[9733].Frame;
@@ -986,8 +996,10 @@ internal static class AutoSafetyReplayTests
             !FieldSafety.DefenseAllowed(blind with {LinkRecovering=false},exit) &&
             !FieldSafety.DefenseAllowed(blind with {Units=[]},exit) &&
             !FieldSafety.DefenseAllowed(blind,exit with {Op=Op.Walk}),"safe emergency exit on reacquisition");
+        DispatchDefense(blind,exit with {TelemetryDefense=true},blind with {Units=[]});
         var before=rows[24126].Frame;
         var after=rows[24128].Frame;
+        Console.WriteLine($"archived opening 24126->{after.Seq} admission={FieldSafety.Admission(before,opening)} hp={before.Hp} cost={opening.Forecast?.DamagePct} neighbors={before.Neighbors(before.Units.First(u=>u.Id==opening.Id))} action={opening.Op} spell={opening.Spell} mana={before.Mana} link={before.LinkRecovering}");
         var near=duo[0] with {Attacker=false,Hostile=true,Aggro=15};
         near=near with {Pos=before.Pos with {X=before.Pos.X+Passage.Buffer(near)+4}};
         var corridor=before with {LinkRecovering=true,Units=[near],ForecastPositions=null};
@@ -995,7 +1007,10 @@ internal static class AutoSafetyReplayTests
         Verify(errors,!corridor.Calm && FieldSafety.Allowed(corridor,away) &&
             !FieldSafety.Allowed(corridor,away with {Point=before.Pos with {X=before.Pos.X+3}}),
             "link settling must still permit safe travel away from a hostile");
-        Verify(errors,FieldSafety.Allowed(before,opening) &&
+        // With current assistance data this archived shot already has two helpers.
+        // DispatchChecks independently compares a legal solo shot with link loss.
+        Verify(errors,FieldSafety.Admission(before,opening)==PullAdmission.Threat &&
+            !FieldSafety.Allowed(before,opening) &&
             !FieldSafety.Allowed(before with {LinkRecovering=true},opening) &&
             !ExecutionLane.Current(before,after with {LinkRecovering=true},new(before.Seq,opening,0)),
             "unstable repeat of fatal opening");
@@ -1007,6 +1022,7 @@ internal static class AutoSafetyReplayTests
             Verify(errors,action.Op==Op.Heal && FieldSafety.DefenseAllowed(s,action) &&
                 (id!=24189 || action.Spell==5186),"emergency heal "+id);
             var fresh=rows[next].Frame with {LinkRecovering=true};
+            DispatchDefense(s,action,s with {Vitals=s.Vitals! with {Silenced=true}});
             Verify(errors,ExecutionLane.Current(s,fresh,new(id,action,0)) &&
                 ExecutionLane.Check(fresh,action,fresh.Time,180,true,false)=="ready" &&
                 ExecutionLane.Check(fresh,action,fresh.Time,308,true,false)=="stale" &&

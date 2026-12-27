@@ -569,7 +569,7 @@ if($Mode -eq 'F31'){
             $background=if($live.answer.Capture.State -eq 'minimized'){' WoW свёрнут, работают данные клиента.'}
                 elseif($live.answer.Capture.State -eq 'telemetry'){' Данные клиента подтверждены, захват изображения восстанавливается.'}
                 else{''}
-            $runningId=& "$PSScriptRoot/FieldRelease.ps1" -Snapshot $live
+            $runningId=& "$PSScriptRoot/FieldRelease.ps1" -Snapshot $live -ExpectedSession $row.session
             Write-Output "BuddyLab active ($($live.endpoint)) · $runningId · оба модуля подтверждены.$background E3 $($live.answer.Advice.Tactics), E4 $($live.answer.Advice.PaceSamples). $($live.answer.Action.Reason)"
             return
         }

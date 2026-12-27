@@ -1,3 +1,67 @@
+// A selected row belongs to a single opening of one trainer. Opaque row tokens
+// can identify a rank in the observed book but never index a spell catalogue.
+internal sealed partial record TrainerMenu
+{
+    internal bool Owns(ulong id,int entry)=>Version>0 && Owner!=0 && Owner==id && Entry>0 && Entry==entry;
+
+    internal static bool Matches(CampFrame town,ulong owner,Lesson lesson)=>
+        town.Menu is {} menu && lesson.Menu==menu &&
+        town.Shops.Where(n=>n.Id==owner).Take(2).ToArray() is [{Reach:true} npc] &&
+        menu.Owns(owner,npc.Entry) && npc.Trade==lesson.Trade &&
+        (npc.Trainer || Secondary.Trades.ContainsKey(npc.Trade)) && Listed(town,lesson);
+
+    private static bool Listed(CampFrame town,Lesson lesson)=>town.Loaded &&
+        lesson is {Index:>0,Token:>0,Price:>=0} && !string.IsNullOrWhiteSpace(lesson.Name) &&
+        town.Lessons.Contains(lesson) && town.Lessons.Count(l=>l.Index==lesson.Index || l.Token==lesson.Token)==1;
+
+    internal static bool CanVisit(CampFrame town,int skill)
+    {
+        if(town.Skills is not {} known || skill<=0) return false;
+        if(Secondary.Trades.ContainsKey(skill)) return true;
+        if(!ProfessionFrame.IsPrimary(skill) || town.Professions is not {} observed ||
+            observed.Find(skill)?.Known!=known.Contains(skill)) return false;
+        if(known.Contains(skill)) return true;
+        if(observed.Skills!.Any(x=>ProfessionFrame.IsPrimary(x.Skill) && x.Known!=known.Contains(x.Skill)))
+            return false;
+        return ProfessionFrame.Selected(known,observed.Primary).Contains(skill);
+    }
+
+    internal static bool MayLearn(CampFrame town,ulong owner,Lesson lesson,int level,bool simulation)
+    {
+        if(lesson.Price>town.Coins || !Matches(town,owner,lesson)) return false;
+        if(lesson.Trade==0)
+            return lesson.Rank==null && town.KnownLessonTokens?.Contains(lesson.Token)==false;
+        if(!CanVisit(town,lesson.Trade)) return false;
+        bool known=town.Skills!.Contains(lesson.Trade);
+        var fact=town.Professions?.Find(lesson.Trade);
+        if(fact?.Known!=known) return false;
+        if(lesson.Rank is {} rank)
+            return simulation && ValidRank(level,rank,fact,town.Professions!.Book);
+        if(known) return false;
+        if(Secondary.Trades.ContainsKey(lesson.Trade)) return lesson.Price<=100;
+        return simulation && town.Professions!.DruidTrial && lesson.TeachingSpell is >0 &&
+            lesson.TeachingLevel is >=0 && level>=lesson.TeachingLevel;
+    }
+
+    private static bool ValidRank(int level,TradeRank rank,ProfessionSkill fact,int[]? book)
+    {
+        if(rank is not {Required:>=0,Cap:>0,Level:>=0,Learned:>0} || level<rank.Level ||
+            book?.Contains(rank.Learned)!=false) return false;
+        return fact.Known==true
+            ? fact is {Value:int value,Cap:>0} && value>=rank.Required && value<=fact.Cap && fact.Cap<rank.Cap
+            : fact.Known==false && fact.Value is null or 0 && fact.Cap is null or 0 && rank.Required==0;
+    }
+
+    internal static bool Weapon(LocalFrame state,LocalNpc npc,LocalCourse course)
+    {
+        if(ProfessionFrame.IsPrimary(course.Skill) || Secondary.Trades.ContainsKey(course.Skill) ||
+            state.Menu!=npc.Id || state.Npcs.Count(n=>n.Id==npc.Id)!=1 || !npc.Lessons.Contains(course) ||
+            npc.Lessons.Count(row=>row.Skill==course.Skill)!=1) return false;
+        return state.Trainer is {} menu && menu==course.Menu && menu.Owns(npc.Id,npc.Entry) &&
+            course.Index>0 && npc.Lessons.Count(row=>row.Index==course.Index)==1;
+    }
+}
+
 // A permit is short-lived and bound to the running character and client.
 // The bridge checks it independently of both the launcher and the player.
 internal sealed record FieldPermit(int Pid,string Character,long Expires,string Owner,int Level,int Map,int Zone)
@@ -381,12 +445,12 @@ internal sealed class FieldSafety
             npc.Pos.Distance(s.Pos)>5) return false;
         if(a.Op==Op.VisitMaster) return frame.Menu==0 && s.Ui.Pane is Pane.None or Pane.Gossip;
         if(s.Ui.Pane!=Pane.Trainer || frame.Menu!=a.Id) return false;
-        return a.Op==Op.LeaveMaster || a.Course is {Cost:>=0} c && s.Level>=c.Level &&
+        return a.Op==Op.LeaveMaster || frame.Trainer!=null && a.Course is {Cost:>=0} c && s.Level>=c.Level &&
             frame.Reserve>=0 && (long)c.Cost+frame.Reserve<=frame.Coins &&
-            !frame.Skills.Contains(c.Skill) && npc.Lessons.Contains(c) && npc.Lessons.Count(l=>l.Skill==c.Skill)==1;
+            !frame.Skills.Contains(c.Skill) && TrainerMenu.Weapon(frame,npc,c);
     }
 
-    private static bool Service(Snapshot s,ActionPlan a)
+    private static bool Service(Snapshot s,ActionPlan a,bool simulation)
     {
         if(!s.Calm || s.Moving || s.Casting || s.Camp is not { } c) return false;
         if(a.Op is Op.StudyRecipe or Op.InspectBook)
@@ -395,7 +459,8 @@ internal sealed class FieldSafety
             return !s.Guarding && !s.Returning && s.Ui.Pane==Pane.None && a.Pouch is {CanEquip:true} bag &&
                 bag.Item==a.Item && bag==c.Pouch;
         if(a.Id==0 || c.Shops.FirstOrDefault(x=>x.Id==a.Id && x.Reach) is not { } shop) return false;
-        bool teacher=shop.Trainer || shop.Trade>0 && Secondary.Trades.ContainsKey(shop.Trade);
+        bool teacher=shop.Trade==0?shop.Trainer:Secondary.Trades.ContainsKey(shop.Trade) ||
+            simulation && shop.Trainer && TrainerMenu.CanVisit(c,shop.Trade);
         bool market=shop.Vendor && s.Ui.Pane==Pane.Merchant && c.Loaded;
         return a.Op switch
         {
@@ -405,8 +470,8 @@ internal sealed class FieldSafety
             Op.ConfirmHome=>shop.Inn && s.Bag?.BindPrompt==true,
             Op.ChooseService=>s.Ui.Pane==Pane.Gossip && !s.Ui.Greeting,
             Op.LeaveService=>s.Ui.Pane is Pane.Gossip or Pane.Trainer or Pane.Merchant,
-            Op.Learn=>teacher && s.Ui.Pane==Pane.Trainer && c.Loaded && a.Training is {Price:>=0} lesson &&
-                lesson.Price<=c.Coins && (lesson.Trade==0 || lesson.Price<=100 && c.Skills?.Contains(lesson.Trade)==false) && lesson.Trade==shop.Trade && c.Lessons.Contains(lesson),
+            Op.Learn=>teacher && s.Ui.Pane==Pane.Trainer && a.Training is {} lesson &&
+                TrainerMenu.MayLearn(c,a.Id,lesson,s.Level,simulation),
             Op.BuyRecipe=>market && a.Book is {Price:>0} r && r.Item==a.Item && r.Price<=c.Coins && c.Recipes?.Contains(r)==true,
             Op.BuyBag=>market && a.Pouch is { } pouch && pouch==c.Pouch && pouch.Item==a.Item && pouch.CanBuy(s),
             Op.Sell=>market && a.Sale is {Count:>0,Guid:>0} j && j.Item==a.Item && c.Junk.Contains(j) &&
@@ -442,56 +507,77 @@ internal sealed class FieldSafety
     private static bool GuardReady(Snapshot s,ulong source,Actor mob)=>ResourceGuard(s,source)
         ?s.CanEngage(mob,true,true):s.CanEngage(mob,true) && s.Neighbors(mob)==0;
 
-    // Ordinary travel stays outside the full buffer. Only a deliberate final
-    // approach to a verified sentry can use part of its own buffer.
-    internal static bool ClearWalk(Snapshot s,ActionPlan action,Point at)
+    // The same body, source and objective must still justify both the stride
+    // and the spell. A training journey can identify its own target only.
+    private static bool Purpose(Snapshot s,ActionPlan a,Actor mob,ulong journeyTarget)
     {
-        if(s.LinkRecovering && (action.HuntApproach || action.GuardedSource!=0)) return false;
-        if(action.HuntApproach)
-        {
-            var prey=s.Units.FirstOrDefault(u=>u.Id==action.Id);
-            if(action.RoadEnd is Point end)
-                return prey!=null && action.GuardedSource==0 && action.Quest==0 &&
-                    Passage.BlocksRoad(s,prey,end) && s.CanPosition(prey,end) &&
-                    !Passage.Unsafe(s,at) && at.Distance(prey.Pos)<=s.OpeningRange &&
-                    at.Flat(prey.Pos)<s.Pos.Flat(prey.Pos);
-            if(prey==null || action.GuardedSource!=0 || !s.CanPosition(prey) || s.Guarding || s.Returning ||
-                (action.Quest==0 ? s.Objective(prey) || !s.ExperienceTarget(prey,approach:true) :
-                    !s.Wants(action.Quest,prey.Entry))) return false;
-        }
-        if(action.GuardedSource==0) return !Passage.Unsafe(s,at,margin:s.LinkRecovering?5:0);
-        var guard=s.Units.FirstOrDefault(u=>u.Id==action.Id);
-        if(guard==null || action.JumpExit!=null || !Guarded(s,action.Quest,action.GuardedSource,guard) ||
-            !GuardReady(s,action.GuardedSource,guard) || Passage.Unsafe(s,at,guard.Id)) return false;
-        var there=s with {Pos=at};
-        float clearance=Math.Min(Passage.Clearance(guard.Pos,s.Pos,at),Passage.Clearance(s.Ahead(guard),s.Pos,at));
-        if(clearance<guard.Aggro+5 || !GuardReady(there,action.GuardedSource,guard)) return false;
-        // A distant safe corridor may first turn away from the target (a ridge,
-        // for example). Only a final firing position may enter its outer buffer.
-        return there.GuardInRange(guard) || !s.GuardInRange(guard) && !Passage.Unsafe(s,at);
-    }
-
-    internal static bool Opening(Snapshot s,ActionPlan a)
-    {
-        if(s.LinkRecovering || s.Combat || s.Units.Any(u=>u.Attacker && !u.Dead)) return false;
-        var mob=s.Units.FirstOrDefault(u=>u.Id==a.Id);
-        if(a.LootGuard!=0 && (s.Slots<2 || mob==null || !s.Units.Any(u=>u.Id==a.LootGuard &&
+        if(a.LootGuard!=0 && (s.Slots<2 || !s.Units.Any(u=>u.Id==a.LootGuard &&
             u.Dead && u.OwnLoot && (a.RoadEnd==null || u.Pos==a.RoadEnd) &&
             Math.Min(Passage.Clearance(mob.Pos,s.Pos,u.Pos),Passage.Clearance(s.Ahead(mob),s.Pos,u.Pos))<Passage.Buffer(mob)))) return false;
         if(a.RoadEnd is Point end)
-            return mob!=null && !s.Moving && a.Quest==0 && !a.ExperiencePull && a.GuardedSource==0 &&
-                (a.Forecast?.Plan is {} road?Passage.RoadCandidate(s,mob,end) && road.Allows(s,mob,a):
-                    Passage.BlocksRoad(s,mob,end) && s.CanEngage(mob,road:end)) &&
-                mob.Pos.Distance(s.Pos)<=s.OpeningRange && a.Forecast?.Fits(s,mob)==true;
-        return mob is {Dead:false,Free:true,Elite:false,Sight:true} && s.Ui.Pane==Pane.None &&
-            (a.ExperiencePull?a.Quest==0 && a.GuardedSource==0 && !s.Moving && !s.Objective(mob) &&
-                (a.Forecast?.Plan==null?s.ExperienceTarget(mob):s.ExperienceCandidate(mob)):
-                a.GuardedSource==0?s.Wants(a.Quest,mob.Entry):!s.Moving && s.GuardInRange(mob) && Guarded(s,a.Quest,a.GuardedSource,mob)) &&
-            (a.Forecast?.Plan is {} plan ? plan.Allows(s,mob,a) :
-                ResourceGuard(s,a.GuardedSource)?s.CanEngage(mob,true,true):
-                s.CanPullGroup(mob) && s.CanEngage(mob,a.GuardedSource!=0)) &&
-            a.Forecast?.Fits(s,mob)==true;
+            return a.Quest==0 && !a.ExperiencePull && a.GuardedSource==0 && Passage.RoadCandidate(s,mob,end);
+        if(a.GuardedSource!=0)
+            return !a.ExperiencePull && !a.HuntApproach && a.LootGuard==0 && Guarded(s,a.Quest,a.GuardedSource,mob);
+        if(a.ExperiencePull || a.HuntApproach && a.Quest==0)
+            return a.Quest==0 && !s.Objective(mob) && s.ExperienceCandidate(mob,approach:a.Op==Op.Walk);
+        return s.Wants(a.Quest,mob.Entry) || journeyTarget==mob.Id;
     }
+
+    private static bool Approach(Snapshot s,ActionPlan a,Actor mob,Point at)
+    {
+        if(a.GuardedSource==0)
+            return a.HuntApproach && s.CanPosition(mob,a.RoadEnd) && !Passage.Unsafe(s,at) &&
+                (a.RoadEnd==null || at.Distance(mob.Pos)<=s.OpeningRange && at.Flat(mob.Pos)<s.Pos.Flat(mob.Pos));
+        // Only a final firing position can enter a verified sentry's buffer.
+        if(a.JumpExit!=null || !GuardReady(s,a.GuardedSource,mob) || Passage.Unsafe(s,at,mob.Id)) return false;
+        var there=s with {Pos=at};
+        float clearance=Math.Min(Passage.Clearance(mob.Pos,s.Pos,at),Passage.Clearance(s.Ahead(mob),s.Pos,at));
+        return clearance>=mob.Aggro+5 && GuardReady(there,a.GuardedSource,mob) &&
+            (there.GuardInRange(mob) || !s.GuardInRange(mob) && !Passage.Unsafe(s,at));
+    }
+
+    // A fresh frame is mandatory even after a successful approach. A positive
+    // stride verdict is never a lease to fire. Defense has its own permission.
+    internal static PullAdmission Admission(Snapshot s,ActionPlan a,ulong journeyTarget=0)
+    {
+        if(s.Combat || s.Units.Any(u=>u.Attacker && !u.Dead)) return PullAdmission.Defend;
+        if(s.Work==null || s.Journal==null || s.LinkRecovering || s.Vitals is not {Max:>0,MaxHealth:>0} v ||
+            a.Id==0 || s.Units.FirstOrDefault(u=>u.Id==a.Id) is not {Level:>0,Health:>0} mob)
+            return PullAdmission.Missing;
+        if(s.Blocked || s.Dead || s.Guarding || s.Returning || s.Parking || s.Ui.Pane!=Pane.None ||
+            !TravelState.Allowed(s,a) || s.Bag?.BindPrompt==true || mob.Dead || !mob.Free)
+            return PullAdmission.Unavailable;
+        // A neutral creature can be observed or isolated by a safe stride.
+        // CanPosition and the entire projected aggro corridor still apply.
+        // A visible target needs zero helpers at the proposed firing point.
+        bool scouting=a is {Op:Op.Walk,HuntApproach:true,Quest:>0,GuardedSource:0,RoadEnd:null,LootGuard:0,Point:Point atGoal} &&
+            !mob.Hostile && (!mob.Sight || (s with {Pos=atGoal}).Neighbors(mob)==0);
+        if(mob.Elite || !scouting && s.Neighbors(mob)!=(a.Forecast?.Plan==null?0:1)) return PullAdmission.Threat;
+        if(!Purpose(s,a,mob,journeyTarget)) return PullAdmission.Purpose;
+        if(a.Op==Op.Walk)
+            return a.Forecast==null && a.Point is Point at && at.Distance(s.Pos)<=13.5f && Pilot.Inside(s.Map,at) &&
+                Approach(s,a,mob,at)?PullAdmission.Approach:PullAdmission.Threat;
+        if(a.Op!=Op.Cast || a.Forecast is not {} f ||
+            v.Skills.FirstOrDefault(k=>k.Rank==a.Spell && k.Base is 5176 or 8921) is not {} skill)
+            return PullAdmission.Missing;
+        if(!mob.Sight || s.Moving || DecisionV2.Unavailable(skill,v,s)!=null ||
+            !skill.InRange(mob.Pos.Distance(s.Pos),a.GuardedSource==0) ||
+            a.GuardedSource!=0 && !s.GuardInRange(mob) ||
+            a.RoadEnd!=null && mob.Pos.Distance(s.Pos)>s.OpeningRange)
+            return PullAdmission.Unavailable;
+        var verdict=f.Validate(s,mob);
+        if(verdict!=PullAdmission.Open) return verdict;
+        bool ready=f.Plan is {} plan ? plan.Allows(s,mob,a) :
+            s.CanEngage(mob,a.GuardedSource!=0,ResourceGuard(s,a.GuardedSource),a.RoadEnd);
+        return ready ? PullAdmission.Open : PullAdmission.Threat;
+    }
+
+    internal static bool ClearWalk(Snapshot s,ActionPlan a,Point at)=>
+        a.HuntApproach || a.GuardedSource!=0 || a.LootGuard!=0 || a.RoadEnd!=null
+            ? a.Point==at && Admission(s,a)==PullAdmission.Approach
+            : !Passage.Unsafe(s,at,margin:s.LinkRecovering?5:0);
+
+    internal static bool Opening(Snapshot s,ActionPlan a)=>Admission(s,a)==PullAdmission.Open;
 
     // Shared by Player and Bridge. Always test once more against a newer
     // snapshot before execution, including the target and dialog identity.
@@ -544,6 +630,20 @@ internal sealed class FieldSafety
             .OrderBy(j=>(long)j.Price*j.Count).ThenBy(j=>j.Guid).FirstOrDefault();
     }
 
+    // An open loot pane is not a lease on the original unit. Resource
+    // containers have no Actor and keep the existing gather/readback path.
+    internal static bool BodyAccess(Snapshot s,Actor body)=>!s.LinkRecovering && !s.Casting &&
+        s.CanLoot(body) && !Passage.Unsafe(s,s.Pos);
+
+    internal static bool ObjectAccess(Snapshot s)=>!s.LinkRecovering && !s.Casting && !Passage.Unsafe(s,s.Pos);
+
+    private static bool OwnWindow(Snapshot s,ActionPlan action)
+    {
+        if(!ObjectAccess(s)) return false;
+        var actor=s.Units.FirstOrDefault(u=>u.Id==action.Id);
+        return actor==null ? action.Identity?.Life==null : BodyAccess(s,actor);
+    }
+
     internal static int QuestLoot(Snapshot s)=>s.Ui is {Pane:Pane.Loot,LootId:>0,LootItems:{Length:>0} ids} &&
         s.Work!=null ? s.Work.FirstOrDefault(w=>w.Item>0 && w.Current<w.Need &&
             s.Status(w.Quest)==Stage.Active && ids.Contains(w.Item))?.Item??0 : 0;
@@ -578,10 +678,13 @@ internal sealed class FieldSafety
         };
     }
 
-    internal static bool Allowed(Snapshot s,ActionPlan action)
+    internal static bool Allowed(Snapshot s,ActionPlan action)=>Allowed(s,action,simulation:false);
+
+    internal static bool Allowed(Snapshot s,ActionPlan action,bool simulation)
     {
         if(action.Op is Op.Stop or Op.Done or Op.Halt or Op.Wait) return true;
         if(!Eligible(s) || action.JumpExit!=null && !Landing(s,action) || !TravelState.Allowed(s,action)) return false;
+        if(action.Trade!=null) return simulation && TradeEvidence.Allowed(s,action);
         bool danger=s.Combat || s.Units.Any(u=>u.Attacker && !u.Dead);
         bool attacker=action.Id!=0 && s.Units.Any(u=>u.Id==action.Id && u.Attacker && !u.Dead);
         int? spell=s.Vitals?.Skills.FirstOrDefault(k=>k.Rank==action.Spell)?.Base;
@@ -609,7 +712,7 @@ internal sealed class FieldSafety
                     t.Spell==action.Spell && s.ItemReady(t) && s.Units.Any(u=>u.Id==action.Id && u.Entry==t.Target &&
                         u.Sight && !u.Hostile && !u.Dead && u.Pos.Distance(s.Pos)<=t.Range && !Passage.Unsafe(s,u.Pos))),
             Op.VisitVendor or Op.VisitTrainer or Op.VisitInn or Op.ConfirmHome or Op.ChooseService or Op.LeaveService or
-                Op.BuyBag or Op.EquipBag or Op.Sell or Op.Learn or Op.StockWater or Op.BuyRecipe or Op.InspectBook or Op.StudyRecipe=>Service(s,action),
+                Op.BuyBag or Op.EquipBag or Op.Sell or Op.Learn or Op.StockWater or Op.BuyRecipe or Op.InspectBook or Op.StudyRecipe=>Service(s,action,simulation),
                 Op.Equip=>s.Calm && s.Ui.Pane==Pane.None && action.Item>0 && s.Bag?.Wear?.Item==action.Item,
                 Op.Hearth=>s.Calm && !HearthState.Moving(s) && !s.Casting && s.Ui.Pane==Pane.None && action.Item==6948 && s.Bag?.CanHearth==true,
                 Op.StockReagent or
@@ -617,13 +720,13 @@ internal sealed class FieldSafety
             Op.Walk=>step && !danger && s.Ui.Pane==Pane.None && s.Hp>=60 && ClearWalk(s,action,action.Point!.Value),
             Op.CloseRange=>step && Closing(s,action,action.Point!.Value),
             Op.Interact=>!danger && s.Ui.Pane==Pane.None && action.Id!=0 &&
-                (s.Sources?.Any(u=>u.Id==action.Id && u.Reach)==true ||
-                s.Units.Any(u=>u.Id==action.Id && s.CanLoot(u))),
-            Op.Gather=>!danger && s.Ui.Pane==Pane.None && s.Slots>0 && action.Id!=0 &&
-                s.Resources?.Any(r=>r.Id==action.Id && r.Reach && (s.Wants(action.Quest,r.Entry,true) ||
+                (s.Units.FirstOrDefault(u=>u.Id==action.Id && u.Dead) is {} body ? BodyAccess(s,body) :
+                    action.Identity?.Life==null && s.Sources?.Any(u=>u.Id==action.Id && u.Reach)==true),
+            Op.Gather=>!danger && s.Ui.Pane==Pane.None && s.Slots>0 && action.Id!=0 && ObjectAccess(s) &&
+                s.Resources?.Any(r=>r.Id==action.Id && r.Reach && !Passage.Unsafe(s,r.Pos) && (s.Wants(action.Quest,r.Entry,true) ||
                     action.Quest==0 && CacheClear(s,r)))==true,
             Op.TakeLoot or Op.LeaveLoot=>!danger && s.Ui.Pane==Pane.Loot && action.Id!=0 && action.Id==s.Ui.LootId &&
-                (action.Item==0 || action.Item==QuestLoot(s)),
+                (action.Op==Op.LeaveLoot || OwnWindow(s,action)) && (action.Item==0 || action.Item==QuestLoot(s)),
             Op.Drink=>!danger && s.Mana<80 && action.Item>0 && action.Item==s.Bag?.Drink,
             Op.Eat=>!danger && s.Hp<88 && action.Item>0 && action.Item==s.Bag?.Food,
             Op.SelectOffer=>!danger && s.Ui.Pane==Pane.Gossip && s.CanAccept(action.Quest) &&

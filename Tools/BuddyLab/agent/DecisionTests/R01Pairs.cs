@@ -1,7 +1,7 @@
 using System.Text.Json;
 
-// LinkedMelee also controls social aggro and outdoor travel. Keep that physics
-// unchanged, but rebuild the observation as Bridge/Observation does for f31.
+// Preserve the original diagnostic. The control world explicitly selects its
+// social and outdoor conditions, independently of the observed melee profile.
 internal static partial class AutoPairs
 {
     private static Snapshot Indexed(Snapshot s)=>s with
@@ -71,7 +71,7 @@ internal static partial class AutoPairs
         var work=JsonSerializer.Deserialize<QuestPart[]>(objectives)!.Single(x=>x.Quest==487);
         var data=new TrialData(spec,tables,
             [work with {Creatures=spawns.Select(m=>m.Entry).Distinct().ToArray()}],index);
-        var world=new TrialWorld(data,2026,paths){LinkedMelee=true};
+        var world=new TrialWorld(data,2026,paths){SocialAggro=true,Outdoors=true,IndexedProfiles=true};
         world.StartWith(487);
         var s=Indexed(world.Observe(0)) with {Work=[work]};
         var a=s.Units.Single(u=>u.Entry==2152 && u.Pos==first.Pos);
@@ -130,6 +130,7 @@ internal static partial class AutoPairs
         Require(ids.Contains(2949) && ids.Contains(2950) && !Assistance.KnownMelee(2949) &&
             !Assistance.KnownMelee(2950),"negative control changed");
         CompareFixtures();
+        Console.WriteLine("CONTROL: historical R01.1 pursuit with no leash. Not a readiness test.");
         FailedRoots(true,true);
         FailedRoots(false,true);
         LeashControl();

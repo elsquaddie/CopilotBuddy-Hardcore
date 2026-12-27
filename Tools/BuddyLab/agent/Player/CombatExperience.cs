@@ -4,13 +4,16 @@ using System.Text.Json;
 internal sealed record Encounter(int Map, int Entry, int Level, int Difference, double Strength,
     int Neighbors, bool Fed, double Distance, int Rank, int HealthLost, int ManaSpent,
     int Floor, int Peak, double Seconds, bool Dangerous, bool Fatal, bool Won,
-    int CellX,int CellY,int Height,bool? Interrupted=null)
+    int CellX,int CellY,int Height,bool? Interrupted=null,string? CostEvidence=null)
 {
     // Old archives contain totals but no execution history. Multiple full health
     // bars of loss over a prolonged fight cannot establish an ordinary kill price.
     // In new samples actual attack progress decides, regardless of duration.
     [System.Text.Json.Serialization.JsonIgnore]
-    internal bool CostReliable=>!(Interrupted??(Seconds>=90 && HealthLost>=300));
+    internal bool TimingReliable=>!(Interrupted??(Seconds>=90 && HealthLost>=300));
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool CostReliable=>TimingReliable && (CostEvidence is "damage" or "mixed" ||
+        CostEvidence==null && HealthLost>0);
 
     public static int Cell(float coordinate)=>(int)MathF.Floor(coordinate/64);
     public static Encounter Start(Snapshot s,Actor enemy)
@@ -70,7 +73,7 @@ internal sealed class CombatExperience
         int deficit=0;
         foreach(var x in samples)
         {
-            if(!x.Dangerous || x.Won || !x.CostReliable || x.Peak!=1 || x.Neighbors!=0 ||
+            if(!x.Dangerous || x.Won || !x.TimingReliable || x.Peak!=1 || x.Neighbors!=0 ||
                 x.Map!=input.Map || x.Entry!=input.Entry || x.Level!=input.Level || x.Rank!=input.Rank ||
                 x.Difference>input.Difference || x.Strength>input.Strength || x.Distance<input.Distance ||
                 x.Floor>=Forecast.SafetyReserve) continue;
@@ -122,6 +125,7 @@ internal sealed class CombatExperience
 
     private sealed class Fight(Encounter start,ulong id,Snapshot s)
     {
+        private readonly CombatEvidence evidence=new(s);
         private int hp=s.Hp,lowest=s.Hp,mana=s.Vitals!.Mana,spent,loss,peak;
         private bool retreat,kill,interrupted;
         private int targetHealth=int.MaxValue;
@@ -144,6 +148,7 @@ internal sealed class CombatExperience
         }
         public void Observe(Snapshot frame,bool escaping)
         {
+            evidence.Observe(frame);
             int now=frame.Vitals!.Mana;
             spent+=Math.Max(0,mana-now);
             loss+=Math.Max(0,hp-frame.Hp);
@@ -165,7 +170,7 @@ internal sealed class CombatExperience
             if(seconds is <.5 or >=900 || peak==0) return null;
             return start with {HealthLost=loss,ManaSpent=spent,Floor=lowest,Peak=peak,Seconds=seconds,
                 Dangerous=dead || retreat || peak>1 || lowest<40,Fatal=dead,Won=kill && !dead && !retreat,
-                Interrupted=interrupted};
+                Interrupted=interrupted,CostEvidence=evidence.Quality};
         }
     }
 

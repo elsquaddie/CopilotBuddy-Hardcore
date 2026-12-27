@@ -10,9 +10,10 @@ internal static class HealingTests
         Pilot.UseLocalIndex();
         RegrowthTests.Run();
         var path=Path.Combine(Paths.Root,"datasets","agent","field-20261220-062542.jsonl");
-        var frames=FieldReview.Lines(path).Where(l=>l.Contains("\"Seq\":6") || l.Contains("\"Seq\":7"))
+        var rows=FieldReview.Lines(path).Where(l=>l.Contains("\"Seq\":6") || l.Contains("\"Seq\":7"))
             .Select(FieldRow.Read).Where(r=>r.Frame.Seq is >=6829 and <=7311)
-            .ToDictionary(r=>r.Frame.Seq,r=>r.Frame);
+            .ToDictionary(r=>r.Frame.Seq);
+        var frames=rows.ToDictionary(x=>x.Key,x=>x.Value.Frame);
         var start=frames[6830];
         Check(start.Last is {Issued:true,Command.Op:Op.Heal},"recorded dispatch");
         var plan=start.Last!.Command;
@@ -28,8 +29,15 @@ internal static class HealingTests
             long seq=frame.Seq;
             Check(frames[seq+2].Last is {Issued:true,Command.Op:Op.Escape},"original escape "+seq);
             var director=new Director(false,rite:true,autonomous:true){FieldQuests=true};
-            director.Step(frames[seq-1]);
-            director.Step(frame);
+            // The historical input includes an already issued heal. Preserve the
+            // archived answer, verified against Last, even if today's planner differs.
+            var row=rows[seq];
+            Check(row.SameCommand && row.Reply?.Seq==seq-1,"archived heal has no matched proposal "+seq);
+            var input=frames[row.Reply!.Seq];
+            director.Step(input);
+            var submitted=director.Prepared(input,row.Reply.Action);
+            Check(CommandMatch.Same(submitted with {Identity=null},row.Reply.Action),"changed recorded heal");
+            director.Step(frame with {Last=frame.Last! with {Command=submitted}});
             var after=director.Step(frames[seq+1]);
             Check(after.Op==Op.Wait,"GCD before cast caused "+after.Op+" on "+(seq+1));
             if(seq==start.Seq)
@@ -60,10 +68,13 @@ internal static class HealingTests
                 var move=new Answer(issued.Seq,walk,1);
                 var guarded=lane.Run(issued,pending,move,80,false,_=>"walk");
                 Check(guarded.Issued==(!send || rank==774),"premature move "+rank+" "+guarded.Effect);
-                Check(lane.Run(issued,pending,move,80,false,_=>"walk",cancelled:()=>true).Effect=="stopped","manual stop");
                 var later=pending with {Time=s.Time+.8,Seq=pending.Seq+1};
                 Check(lane.Run(later,later with {Seq=later.Seq+1,Time=later.Time+.05},
                     new(later.Seq,walk,1),50,false,_=>"walk").Issued,"expired cast startup "+rank);
+                Check(lane.Run(issued,pending,move,80,false,_=>"walk",cancelled:()=>true).Effect=="stopped","manual stop");
+                var retry=later with {Seq=later.Seq+2,Time=later.Time+1};
+                Check(lane.Run(retry,retry with {Seq=retry.Seq+1,Time=retry.Time+.05},
+                    new(retry.Seq,walk,1),50,false,_=>throw new Exception("late movement")).Effect=="stopped","latched stop");
             }
         }
         Console.WriteLine($"Healing {conflicts} recorded conflicts, ranks, instant, stale, Stop and expiry passed");

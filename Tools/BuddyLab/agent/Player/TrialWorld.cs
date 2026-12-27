@@ -44,6 +44,8 @@ internal sealed partial class TrialWorld
         public readonly double Speed=speed,Swing=swing;
         public double NextHit,StunnedUntil,RootUntil;
         public readonly Point Home=actor.Pos;
+        public (Point end,float speed)? Patrol;
+        public readonly Trail Chase=new(actor.Pos);
         public AttackerSpec? Challenge;
     }
 
@@ -57,6 +59,7 @@ internal sealed partial class TrialWorld
     private readonly PriorityQueue<(ulong id,Spawn origin),double> due=new();
     private ulong next=100;
     public int Respawns {get;private set;}
+    internal ushort CorpseCopper {get;init;}
     private readonly List<(ulong id,Contact contact)> people=[];
     private readonly HashSet<int> paid,accepted=[];
     private readonly int[] counts;
@@ -93,7 +96,18 @@ internal sealed partial class TrialWorld
     public int BadCommands {get;private set;}
     public int Kills {get;private set;}
     public int HitsTaken {get;private set;}
-    internal bool LinkedMelee {get;init;}
+    internal bool SocialAggro {get;init;}
+    internal bool Outdoors {get;init;}
+    internal bool SyntheticMelee {get;init;}
+    internal bool IndexedProfiles {get;init;}
+    private bool? explicitPursuit;
+    // Ordinary spawns get the leash by default. Encounters and campaigns
+    // retain their own clocks, XP accounting and prescribed endpoints.
+    internal bool Pursuit
+    {
+        get=>explicitPursuit??(Journey==null && data.Spec.Encounter==null);
+        init=>explicitPursuit=value;
+    }
     internal bool RootResisted {get;init;}
     internal double RootSeconds {get;init;}=7;
     internal Dictionary<ulong,int> HitsBy {get;}=[];
@@ -204,10 +218,10 @@ internal sealed partial class TrialWorld
         var sources=people.Where(p=>pos.Distance(p.contact.Pos)<85).Select(p=>
             new Source(p.id,p.contact.Entry,p.contact.Pos,p.contact.Object,Near(p.contact.Pos),Offers(p.contact).Any(),
                 Returns(p.contact).Any(),!Offers(p.contact).Any())).ToArray();
-        var units=enemies.Where(u=>u.State.Pos.Distance(pos)<90 || u.State.Attacker).Select(u=>u.State with
+        var units=enemies.Where(u=>u.State.Pos.Distance(pos)<90 || u.State.Attacker).Select(u=>Profile(u.State) with
         {
             Melee=u.State.Pos.Distance(pos)<4.5,Reach=Near(u.State.Pos),Rooted=now<u.RootUntil,
-            KnownMelee=LinkedMelee || u.State.KnownMelee,Stunned=now<u.StunnedUntil,Hp=Percent(u.State.Health,u.Full)
+            Stunned=now<u.StunnedUntil,Hp=Percent(u.State.Health,u.Full)
         }).ToArray();
         var sites=resources.Where(r=>r.Pos.Distance(pos)<(r.Cache?45:85)).Select(r=>r with {Reach=Near(r.Pos)}).ToArray();
         var bag=new Supplies(false,"",water>0?159:0,now<drinkUntil,null,0,Journey==null?117:0,now<foodUntil,Water:water);
@@ -219,13 +233,15 @@ internal sealed partial class TrialWorld
         if(Journey==null) Inventory?.Observe(pos,ui,ref bag,ref town);
         else Journey.Observe(pos,ui,Inventory!,ref town);
         Village?.Observe(pos,ui,ref bag,ref town);
+        Workshop?.Observe(pos,ui,coins,water,ref bag,ref town);
         Tour?.Observe(pos,slots,water);
         var local=ObserveServices();
         return observations.Update(new(tick,now,pos,Stage.Absent,Stage.Absent,units,ui,Slots:slots,
             Level:Spec.Level,Hp:Percent(hp,Spec.Hp),Mana:Percent(mana,Spec.Mana),Combat:Fighting,Moving:destination!=null,
             Casting:casting!=null || rescue!=null || Village?.Casting==true,Dead:Dead,Map:Spec.Map,Zone:local!=null?ServiceZone:Journey?.Plan.Zone??Tour?.Zone??Spec.Zone,Vitals:life,Journal:book,Sources:sources,
             Motion:movement,Completed:paid.Order().ToArray(),Bag:bag,Target:target,Last:receipt,Camp:town,Work:work,Resources:sites,Local:local)
-            {Travel=LinkedMelee?new(true,true,false,false,false,0,0,0,0,0):null});
+            {Form=TrialForm,Xp=Pursuit?earnedXp:null,Travel=Outdoors?new(true,true,false,false,false,0,0,0,0,0):null,
+                InventoryTracked=Workshop!=null,ItemCounts=Workshop==null?null:town.Stock});
     }
 
     private void Credit(int entry,bool item,bool node=false)
@@ -237,13 +253,23 @@ internal sealed partial class TrialWorld
                 !(node?part.Objects:part.Creatures).Contains(entry)) continue;
             if(item && !node && random.NextDouble()*100>=data.Chance(entry,part.Item)) continue;
             if(item) Inventory?.Receive(part.Item);
+            if(item) Workshop?.Receive(part.Item);
             counts[i]++;
+            if(item && counts[i]==part.Need) Workshop?.Reserve(part.Item,part.Need);
         }
     }
 
-    private void Strike(Unit u,int damage)
+    private Actor Profile(Actor u)
     {
-        if(u.State.Dead) return;
+        if(!IndexedProfiles) return SyntheticMelee?u with {KnownMelee=true}:u;
+        var profile=Assistance.CombatFor(u.Entry);
+        return u with {KnownMelee=profile.Plain,Beast=u.Beast || profile.Beast,Ranged=u.Ranged || profile.Ranged};
+    }
+
+    private void Strike(Unit u,int damage,bool direct=true)
+    {
+        if(u.State.Dead || u.Chase.Returning) return;
+        if(Pursuit && direct && damage>0) ExtendChase(u);
         int left=Math.Max(0,u.State.Health-damage);
         if(left==0)
         {
@@ -253,18 +279,20 @@ internal sealed partial class TrialWorld
                 Journey.Kill(u.State,pos,(int)Math.Ceiling(hp),coins);
             }
             Credit(u.State.Entry,false);
+            if(Pursuit) earnedXp+=(uint)Math.Max(0,CampaignExperience.KillXp(Spec.Level,u.State.Level));
             Kills++;
             ScheduleRespawn(u.State.Id);
         }
         if(!u.State.Attacker)
         {
             u.NextHit=now+u.Swing;
-            if(LinkedMelee)
-                foreach(var ally in enemies.Where(e=>e!=u && e.State is {Dead:false,Hostile:true,Attacker:false}))
-                    if(Assistance.Radius(u.State,ally.State) is >0 and var radius &&
+            if(SocialAggro)
+                foreach(var ally in enemies.Where(e=>e!=u && !e.Chase.Returning && e.State is {Dead:false,Hostile:true,Attacker:false}))
+                    if(Assistance.Radius(Profile(u.State),Profile(ally.State)) is >0 and var radius &&
                         u.State.Pos.Distance(ally.State.Pos)<=radius)
                     {
                         ally.NextHit=now+ally.Swing;
+                        if(Pursuit && u.Challenge==null && ally.Challenge==null) ExtendChase(ally,u.Chase.Clock);
                         ally.State=ally.State with {Attacker=true};
                     }
         }
@@ -277,6 +305,8 @@ internal sealed partial class TrialWorld
         // Spell::TakePower occurs at release. An interrupted cast never
         // reaches this point and cannot restart the five-second timer.
         mana-=spell.Cost;
+        SpentMana+=spell.Cost;
+        if(spell.Base==5185) FirstHealReleased??=now;
         if(spell.Cost>0) recovery.Spent(now);
         var u=enemies.Find(x=>x.State.Id==id);
         switch(spell.Base)
@@ -287,23 +317,34 @@ internal sealed partial class TrialWorld
             case 5185: hp=Math.Min(Spec.Hp,hp+CampaignStats.Heal(Spec.Level,spell.Rank,healing));break;
             case 339 when u?.State is {Attacker:true,Dead:false,RootImmune:false} && !RootResisted:
                 u.RootUntil=now+RootSeconds;
+                if(Pursuit) ExtendChase(u);
                 Roots++;
                 break;
+            case 8921 when u!=null && PeriodicDamage: BeginMoonfire(u);break;
             case 8921 when u!=null: Strike(u,Spec.Hit);u.State=u.State with {Dotted=true};break;
-            case 5176 when u!=null: Strike(u,Journey==null?Spec.Hit+random.Next(-2,3):CampaignStats.Hit(Spec.Level,spell.Rank,random));break;
+            case 5176 when u!=null:
+                bool ranked=Journey!=null || PeriodicDamage && CampaignStats.MinimumHit(Spec.Level,spell.Rank)>0;
+                Strike(u,ranked?CampaignStats.Hit(Spec.Level,spell.Rank,random):Spec.Hit+random.Next(-2,3));
+                break;
         }
+    }
+
+    internal void Ambush()
+    {
+        if(Attacked || Fighting || Dead || enemies.Any(u=>u.State.Id==5))
+            throw new InvalidDataException("Trial ambush already active");
+        Workshop?.Interrupt(ref ui);
+        int health=Math.Max(10,Spec.Hit*2);
+        enemies.Add(new(new(5,99001,pos with {X=pos.X+3},Spec.Level,Attacker:true,Hostile:true,Health:health),
+            health,5,2){NextHit=now+.8});
+        Attacked=true;
     }
 
     private void Events()
     {
         ActivateEncounter();
         if(Spec.Attack && !Attacked && accepted.Count!=0 && now>=5 && !Fighting && destination!=null)
-        {
-            int health=Math.Max(10,Spec.Hit*2);
-            enemies.Add(new(new(5,99001,pos with {X=pos.X+3},Spec.Level,Attacker:true,Hostile:true,Health:health),
-                health,5,2){NextHit=now+.8});
-            Attacked=true;
-        }
+            Ambush();
         if(Spec.Patrol && !SawPatrol && accepted.Count!=0 && now>=3)
         {
             enemies.Add(new(new(6,99002,pos with {X=pos.X+32,Y=pos.Y-12},Spec.Level+1,Hostile:true,Health:Spec.Hp),
@@ -321,6 +362,7 @@ internal sealed partial class TrialWorld
             if(Dead) {MinHp=0;return;}
         }
         Village?.Advance(time,ref pos);
+        Workshop?.Advance(time,ref ui,ref water,ref slots);
         while(due.TryPeek(out var nextSpawn,out double when) && when<=now)
         {
             due.Dequeue();
@@ -331,7 +373,9 @@ internal sealed partial class TrialWorld
         while(rewards.TryPeek(out var reward) && now>=reward.due)
         {
             rewards.Dequeue();
-            paid.Add(reward.quest);
+            if(!paid.Add(reward.quest)) throw new InvalidDataException("Duplicate quest reward");
+            if(Workshop!=null) foreach(var part in data.Goals.Where(p=>p.Quest==reward.quest)) Workshop.Pay(part);
+            if(Pursuit) earnedXp=checked(earnedXp+(uint)data.RewardExperience.GetValueOrDefault(reward.quest));
             Journey?.Reward(reward.quest,pos,(int)Math.Ceiling(hp),ref coins);
         }
         if(Tour?.Ride is {Active:true} ride)
@@ -341,6 +385,7 @@ internal sealed partial class TrialWorld
             Distance+=pos.Flat(next);
             pos=next;
         }
+        MotionReport? collision=null;
         if(destination is { } end && now>=blockUntil)
         {
             var map=physics.Map(pos,end,Spec.Map);
@@ -348,6 +393,13 @@ internal sealed partial class TrialWorld
             try
             {
                 var next=map.WalkSurface(pos,p);
+                if(obstacle is {} wall && Passage.Clearance(wall.center,pos,next)<wall.radius)
+                {
+                    BlockedSteps++;
+                    collision=new(end,end,"blocked",lastMotion,null,[wall.center],1);
+                    destination=null;
+                    next=pos;
+                }
                 if(Tour!=null && next.Flat(pos)>.01f)
                 {
                     if(!map.TrialFloor(next)){BadCommands++;destination=null;return;}
@@ -368,7 +420,7 @@ internal sealed partial class TrialWorld
             }
             movement=now-lastMotion>.78?new(goal,goal,"stalled",lastMotion,null,[goal],1):null;
         }
-        else movement=null;
+        else movement=collision;
         if(casting is { } cast && now>=cast.end)
         {
             casting=null;
@@ -377,10 +429,13 @@ internal sealed partial class TrialWorld
             else Complete(cast.spell,cast.id);
         }
         Events();
+        if(PeriodicDamage) TickMoonfire();
         foreach(var unit in enemies)
         {
+            AdvancePatrol(unit,dt);
             var mob=unit.State;
             if(mob.Dead) continue;
+            if(Pursuit && unit.Challenge==null && FollowOrReset(unit,dt)) continue;
             if(mob.Attacker && unit.Challenge is { } challenge && (mob.Pos.Flat(unit.Home)>challenge.Leash ||
                 Spec.Encounter?.Defense!=null && pos.Flat(unit.Home)>challenge.Leash))
             {
@@ -389,12 +444,13 @@ internal sealed partial class TrialWorld
                 continue;
             }
             if(now<unit.StunnedUntil) continue;
-            if(mob.Id==6 && !mob.Attacker)
+            if(Spec.Patrol && mob.Id==6 && !mob.Attacker)
                 mob=unit.State=mob with {Pos=mob.Pos with {Y=mob.Pos.Y+(float)(3.5*dt)}};
             var d=pos.Distance(mob.Pos);
-            if(!mob.Attacker && mob.Hostile && d<Math.Clamp(18+mob.Level-Spec.Level,9,24))
+            if(!mob.Attacker && mob.Hostile && d<AggroRadius(mob))
             {
                 if(unit.Challenge?.Ambient==true) Unexpected++;
+                if(Pursuit && unit.Challenge==null) ExtendChase(unit);
                 unit.NextHit=now+unit.Swing;
                 mob=unit.State=mob with {Attacker=true};
             }
@@ -407,16 +463,17 @@ internal sealed partial class TrialWorld
                 continue;
             }
             if(d>4 && now>=unit.RootUntil)
-                unit.State=mob with {Pos=mob.Pos.Toward(pos,(float)Math.Min(unit.Speed*dt,d-3))};
+                Follow(unit,dt,d);
             if(d<=4.5 && now>=unit.NextHit)
             {
                 unit.NextHit=now+unit.Swing;
                 hp-=Journey==null?Spec.Damage+Math.Max(0,mob.Level-Spec.Level):CampaignStats.Damage(mob.Entry,mob.Level);
                 HitsTaken++;
                 HitsBy[mob.Id]=HitsBy.GetValueOrDefault(mob.Id)+1;
-                if(thorns) Strike(unit,3);
+                if(thorns) Strike(unit,3,direct:false);
             }
         }
+        if(Pursuit && Fighting) lastCombat=now;
         MinHp=Math.Min(MinHp,Percent(hp,Spec.Hp));
         if(Dead) return;
         double drink=!Fighting && now<drinkUntil?dt*Spec.Mana*.095:0;

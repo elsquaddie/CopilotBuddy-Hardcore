@@ -26,10 +26,13 @@ internal sealed class FieldPlayer
             Agenda=new QuestAgenda(learning?.Owner)
         };
         plan=planner??director.Step;
+        reserve=new(false,rite:true,autonomous:true){episodes=director.episodes};
     }
     private long sequence;
     internal void Finish()
     {
+        terminal??=new(Op.Stop,"исполнитель завершён");
+        Agenda.Save(lastTime,flush:true);
         if(learning!=null && int.TryParse(Environment.GetEnvironmentVariable("BUDDYLAB_GAME"),out int pid))
             learning.Memory.CloseSession(Path.Combine(Paths.Root,"datasets","agent","current.json"),
                 Environment.GetEnvironmentVariable("BUDDYLAB_SESSION"),learning.Owner,pid,sequence);
@@ -39,7 +42,7 @@ internal sealed class FieldPlayer
     private ActionPlan? terminal;
     private Receipt? pendingReceipt;
     private (double until,int state,int level,bool calm)? standby;
-    private readonly Director reserve=new(false,rite:true,autonomous:true);
+    private readonly Director reserve;
     private double faultUntil;
     internal long Plans=>director.Plans;
     internal QuestAgenda Agenda=>director.Agenda;
@@ -85,7 +88,7 @@ internal sealed class FieldPlayer
         {
             director.Advisor?.Observe(s,camera.Ready);
             if(defend) return Defend(s,director);
-            return Plan(s);
+            return director.Prepared(s,Plan(s));
         }
         catch(Exception e) when(e is InvalidOperationException or IOException or InvalidDataException or ArgumentException or System.Text.Json.JsonException)
         {
@@ -106,13 +109,14 @@ internal sealed class FieldPlayer
 
     private ActionPlan Defend(Snapshot s,Director owner)
     {
+        if(owner==reserve) director.episodes.Observe(s,Agenda.Primary);
         var response=owner.Defend(s);
         if(response.Op==Op.Stop) return terminal=response;
         var action=travel.Choose(s,response,null);
         if(action.Op==Op.Stop) return terminal=action;
         if(!FieldSafety.DefenseAllowed(s,action))
             action=new(s.Moving?Op.Halt:Op.Wait,"защита · сверяю состояние");
-        return action with {TelemetryDefense=!camera.Ready};
+        return owner.Prepared(s,action with {TelemetryDefense=!camera.Ready});
     }
 
     // Wake an idle field visit on a new local opportunity. XP does not
@@ -141,7 +145,8 @@ internal sealed class FieldPlayer
 
     private ActionPlan Plan(Snapshot s)
     {
-        if(travel.HandleTaxi(s) is { } taxi)
+        bool Manual()=>director.Atlas?.Tasks is {Waiting:not null} or {Selected:not null} or {Returning:true};
+        if(travel.HandleTaxi(s,director.Destination?.Target,Manual()) is { } taxi)
         {
             if(taxi.Op!=Op.Stop && FieldSafety.Allowed(s,taxi) && !FieldSafety.Defending(s)) return taxi;
             travel.ReleaseBoard(s);
@@ -151,7 +156,8 @@ internal sealed class FieldPlayer
         if(s.Parking) standby=null;
         if(standby is { } pause)
         {
-            if(s.Time>=pause.until || s.Level!=pause.level || s.Calm!=pause.calm ||
+            if(s.Time>=pause.until || s.Level!=pause.level || s.Calm!=pause.calm || FieldSafety.Defending(s) ||
+                s.Calm && !s.LinkRecovering && Agenda.Delays.Scheduled.Any(d=>d.Suspend && !d.WasOpen && d.Open(s)) ||
                 StandbyState(s)!=pause.state) standby=null;
             else s=s with {Guarding=true,Returning=StandbyReturn(s)};
         }
@@ -160,13 +166,17 @@ internal sealed class FieldPlayer
         // Camp owns service dialogs, purchases, cooking and their receipts.
         director.Warm(s);
         var goal=plan(s);
+        if(learning!=null && goal.Op is Op.Wait or Op.Halt && goal.Quest>0 && Agenda.Primary==0 &&
+            s.Calm && s.Hp>=95 && s.Mana>=90 && !s.Guarding && !s.Parking && s.Ui.Pane==Pane.None &&
+            Agenda.NextReview(s) is {} due && due.Quest==goal.Quest)
+            standby=(Math.Min(s.Time+10,due.Until),StandbyState(s),s.Level,s.Calm);
         if(goal.Op==Op.Done && learning!=null)
         {
             double retry=s.Time+(s.Calm?10:4);
             standby=(Math.Min(retry,Agenda.NextRetry(s)??retry),StandbyState(s),s.Level,s.Calm);
             goal=new(s.Moving?Op.Halt:Op.Wait,"охрана · "+goal.Reason);
         }
-        var proposal=travel.Choose(s,goal,director.FieldRemaining,director.Destination?.Target);
+        var proposal=travel.Choose(s,goal,director.FieldRemaining,director.Destination?.Target,manual:Manual());
         if(proposal.Op!=goal.Op) director.Replaced(s.Seq,goal);
         // A failed dismount ends this travel attempt only. A genuine planner
         // Stop must still reach the terminal latch below.

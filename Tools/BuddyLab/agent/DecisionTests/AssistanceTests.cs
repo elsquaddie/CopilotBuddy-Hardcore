@@ -35,6 +35,11 @@ internal static class AssistanceTests
         Check(Risk(target with {Entry=2956},At(8) with {Entry=2956})==0,"response flag absent");
         Check(Risk(target with {Entry=330},At(45) with {Entry=390,Hostile=false})==1,"formation");
         Check(Risk(target,At(8) with {Entry=2949,Aggro=22})==0,"outside actual patrol range");
+        var unrelated=At(8) with {Entry=2949,Aggro=22};
+        var enters=frame with {Units=[target,unrelated],ForecastPositions=new Dictionary<ulong,Point>{
+            [unrelated.Id]=frame.Pos with {X=frame.Pos.X+29.9f}}};
+        Check(Assistance.Radius(target,unrelated)==0 && enters.Neighbors(target)==1 &&
+            (enters with {Work=[]}).Neighbors(target)==1,"unrelated patrol entering personal buffer");
         Check(Risk(target,At(-6) with {Entry=2949,Aggro=22})==1,"player radius independent of faction");
         Check(Risk(target,At(8) with {Pos=At(8).Pos with {Z=target.Pos.Z+18}})==0,"height");
         var patrol=frame with {Units=[target,At(17)],ForecastPositions=new Dictionary<ulong,Point>{[other.Id]=At(7).Pos}};

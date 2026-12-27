@@ -2,20 +2,36 @@ internal sealed record FlightOption(int Node,Point Destination,int Price,double 
 internal sealed record FlightView(ulong Master,int Node,Point Position,bool Reach,bool Open,bool Flying,FlightOption[] Links,
     bool CurrentVerified=false)
 {
-    // Keep one gold for essential services. Only pay a positive, observed fare
-    // on a direct route, bounded by that route's server catalogue price.
-    internal bool Affordable(Snapshot s,FlightOption link)=>link.Fare>0 && link.Fare<=link.Price &&
-        s.Camp is { } camp && camp.Coins-10000>=link.Fare;
+    internal const int ServiceFloor=10000;
+
+    // The open map is the authority on reachable destinations and fares.
+    // Local.Nodes tracks contacts and can be empty even at a verified desk.
+    internal string? Refusal(Snapshot s,FlightOption link,int reserve=ServiceFloor)
+    {
+        if(!Open || !CurrentVerified || Flying || Master==0 || Node<=0) return "station_unverified";
+        if(link.Node<=0 || link.Node==Node || !Links.Contains(link) ||
+            Links.Count(l=>l.Node==link.Node)!=1) return "node_unknown";
+        if(link.Fare<=0 || link.Fare>link.Price) return "fare_invalid";
+        if(link.Seconds is not (>0 and <double.PositiveInfinity) ||
+            !float.IsFinite(link.Destination.X+link.Destination.Y+link.Destination.Z)) return "flight_unknown";
+        if(s.Camp is not { } camp || reserve<0 || s.Local is {Reserve:<0}) return "balance_unknown";
+        int available=Math.Min(camp.Coins,s.Local?.Coins??camp.Coins);
+        if(available<link.Fare) return "fare_unaffordable";
+        int protectedCoins=Math.Max(ServiceFloor,Math.Max(reserve,s.Local?.Reserve??0));
+        return available-link.Fare<protectedCoins?"reserve":null;
+    }
 
     internal bool Allowed(Snapshot s,ActionPlan a)
     {
         if(Flying || a.Id!=Master || Master==0) return false;
         if(a.Op==Op.CloseFlight) return Open;
-        if(!Reach || s.Moving || s.Casting || TravelState.Danger(s) || s.Ui.Pane!=Pane.None ||
-            s.Travel is not {Active:false,Summoning:false} || !s.Calm || s.Hp<85) return false;
+        if(!Reach || Node<=0 || s.Moving || s.Casting || s.Ui.Pane!=Pane.None ||
+            s.Travel is not {Active:false,Summoning:false,Grounded:true,Swimming:false} || !s.Calm || s.Hp<85 ||
+            s.LocalLoot || s.Returning || s.Guarding || s.Parking || s.LinkRecovering ||
+            s.Bag is {Eating:true} or {Drinking:true} or {BindPrompt:true}) return false;
         if(a.Op==Op.OpenFlight) return !Open && a.Node==Node;
-        return Open && CurrentVerified && a.Op==Op.TakeFlight &&
-            Links.Any(l=>l.Node==a.Node && l.Fare==a.Item && Affordable(s,l));
+        return a.Op==Op.TakeFlight &&
+            Links.Any(l=>l.Node==a.Node && l.Fare==a.Item && Refusal(s,l)==null);
     }
 }
 

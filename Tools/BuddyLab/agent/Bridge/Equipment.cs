@@ -100,7 +100,7 @@ internal sealed class Equipment
         return best;
     }
 
-    public static bool PutOn(LocalPlayer me,Upgrade upgrade)
+    public static bool PutOn(LocalPlayer me,Upgrade upgrade,System.Action authorize)
     {
         var item=me.BagItems.FirstOrDefault(i=>i.IsValid && i.Guid==upgrade.Guid);
         if(item==null || Improve(me,item)!=upgrade || me.IsFalling) return false;
@@ -119,6 +119,7 @@ internal sealed class Equipment
             if CursorHasItem() then PickupContainerItem(bag,slot) end
             return 1
             """;
+        authorize();
         return Lua.GetReturnVal<int>(command,0)==1;
     }
 }

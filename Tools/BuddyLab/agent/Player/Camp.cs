@@ -96,7 +96,7 @@ internal sealed partial class Camp
     private ActionPlan? Verify(Snapshot s)
     {
         if(pending==null) return null;
-        bool done=quote!=null && pending.Id==owner && ServiceEvidence.Read(quote,s,pending)!=null;
+        bool done=quote!=null && pending.Id==owner && ServiceEvidence.Confirmed(quote,s,pending);
         if(!done) return s.Time<verifyUntil?Wait("проверяю изменение сумки, монет или навыка"):
             new(Op.Stop,"нет подтверждения операции, повторную покупку или продажу не делаю");
         if(pending.Op==Op.StockReagent) kitchen=new Kitchen();
@@ -175,6 +175,10 @@ internal sealed partial class Camp
             return new(Op.ChooseService,inn?"выбрать место возвращения":training?"открыть обучение класса":"открыть торговлю",Id:owner);
         }
         if(!town.Loaded) return s.Time-opened<4?Wait("жду данные об услугах"):new(Op.Stop,"нет данных об услугах");
+        if(training && (town.Menu?.Owns(owner,contact.Entry)!=true ||
+            (trade==0?town.KnownLessonTokens==null:town.Professions?.Find(trade)?.Known==null)))
+            return s.Time-opened<4?Wait("сверяю учителя, книгу и версию меню"):
+                new(Op.Stop,"не подтверждены учитель, книга или версия меню");
         Answered=true;
         if(settle==0) settle=s.Time+(training?.65:.25);
         if(s.Time<settle) return Wait("сверяю список услуг");
@@ -216,25 +220,33 @@ internal sealed partial class Camp
                 var offers=(town.Recipes??[]).Where(b=>b.Vendor==merchant.Entry && b.Checked && !b.Owned && !b.Known &&
                     b.Price<=town.Coins && !noStock.Contains((b.Vendor,b.Item,b.Rank))).ToArray();
                 if(s.Slots>0 && offers.Where(b=>b.Slot>0).MinBy(b=>b.Price) is { } offer)
+                {
+                    if(TradeReserve.DeferRecipe(s,offer) is { } reason) return Leave(reason);
                     return new(Op.BuyRecipe,"купить один доступный рецепт",Id:owner,Item:offer.Item,Book:offer);
+                }
                 if(offers.Length>0 && s.Time<settle+1) return Wait("сверяю наличие и цену рецепта");
                 foreach(var b in offers) noStock.Add((b.Vendor,b.Item,b.Rank));
             }
             return Leave("торговля завершена");
         }
+        bool Permitted(Lesson lesson)=>TrainerMenu.MayLearn(town,owner,lesson,s.Level,
+            simulation:lesson.TeachingSpell.HasValue || accepted?.Request.Kind==TripKind.Profession);
         if(trade!=0)
         {
             string title=Secondary.Trades.TryGetValue(trade,out var secondary)?secondary.title:$"профессия {trade}";
             if(town.Skills?.Contains(trade)==true) return Leave("обучение подтверждено · "+title);
-            var courses=town.Lessons.Where(l=>l.Trade==trade && l.Price is >=0 and <=100 && l.Price<=town.Coins).ToArray();
+            var courses=town.Lessons.Where(l=>l.Trade==trade && Permitted(l)).ToArray();
             if(courses.Length==1) return new(Op.Learn,"изучить "+courses[0].Name,Id:owner,Training:courses[0]);
             if(s.Time<settle+1.5) return Wait("проверяю доступность начального навыка");
             skipped.Add(trade);
             issue="нет подтверждённого урока · "+title;
             return Leave(issue);
         }
-        var lesson=town.Lessons.Where(l=>l.Price>=0 && l.Price<=town.Coins).MinBy(l=>l.Price);
+        var lesson=town.Lessons.Where(l=>l.Trade==0 && Permitted(l)).MinBy(l=>l.Price);
         if(lesson!=null) return new(Op.Learn,"изучить "+lesson.Name,Id:owner,Training:lesson);
+        if(town.Lessons.Any(l=>l.Trade!=0 || !TrainerMenu.Matches(town,owner,l) ||
+            town.KnownLessonTokens!.Contains(l.Token)))
+            return s.Time-opened<4?Wait("сверяю изменившийся список уроков"):Leave("неоднозначный список уроков");
         if(town.Lessons.Length==0){ trainedLevel=s.Level;requiredCoins=0; }
         else
         {
@@ -308,12 +320,15 @@ internal sealed partial class Camp
         s.Camp is { } c && c.Coins>=requiredCoins;
     internal int PlannedTrade {get;private set;}
     public bool NeedsTraining(Snapshot s)=>learnAt==s.Level && CanStudy(s) && s.Time>=tryServices;
+    private bool WaterTripPaused(Snapshot s)=>waterRoute.Cooling(s) &&
+        s.Camp?.Shops.Any(v=>v.Vendor && v.Pos.Flat(s.Pos)<100)!=true;
     public bool NeedsWater(Snapshot s)=>s.Bag is {Water:>=0 and <=4} && s.Camp is {Coins:>=25} &&
-        s.Time>=tryServices && (FieldSafety.AtCamp(s) || s.Time>=(s.Bag.Water==0?retryEmpty:nextWaterTrip));
+        s.Time>=tryServices && !WaterTripPaused(s) && (FieldSafety.AtCamp(s) || s.Bag.Water==0 || s.Time>=nextWaterTrip);
 
     public ActionPlan? Resupply(Snapshot s,Travel travel,bool training,bool water)
     {
         if(s.Time<tryServices || travel.Focus is {Job:not (Job.Trainer or Job.Water)}) return null;
+        if(water && !training && WaterTripPaused(s)) return null;
         if(water && Provision(s,travel,false,true) is { } buy) return buy;
         if(training && Provision(s,travel,true,true) is { } lesson) return lesson;
         tryServices=s.Time+90;
@@ -330,6 +345,7 @@ internal sealed partial class Camp
             waterBudget=town.Coins;
         }
         var job=bag?Job.Bag:training?Job.Trainer:Job.Water;
+        if(job==Job.Water && WaterTripPaused(s)) return null;
         bool shortage=kitchen.Reviewed && town.Kitchen?.Dishes.Any(d=>FieldKitchenSafety.Missing(s,d)!=null)==true;
         if(bag ? town.Pouch is not {Owned:0,Equipped:0,EmptySlot:>=20 and <=23} pack ||
                 s.Slots<1 || town.Coins*5L<pack.ListPrice*4L || s.Returning :
@@ -349,7 +365,8 @@ internal sealed partial class Camp
             explicitTrip && !inTown?1000:225);
         if(hints==null) return Wait("проверяю местных торговцев и учителей");
         string KeyFor(int entry)=>(bag?"bag":training?"class":"water")+entry;
-        bool Available(int id)=>!missing.Contains(id) && (bag ?
+        bool Available(int id)=>!missing.Contains(id) && (job!=Job.Water || !waterRoute.Cooling(s) ||
+            town.Shops.Any(v=>v.Entry==id && v.Vendor && v.Pos.Flat(s.Pos)<100)) && (bag ?
             !bagOffers.TryGetValue(id,out var quote) || quote.until<s.Time || quote.min<=town.Coins :
             training || !dry.Contains(id)) && travel.Allowed(KeyFor(id),s.Time);
         var goals=new List<Goal>();
@@ -504,6 +521,7 @@ internal static class KitchenOrder
     internal static ActionPlan? Choose(Snapshot s,ulong merchant)
     {
         if(s.Camp is not {Kitchen:{ } book,Reagents:{ } offers}) return null;
+        if(s.Bag?.Water is >=0 and <=4 && WaterPack.Choose(s)!=null) return null;
         foreach(var dish in book.Dishes.OrderByDescending(d=>d.Bonus).ThenByDescending(d=>d.Trains))
         {
             var pack=offers.Where(p=>FieldKitchenSafety.Offer(s,dish,p)).MinBy(p=>p.Price);

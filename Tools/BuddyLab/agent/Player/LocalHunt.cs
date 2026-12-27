@@ -1,15 +1,19 @@
 using System.Text.Json;
 
-// Only order candidates after tactical screening. Utilities are equivalent
-// seconds saved, never permission to cast. The navmesh cache stores distance
-// only. Ownership, sight, forecast, patrol and exit are fresh on every pulse.
+// Utilities are equivalent seconds saved. Only tactical screening and the
+// executor can authorize a cast. A GUID contributes at most one fight.
 internal sealed class LocalHunt
 {
-    internal sealed record Option(Actor Mob,int Quest,bool Shot,double Value,double Seconds,double Risk,string Basis)
+    private const int CandidateLimit=16,Shortlist=3;
+    internal sealed record Option(Actor Mob,int Quest,bool Shot,double Value,EncounterCost Cost,
+        double Risk,string Basis,int Credits)
     {
+        internal double Seconds=>Cost.Seconds;
         internal double Score=>Value-Seconds-12*Risk;
     }
-    private readonly Dictionary<ulong,(Point from,Point to,double until,double yards)> lengths=[];
+
+    private readonly EncounterRoutes routes=new();
+    internal int RouteQueries=>routes.Queries;
     private int map=-1;
     private ulong incumbent;
     private double keepUntil;
@@ -32,64 +36,69 @@ internal sealed class LocalHunt
         {return [];}
     }
 
-    private static (double value,string basis) Benefit(Snapshot s,Actor u,int[] work)
+    private static (double value,string basis) Benefit(Snapshot s,Actor u,QuestPart[] credits)
     {
         double value=u.Experience?CampaignExperience.KillXp(s.Level,u.Level)*.10:0;
-        string basis="kill";
-        foreach(var part in s.Work!.Where(p=>p.Current<p.Need && p.Creatures.Contains(u.Entry) &&
-            work.Contains(p.Quest) && s.Status(p.Quest)==Stage.Active && !s.CanTurnIn(p.Quest))
-            .DistinctBy(p=>(p.Quest,p.Item,p.Need)))
+        List<string> basis=[];
+        foreach(var part in credits)
         {
             double chance=1;
             if(part.Item!=0)
             {
                 bool known=drops.Value.TryGetValue((u.Entry,part.Item),out chance);
                 if(!known) chance=.25;
-                basis=known?$"index={chance:F2}":"unknown-drop=.25";
+                basis.Add(known?$"index={chance:F2}":"unknown-drop=.25");
             }
+            else basis.Add("kill");
             bool finish=part.Need-part.Current==1 && QuestRanking.NearbyFinish(s,part.Quest);
             value+=chance*(14+(finish?9:0));
         }
-        return (value,basis);
+        return (value,credits.Length==0?"xp":string.Join("+",basis));
     }
 
-    private static Option? Evaluate(Snapshot s,Actor u,int[] work,int primary,Point? resume,
-        CombatExperience memory,bool canDivert,bool approach)
+    private static Option? Estimate(Snapshot s,Actor u,int primary,CombatExperience memory,
+        bool canDivert,bool approach,QuestPart[] credits,int[] allowed,bool objective)
     {
-        int quest=s.Wants(primary,u.Entry) && work.Contains(primary)?primary:IntentPlanner.For(u,s,work);
-        if(quest==0 && s.Objective(u) || !canDivert && quest!=primary) return null;
-        bool shot=u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange && s.CanEngage(u) && s.CanPullGroup(u);
-        if(!shot && !approach) return null;
+        int quest=allowed.Contains(primary) && credits.Any(p=>p.Quest==primary)?primary:
+            credits.FirstOrDefault(p=>allowed.Contains(p.Quest))?.Quest??0;
+        if(quest==0 && objective || !canDivert && quest!=primary) return null;
+        double distance=s.Pos.Distance(u.Pos);
+        bool shot=u.Sight && distance<=s.OpeningRange && s.CanEngage(u) && s.CanPullGroup(u);
+        if(!shot && (!approach || !s.CanPosition(u))) return null;
         var f=BattleForecast.Estimate(s,u,memory);
         if(BattleForecast.Refuse(s,u,f)!=null) return null;
-        var (value,basis)=Benefit(s,u,work);
-        double distance=s.Pos.Distance(u.Pos);
-        // Use the observed site as the outer bound for the drop. The real
-        // corpse location replaces it after combat. A detour incurs only
-        // additional travel away from the next useful position.
-        double back=resume is Point goal && quest!=primary?
-            Math.Max(0,goal.Distance(u.Pos)-goal.Distance(s.Pos)):0;
-        double rest=Math.Max(f.DamagePct*.12,15.0*f.Mana/s.Vitals!.Max);
-        double seconds=f.Seconds+2+rest+(distance+back)/7+(shot?0:u.Sight?.5:2);
-        var choice=new Option(u,quest,shot,value,seconds,f.Risk,basis);
-        // A speculative uphill interruption must pay for its full cycle.
-        // This says nothing about eligibility of an unseen primary target.
-        return primary!=0 && quest!=primary && u.Level>s.Level+1 && choice.Score<=0 ? null : choice;
+        var (value,basis)=Benefit(s,u,credits);
+        double rest=EncounterCost.RecoverySeconds(s,f);
+        // The observed site bounds travel until the fight supplies a real body.
+        // Never charge the short casting stride a second time on the loot leg.
+        double stride=Math.Max(0,distance-s.OpeningRange);
+        var cost=new EncounterCost(BattleForecast.ExpectedDuration(s,u,f),rest,shot?0:u.Sight?.5:2,stride,distance-stride,0);
+        return new(u,quest,shot,value,cost,f.Risk,basis,credits.Length);
     }
 
-    private double Extra(Snapshot s,Actor u,Terrain? floor)
+    private Option? Price(Snapshot s,Option option,int primary,Point? resume)
     {
-        if(floor==null) return 0;
-        if(!lengths.TryGetValue(u.Id,out var cached) || cached.until<s.Time ||
-            cached.from.Flat(s.Pos)>2 || cached.to.Flat(u.Pos)>2)
-        {
-            double yards;
-            try {yards=floor.Route(s.Pos,u.Pos,false).Yards;}
-            catch(InvalidDataException){yards=double.PositiveInfinity;}
-            if(lengths.Count>=32) lengths.Clear();
-            lengths[u.Id]=cached=(s.Pos,u.Pos,s.Time+1,yards);
-        }
-        return Math.Max(0,cached.yards-cached.from.Distance(cached.to))/7;
+        var body=option.Mob.Pos;
+        double yards=routes.Yards(s.Pos,body);
+        if(!double.IsFinite(yards)) return null;
+        double back=option.Quest==primary?0:EncounterCost.RoutedReturn(s.Pos,body,resume,routes.Yards);
+        if(!double.IsFinite(back)) return null;
+        var cost=option.Cost with {PickupYards=yards-option.Cost.ApproachYards,ExtraReturnYards=back};
+        var priced=option with {Cost=cost};
+        // An uphill interruption must pay for the whole measured cycle.
+        return primary!=0 && option.Quest!=primary && option.Mob.Level>s.Level+1 && priced.Score<=0 ? null : priced;
+    }
+
+    // A low-level primary can still be shot from the current, verified floor
+    // when the enemy has no mapped support and there is no second valid shot.
+    // No approach, diversion or item credit is inferred from that uncertainty.
+    private static bool UnmappedShot(Snapshot s,Option option,int primary,Terrain? floor)
+    {
+        if(s.Level>=Snapshot.SoloHuntStart || primary<=0 || option.Quest!=primary ||
+            !option.Shot || floor==null || s.Moving || s.Combat || s.Casting || s.LinkRecovering ||
+            s.Units.Any(u=>u.Attacker && !u.Dead)) return false;
+        try {floor.Ground(s.Pos);} catch(InvalidDataException){return false;}
+        try {floor.Ground(option.Mob.Pos);return false;} catch(InvalidDataException){return true;}
     }
 
     internal Option[] Rank(Snapshot s,IEnumerable<Actor> pool,int[] work,int primary,
@@ -97,17 +106,41 @@ internal sealed class LocalHunt
     {
         if(map!=s.Map || s.Time<keepUntil-2)
         {
-            map=s.Map;lengths.Clear();incumbent=0;
+            map=s.Map;
+            incumbent=0;
         }
-        var candidates=pool.DistinctBy(u=>u.Id).OrderBy(u=>s.Pos.Distance(u.Pos)).ThenBy(u=>u.Id).Take(16).ToArray();
-        var resume=candidates.FirstOrDefault(u=>s.Wants(primary,u.Entry))?.Pos??goal;
-        var best=candidates.Select(u=>Evaluate(s,u,work,primary,resume,memory,canDivert,approach))
-            .OfType<Option>().OrderByDescending(o=>o.Score).ThenBy(o=>o.Mob.Id).Take(3);
-        double Bias(Option o)=>o.Mob.Id==prepared ? .5 :
-            o.Mob.Id==incumbent && s.Time<keepUntil && !FieldProgress.Dropped(s) ? .3 : 0;
-        var ranked=best.Select(o=>o with {Seconds=o.Seconds+Extra(s,o.Mob,floor)})
-            .Where(o=>double.IsFinite(o.Seconds))
-            .OrderByDescending(o=>o.Score+Bias(o)).ThenBy(o=>o.Seconds).ThenBy(o=>o.Mob.Id).ToArray();
+        routes.Begin(floor,s.Time);
+        var pending=WorkEvidence.Pending(s);
+        var scene=s with {Work=pending};
+        var candidates=pool.DistinctBy(u=>u.Id).OrderBy(u=>s.Pos.Distance(u.Pos)).ThenBy(u=>u.Id)
+            .Take(CandidateLimit).Select(u=>Estimate(scene,u,primary,memory,canDivert,approach,
+                pending.Where(p=>p.Creatures.Contains(u.Entry)).ToArray(),work,s.Objective(u)))
+            .OfType<Option>().ToArray();
+        var resume=candidates.FirstOrDefault(o=>o.Quest==primary && primary>0 &&
+            double.IsFinite(routes.Yards(s.Pos,o.Mob.Pos)))?.Mob.Pos??goal;
+        double switchCost=prepared!=0 && s.Vitals?.Skills.FirstOrDefault(k=>k.Base==5176) is {} wrath ?
+            BattleForecast.CastTime(wrath):0;
+        double Score(Option o)=>o.Score+(o.Mob.Id==prepared ? switchCost :
+            o.Mob.Id==incumbent && s.Time<keepUntil && !FieldProgress.Dropped(s) ? .3 : 0);
+        IOrderedEnumerable<Option> Best(IEnumerable<Option> options)=>options.OrderByDescending(Score)
+            .ThenBy(o=>o.Seconds).ThenBy(o=>o.Mob.Id);
+
+        // An unmeasured route can only get more expensive. Continue beyond the
+        // first three when a route fails or a real detour can change the order.
+        // At most 16 outbound, 16 directed return and one shared reference path.
+        Option[] ranked=[];
+        foreach(var candidate in Best(candidates))
+        {
+            if(ranked.Length==Shortlist && Score(candidate)<Score(ranked[^1])) break;
+            if(Price(s,candidate,primary,resume) is not {} priced) continue;
+            ranked=Best(ranked.Append(priced)).Take(Shortlist).ToArray();
+        }
+        if(ranked.Length==0 && candidates is [var lone] && UnmappedShot(s,lone,primary,floor))
+        {
+            var kills=pending.Where(p=>p.Item==0 && p.Creatures.Contains(lone.Mob.Entry)).ToArray();
+            var (value,_)=Benefit(scene,lone.Mob,kills);
+            ranked=[lone with {Basis="shot-only/body-unknown",Value=value,Credits=kills.Length}];
+        }
         if(ranked.Length>0 && incumbent!=ranked[0].Mob.Id)
         {
             incumbent=ranked[0].Mob.Id;
@@ -116,9 +149,20 @@ internal sealed class LocalHunt
         return ranked;
     }
 
+    // A model may compare a reserved approach with the current shot.
+    // Only like-for-like, no-more-expensive proposals can change the winner.
+    internal static bool EquivalentShot(Option winner,Option candidate)=>
+        winner.Shot && candidate.Shot && winner.Quest==candidate.Quest &&
+        candidate.Value>=winner.Value && candidate.Credits>=winner.Credits &&
+        candidate.Seconds<=winner.Seconds && candidate.Risk<=winner.Risk &&
+        candidate.Score>=winner.Score;
+
     internal static string Explain(Option winner,Option? other)
     {
         string alternative=other==null?"none":$"{other.Mob.Id} dt={winner.Seconds-other.Seconds:F1}s dv={winner.Value-other.Value:F1}s";
-        return $"local {winner.Mob.Id} {winner.Basis} seconds={winner.Seconds:F1} risk={winner.Risk:F2} alt={alternative} resume=loot/contact-loss";
+        var c=winner.Cost;
+        return $"local {winner.Mob.Id} {winner.Basis} seconds={winner.Seconds:F1} risk={winner.Risk:F2} "+
+            $"fight={c.Fighting:F1}s recovery={c.Recovery:F1}s approach={c.ApproachYards:F1}yd "+
+            $"pickup={c.PickupYards:F1}yd return+={c.ExtraReturnYards:F1}yd alt={alternative} resume=loot/contact-loss";
     }
 }

@@ -19,17 +19,36 @@ internal sealed class Observation
     internal bool FullScan {get;private set;}
     private int meat,feathers,belts,heads,slots;
     private int? bagUnits;
+    private Dictionary<int,int>? itemCounts;
     private int[]? openStacks;
     private bool history,blocked,stompReady;
     private bool subscribed;
     private volatile bool historyConfirmed;
     private const string HistoryEvent="QUEST_QUERY_COMPLETE";
     private void OnHistory(object sender,LuaEventArgs args)=>historyConfirmed=true;
-    public void Unsubscribe()
+    private void EndHistory()
     {
         if(!subscribed) return;
         Lua.Events.DetachEvent(HistoryEvent,OnHistory);
         subscribed=false;
+    }
+    private bool watchingTrainer;
+    private void OnTrainer(object sender,LuaEventArgs args)
+    {
+        Services.MenuChanged();
+        Weapons.MenuChanged();
+    }
+    private void WatchTrainer(bool open)
+    {
+        if(open==watchingTrainer) return;
+        if(open) Lua.Events.AttachEvent("TRAINER_CLOSED",OnTrainer);
+        else Lua.Events.DetachEvent("TRAINER_CLOSED",OnTrainer);
+        watchingTrainer=open;
+    }
+    public void Unsubscribe()
+    {
+        try {EndHistory();}
+        finally {WatchTrainer(false);}
     }
     public readonly FieldTravel Transport=new();
     public readonly WeaponDesk Weapons=new();
@@ -92,11 +111,12 @@ internal sealed class Observation
     private int selectedOffer;
     private string menu="";
     private Dictionary<int,int> offers=[],turnIns=[];
-    public bool SelectQuest(int id,bool turn)
+    public bool SelectQuest(int id,bool turn,System.Action authorize)
     {
         if(ui.Pane!=Pane.Gossip || !(turn?turnIns:offers).TryGetValue(id,out int index)) return false;
         string method=ui.Greeting ? (turn?"SelectActiveQuest":"SelectAvailableQuest")
             : (turn?"SelectGossipActiveQuest":"SelectGossipAvailableQuest");
+        authorize();
         Lua.DoString(method+"("+index+")");
         selectedOffer=turn?0:id;
         return true;
@@ -193,16 +213,18 @@ internal sealed class Observation
         local ss,sd,se=GetSpellCooldown(20549)
         local stomp=ss and sd and se==1 and (ss==0 or ss+sd<=GetTime())
         local water=#waterCount#
-        local drops={}
-        local units,partial=0,{}
+        local drops,lootSlotCount={},0
+        local units,partial,stacks,complete=0,{},{},true
         for bag=0,4 do
             local full=GetContainerNumFreeSlots(bag)==0
             for slot=1,GetContainerNumSlots(bag) do
                 local link=GetContainerItemLink(bag,slot)
+                local texture,count=GetContainerItemInfo(bag,slot)
+                if texture and not link then complete=false end
                 if link then
-                    local _,count=GetContainerItemInfo(bag,slot)
                     local id=string.match(link,'item:(%d+)')
                     units=units+(count or 0)
+                    if id and count and count>0 then table.insert(stacks,id..':'..count) else complete=false end
                     if id and count and full then
                         local maximum=select(8,GetItemInfo(link))
                         if maximum and maximum>count then table.insert(partial,id) end
@@ -211,7 +233,8 @@ internal sealed class Observation
             end
         end
         if pane==1 and GetLootSlotLink then
-            for i=1,GetNumLootItems() do
+            lootSlotCount=GetNumLootItems()
+            for i=1,lootSlotCount do
                 local id=string.match(GetLootSlotLink(i) or '','item:(%d+)')
                 if id then table.insert(drops,id) end
             end
@@ -220,7 +243,7 @@ internal sealed class Observation
             #medicine#
         end
         local medOk,med=pcall(medical)
-        table.insert(fields,table.concat({GetBindLocation() or '',GetSubZoneText() or '',bindPrompt and 1 or 0,stomp and 1 or 0,water,UnitFactionGroup('player')=='Alliance' and 3 or 5,spellClocks(),IsOutdoors() and 1 or 0,table.concat(drops,','),medOk and med or '',units,table.concat(partial,',')},'~'))
+        table.insert(fields,table.concat({GetBindLocation() or '',GetSubZoneText() or '',bindPrompt and 1 or 0,stomp and 1 or 0,water,UnitFactionGroup('player')=='Alliance' and 3 or 5,spellClocks(),IsOutdoors() and 1 or 0,table.concat(drops,','),medOk and med or '',units,table.concat(partial,','),complete and table.concat(stacks,',') or '?',lootSlotCount},'~'))
         local drinking,eating=0,0
         for i=1,40 do
             local name,_,_,_,_,_,_,_,_,_,id=UnitBuff("player",i)
@@ -231,7 +254,10 @@ internal sealed class Observation
         table.insert(fields,drinking+eating)
         table.insert(fields,equipped(5) or 0)
         local slots={}
-        for slot=1,18 do table.insert(slots,equipped(slot) or 0) end
+        for slot=1,18 do
+            local entry=equipped(slot)
+            table.insert(slots,entry or (GetInventoryItemTexture and GetInventoryItemTexture('player',slot) and '?') or 0)
+        end
         table.insert(fields,table.concat(slots,','))
         end
         local ok,err=pcall(extras)
@@ -339,6 +365,7 @@ internal sealed class Observation
         var bind=fields[10].Split('~');
         Medicine.Read(bind.ElementAtOrDefault(9));
         bagUnits=int.TryParse(bind.ElementAtOrDefault(10),out int units)?units:null;
+        itemCounts=InventoryEvidence.Counts(bind.ElementAtOrDefault(12),bagUnits);
         openStacks=bind.ElementAtOrDefault(11)?.Split(',').Select(Number).Where(id=>id>0).Distinct().ToArray();
         bool prompt=bind.ElementAtOrDefault(2)=="1";
         stompReady=bind.ElementAtOrDefault(3)=="1";
@@ -351,7 +378,7 @@ internal sealed class Observation
         // A new high-level character can legitimately have no rewards. Read
         // back the game list after its own completion event before trusting it.
         history=rewards.Count>0 || historyConfirmed;
-        if(history) Unsubscribe();
+        if(history) EndHistory();
         int[] tracked=[747,752,757,3376];
         radar=ReadRadar(fields[8]);
         if(!StyxWoW.IsInWorld || !me.IsValid) throw new MissingHeartbeatException();
@@ -361,7 +388,8 @@ internal sealed class Observation
             drink=(int)(Styx.Logic.Inventory.Consumable.GetBestDrink(false)?.Entry??0);
             food=(int)(Meals.Best(me.Level)?.Entry??0);
         }
-        var equipped=fields[13].Split(',').Select(Number).ToArray();
+        var gearIds=ProfessionFrame.Gear(fields[13]);
+        var equipped=gearIds??fields[13].Split(',').Select(Number).ToArray();
         var wear=gear.Scan(me,time);
         int rest=Number(fields[11]);
         supplies=new(fields[9]=="1",bind[0],drink,(rest&1)!=0,
@@ -409,7 +437,8 @@ internal sealed class Observation
         {
             ui=Window(pane,fields[15]);
             if(ui.Pane==Pane.Loot && bind.Length>=9)
-                ui=ui with {LootItems=bind[8].Split(',').Select(Number).Where(id=>id>0).ToArray()};
+                ui=ui with {LootItems=bind[8].Split(',').Select(Number).Where(id=>id>0).ToArray(),
+                    LootSlots=int.TryParse(bind.ElementAtOrDefault(13),out var lootSlotCount) && lootSlotCount>0?lootSlotCount:null};
             // An offered quest may open the reward pane without a log entry.
             // Match the actual selected offer. Never infer completion from it.
             if(ui.Pane==Pane.Reward && selectedOffer>0 && ui.Quest==selectedOffer)
@@ -418,11 +447,15 @@ internal sealed class Observation
                 selectedOffer=0;
             menu=signature;
         }
-        camp=Services.Observe(me,shops.ToArray(),Number(fields[14]),ui.Pane,supplies.Wear,time);
+        WatchTrainer(ui.Pane==Pane.Trainer);
+        camp=Services.Observe(me,shops.ToArray(),CampFrame.ReadCoins(fields[14]),ui.Pane,supplies.Wear,time);
         camp=camp with {ClassReviewed=Services.ClassReviewed};
         local=CheckKitchen?Weapons.Observe(me,ui.Pane,camp.Coins):null;
         if(CheckKitchen && !me.Combat && !me.IsActuallyInCombat)
             camp=camp with {Kitchen=Kitchen.Read(me,time)};
+        if(camp.Professions is {} facts)
+            camp=camp with {Professions=facts with {Equipment=gearIds,
+                Stations=camp.Kitchen!=null?Kitchen.Stations:null}};
     }
 
     private static Minimap? ReadRadar(string text)
@@ -498,7 +531,7 @@ internal sealed class Observation
         const string code="""
             local info={}
             for i=1,GetNumQuestChoices() do
-                local _,_,_,_,usable=GetQuestItemInfo("choice",i)
+                local _,_,quantity,_,usable=GetQuestItemInfo("choice",i)
                 local link=GetQuestItemLink("choice",i)
                 local id=string.match(link or '','item:(%d+)') or '0'
                 local val=0
@@ -510,7 +543,7 @@ internal sealed class Observation
                     local old=current and select(4,GetItemInfo(current)) or 0
                     val=math.max(0, (ilvl or 0)-(old or 0))*10000+(sell or 0)
                 end
-                table.insert(info,id..','..(usable and 1 or 0)..','..val)
+                table.insert(info,id..','..(usable and 1 or 0)..','..val..','..(quantity or 0))
             end
             return 'ok|'..table.concat(info,'|')
             """;
@@ -520,7 +553,8 @@ internal sealed class Observation
         {
             var v=line.Split(',');
             int item=int.Parse(v[0]);
-            return new Choice(i+1,item,int.Parse(v[2]),item>0 && v[1]=="1" && item is not (4910 or 10635 or 1383 or 5777));
+            return new Choice(i+1,item,int.Parse(v[2]),item>0 && v[1]=="1" && item is not (4910 or 10635 or 1383 or 5777))
+                {Quantity=v.Length==4 && int.TryParse(v[3],out int count) && count>0 ? count : null};
         }).ToArray();
     }
 
@@ -592,13 +626,13 @@ internal sealed class Observation
                     sight[u.Guid]=old=(now+.22,u.InLineOfSpellSight);
                 visible=old.sight;
             }
-            bool meleeProfile=Assistance.KnownMelee(entry);
-            bool checkAuras=threat || meleeProfile && visible && !combat && !u.Dead && !u.TaggedByOther;
+            var profile=Assistance.CombatFor(entry);
+            bool checkAuras=threat || profile.Plain && visible && !combat && !u.Dead && !u.TaggedByOther;
             yield return new(u.Guid,entry,At(u.Location),u.Level,threat,hostile,
                 !recipient && (important || experience || blocker) && !u.Dead && !u.Combat && u.Attackable && !u.TaggedByOther,visible,
                 u.WithinInteractRange,u.Dead,mine,
                 (int)u.HealthPercent,checkAuras && Aura(u,8921),checkAuras && Aura(u,339),hostile?u.MyAggroRange:0,u.IsWithinMeleeRange,
-                u.CurrentHealth,u.Elite,u.Stunned,experience,u.IsBeast,KnownMelee:meleeProfile){Blocker=blocker,Exhausted=exhausted};
+                u.CurrentHealth,u.Elite,u.Stunned,experience,u.IsBeast,KnownMelee:profile.Plain,Ranged:profile.Ranged){Blocker=blocker,Exhausted=exhausted};
         }
     }
     public Snapshot Read(LocalPlayer me,long seq,double time,bool resync=false,bool quick=false)
@@ -652,6 +686,7 @@ internal sealed class Observation
             Sources:sources,Journal:journal,Completed:rewards.ToArray(),Radar:radar,Bag:supplies,Target:me.CurrentTargetGuid,Camp:camp,Work:work,Resources:resources,GroupMask:groupMask,Form:(int)me.Shapeshift,
             Local:local,Travel:Pilot.LocalMap((int)me.MapId)?Transport.Read(me):null)
             {Fishing=combat || me.IsMoving?null:Fishing(me),Medicine=CheckKitchen?Medicine.Stock:null,
-                BagUnits=bagUnits,OpenStacks=slots==0?openStacks:null,Xp=me.CurrentXP,NextXp=me.XPToNextLevel,HealthPoints=me.CurrentHealth,AutoAttacking=me.IsAutoAttacking});
+                BagUnits=bagUnits,InventoryTracked=true,ItemCounts=itemCounts,OpenStacks=slots==0?openStacks:null,
+                Xp=me.CurrentXP,NextXp=me.XPToNextLevel,HealthPoints=me.CurrentHealth,AutoAttacking=me.IsAutoAttacking});
     }
 }

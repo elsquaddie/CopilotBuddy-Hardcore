@@ -14,6 +14,12 @@
     <EmbeddedResource Include="FlightNames.json" LogicalName="BuddyLab.FlightNames" />
     <EmbeddedResource Include="../FieldWorld.json" LogicalName="BuddyLab.FieldWorld" />
     <Compile Include="../Assistance.cs" />
+    <Compile Include="../WorkEvidence.cs" />
+    <Compile Include="../Shutdown.cs" />
+    <Compile Include="../TelemetryQueue.cs" />
+    <Compile Include="../Evidence.cs" />
+    <Compile Include="../TradeEvidence.cs" />
+    <Compile Include="../Player/CombatBook.cs" />
     <Compile Include="../Contract.cs;../FieldSafety.cs;../TravelState.cs;../FieldKitchenSafety.cs;../DecisionV2.cs;../EffectLedger.cs;../PatrolModel.cs;../../experiments/TrailCoach/Point.cs" />
   </ItemGroup>
 </Project>

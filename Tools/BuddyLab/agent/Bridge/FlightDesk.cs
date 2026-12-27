@@ -73,7 +73,7 @@ internal sealed class FlightDesk
 
     public FlightView? Current(LocalPlayer me)=>me.OnTaxi?new(0,0,Observation.At(me.Location),false,false,true,[]):view;
 
-    public string Execute(ActionPlan a,Snapshot s,LocalPlayer me)
+    public string Execute(ActionPlan a,Snapshot s,LocalPlayer me,System.Action authorize)
     {
         if(me.OnTaxi || view==null || !view.Allowed(s,a) ||
             ObjectManager.GetObjectByGuid<WoWUnit>(a.Id) is not {IsValid:true,IsFlightMaster:true,IsFriendly:true,
@@ -81,6 +81,7 @@ internal sealed class FlightDesk
             return "flight-changed";
         if(a.Op==Op.OpenFlight)
         {
+            authorize();
             opened=a.Id;
             master.Interact();
             return nameof(Op.OpenFlight);
@@ -88,6 +89,7 @@ internal sealed class FlightDesk
         if(opened!=a.Id) return "flight-changed";
         if(a.Op==Op.CloseFlight)
         {
+            authorize();
             Lua.DoString("if TaxiFrame and TaxiFrame:IsVisible() then CloseTaxiMap() end");
             opened=0;
             return nameof(Op.CloseFlight);
@@ -108,6 +110,7 @@ internal sealed class FlightDesk
             if here and slot then TakeTaxiNode(slot) return 1 end
             return 0
             """;
+        authorize();
         return Lua.GetReturnVal<int>(code,0)==1?nameof(Op.TakeFlight):"flight-changed";
     }
 }

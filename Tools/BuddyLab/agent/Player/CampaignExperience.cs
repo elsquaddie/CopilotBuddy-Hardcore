@@ -60,21 +60,28 @@ internal sealed class CampaignExperience
             .ToDictionary(row=>row[0],row=>row[1..]);
     }
 
-    public static bool CanReward(int questId)=>quests.Value.TryGetValue(questId,out var q) &&
-        rewards.Value.TryGetValue(q.Level==-1?1:q.Level,out var row) && (uint)q.Difficulty<row.Length;
+    internal static void WarmRewards()
+    {
+        _=quests.Value;
+        _=rewards.Value;
+    }
+
+    public static bool CanReward(int questId)=>Forecast(questId,1)!=null;
 
     // QuestDef.cpp, Quest::XPValue. Eligibility and completion belong to
     // the journal. A scaling quest resolves its level only at turn-in.
-    public int Reward(int questId)
+    internal static int? Forecast(int questId,int heroLevel)
     {
-        if(!CanReward(questId) || !paid.Add(questId)) return 0;
-        var q=quests.Value[questId];
-        int level=q.Level==-1?Level:q.Level;
-        int factor=Math.Clamp(2*(level-Level)+20,1,10);
-        int xp=factor*rewards.Value[level][q.Difficulty]/10;
+        if(heroLevel is <1 or >80 || !quests.Value.TryGetValue(questId,out var q)) return null;
+        int level=q.Level==-1?heroLevel:q.Level;
+        if(!rewards.Value.TryGetValue(level,out var row) || (uint)q.Difficulty>=row.Length) return null;
+        int factor=Math.Clamp(2*(level-heroLevel)+20,1,10);
+        int xp=factor*row[q.Difficulty]/10;
         int step=xp switch {<=100=>5,<=500=>10,<=1000=>25,_=>50};
-        return Credit((xp+step/2)/step*step);
+        return (xp+step/2)/step*step;
     }
+
+    public int Reward(int questId)=>Forecast(questId,Level) is int xp && paid.Add(questId)?Credit(xp):0;
 }
 
 internal static partial class WorldCompiler

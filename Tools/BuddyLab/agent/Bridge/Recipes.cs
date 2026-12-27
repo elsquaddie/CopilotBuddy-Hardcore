@@ -12,10 +12,19 @@ internal sealed class Recipes
     private sealed record Listing(int Vendor,Point Position,Pattern Pattern);
     private static readonly Task<Listing[]> market=Task.Run(Load);
     private double next,openedAt;
-    private int opened;
+    private int opened,closeSpell;
+    internal bool CloseInspected(double time,System.Action authorize)
+    {
+        if(closeSpell==0) return false;
+        if(time-openedAt is <0 or >=5){ closeSpell=0;return false; }
+        authorize();
+        Lua.DoString($"if TradeSkillFrame:IsVisible() and GetTradeSkillLine()==GetSpellInfo({closeSpell}) then CloseTradeSkill() end");
+        closeSpell=0;
+        return true;
+    }
     private readonly HashSet<int> learned=[];
     private readonly HashSet<int> checkedSpells=[];
-    public bool Inspect(Snapshot s,Recipe book)
+    public bool Inspect(Snapshot s,Recipe book,System.Action authorize)
     {
         if(s.Ui.Pane!=Pane.None || s.Camp?.Recipes?.Contains(book)!=true ||
             !Secondary.Trades.TryGetValue(book.Skill,out var profession)) return false;
@@ -28,9 +37,11 @@ internal sealed class Recipes
             CastSpellByName(name)
             return 1
             """;
+        authorize();
         int mode=Lua.GetReturnVal<int>(code,0);
         if(mode==0) return false;
         opened=mode==1?book.Skill:0;
+        closeSpell=0;
         openedAt=s.Time;
         Refresh();
         return true;
@@ -62,7 +73,8 @@ internal sealed class Recipes
         foreach(string part in value.Split(',').Skip(1)) if(int.TryParse(part,out var spell)) learned.Add(spell);
         if(opened==skill && time-openedAt<5 && time-openedAt>=.4)
         {
-            Lua.DoString($"if TradeSkillFrame:IsVisible() and GetTradeSkillLine()==GetSpellInfo({profession.spell}) then CloseTradeSkill() end");
+            // Observation cannot issue UI commands. Wait for an eligible idle dispatch.
+            closeSpell=profession.spell;
             opened=0;
         }
         if(opened!=skill) checkedSpells.UnionWith(spells);
@@ -183,7 +195,7 @@ internal sealed class Recipes
         return current=rows.ToArray();
     }
 
-    public bool Buy(LocalPlayer me,Snapshot s,Shop vendor,Recipe book)
+    public bool Buy(LocalPlayer me,Snapshot s,Shop vendor,Recipe book,System.Action authorize)
     {
         if(!vendor.Vendor || vendor.Entry!=book.Vendor || book.Slot<1 || !book.Checked || book.Owned || book.Known ||
             s.Camp?.Recipes?.Contains(book)!=true || book.Price>s.Camp.Coins || s.Slots<1 ||
@@ -196,12 +208,13 @@ internal sealed class Recipes
             BuyMerchantItem({book.Slot},1)
             return 1
             """;
+        authorize();
         if(Lua.GetReturnVal<int>(code,0)!=1) return false;
         Refresh();
         return true;
     }
 
-    public bool Learn(LocalPlayer me,Snapshot s,Recipe book)
+    public bool Learn(LocalPlayer me,Snapshot s,Recipe book,System.Action authorize)
     {
         if(s.Ui.Pane!=Pane.None || !book.Owned || book.Known || s.Camp?.Recipes?.Contains(book)!=true ||
             me.KnownSpells.Any(k=>k.Id==book.Spell) || !(me.GetSkill(book.Skill)?.CurrentValue>=Math.Max(1,book.Required)))
@@ -216,6 +229,7 @@ internal sealed class Recipes
             UseContainerItem({bag},{slot})
             return 1
             """;
+        authorize();
         if(Lua.GetReturnVal<int>(code,0)!=1) return false;
         checkedSpells.Remove(book.Spell);
         Refresh();

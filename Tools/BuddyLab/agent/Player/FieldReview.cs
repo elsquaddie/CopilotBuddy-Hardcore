@@ -8,7 +8,7 @@ internal sealed class FieldReview
     internal sealed record Signal(long Seq,double Time,int Quest,string Reason,
         double Elapsed,double Walked,double Net,int Passes);
     internal sealed record Report(string Sha256,long Bytes,long TailBytes,int Frames,
-        int Samples,int Gaps,Signal? Baseline,Signal? Candidate);
+        int Samples,int Gaps,Signal? Baseline,Signal? Candidate,int Matched=0,int WithoutQuest=0,int Delayed=0,int Duplicates=0);
     private readonly record struct Mark(Point Pos,double At,double Distance,float X,float Y,string Key,float? Left,bool Search)
     {
         private bool Nearby(Mark next)=>next.Pos.Flat(Pos)<6 && Math.Abs(next.Pos.Z-Pos.Z)<2.5;
@@ -111,14 +111,17 @@ internal sealed class FieldReview
         return false;
     }
 
-    private sealed record Entry(string session,string mode,Snapshot frame,Answer? answer,string? effect);
+    private sealed record Entry(string session,string mode,Snapshot frame,Answer? answer,string? effect,FieldBuild? bridgeBuild=null);
     private sealed class Pair
     {
         private Entry? previous;
+        private readonly Dictionary<long,Snapshot> inputs=[];
+        private readonly Queue<long> order=[];
+        private Guid? bridge,player;
         private FieldProgress before=new(){RequireObjective=true,ComparePasses=false};
         private FieldProgress after=new(){RequireObjective=true};
         internal Signal? Baseline,Candidate;
-        internal int Frames,Samples,Gaps;
+        internal int Frames,Samples,Gaps,Matched,WithoutQuest,Delayed,Duplicates;
 
         internal void Add(ReadOnlySpan<byte> line)
         {
@@ -128,20 +131,39 @@ internal sealed class FieldReview
             Frames++;
             var prev=previous;
             previous=row;
-            if(prev==null || prev.session!=row.session || prev.mode!=row.mode || row.frame.Seq<=prev.frame.Seq)
+            var b=row.bridgeBuild?.Module;
+            var p=row.answer?.PlayerBuild?.Module;
+            bool changed=prev==null || prev.session!=row.session || prev.mode!=row.mode ||
+                row.frame.Seq<=prev.frame.Seq || row.frame.Time<prev.frame.Time ||
+                b!=null && bridge!=null && b!=bridge || p!=null && player!=null && p!=player;
+            if(changed)
             {
                 before=new(){RequireObjective=true,ComparePasses=false};
                 after=new(){RequireObjective=true};
+                inputs.Clear();
+                order.Clear();
+                bridge=player=null;
+            }
+            bridge=b??bridge;
+            player=p??player;
+            order.Enqueue(row.frame.Seq);
+            inputs.Add(row.frame.Seq,row.frame);
+            if(order.Count>256) inputs.Remove(order.Dequeue());
+            if(row.answer is not {} reply) return;
+            if(!CommandMatch.Matches(row.session,row.frame,reply,row.effect)) {Gaps++;return;}
+            if(!inputs.Remove(reply.Seq,out var input))
+            {
+                if(order.Contains(reply.Seq)) Duplicates++; else Gaps++;
                 return;
             }
-            if(row.mode!="f31" || row.answer is not { } reply) return;
-            // An answer belongs to the earlier snapshot sent to Player, not
-            // to the inspection at dispatch. Do not fabricate missing inputs.
-            if(reply.Seq!=prev.frame.Seq || !FieldSafety.Fresh(reply.View)) {Gaps++;return;}
+            Matched++;
+            if(reply.Action.Quest==0) WithoutQuest++;
+            if(reply.Seq!=prev?.frame.Seq) Delayed++;
+            if(row.mode!="f31" || !FieldSafety.Fresh(reply.View)) return;
             if(reply.Action is not {Op:Op.Walk,Quest:>0,Point:{ } step} walk ||
-                reply.Agenda?.Quest!=walk.Quest || prev.frame.Status(walk.Quest)!=Stage.Active && !prev.frame.CanTurnIn(walk.Quest)) return;
+                reply.Agenda?.Quest!=walk.Quest || input.Status(walk.Quest)!=Stage.Active && !input.CanTurnIn(walk.Quest)) return;
             if(row.effect!=null && !new Receipt(reply.Seq,walk,row.effect,row.frame.Time).Issued) return;
-            var s=prev.frame with {View=reply.View};
+            var s=input with {View=reply.View};
             var job=s.CanTurnIn(walk.Quest)?Job.HandIn:walk.Id==0?Job.Search:
                 s.Resources?.Any(r=>r.Id==walk.Id)==true?Job.Gather:Job.Hunt;
             var goal=new Goal(job,walk.Quest,step,walk.Id,job+"/"+walk.Quest+"/"+walk.Id,3);
@@ -168,7 +190,7 @@ internal sealed class FieldReview
             pair.Add(bytes.Span);
         }
         return new(Convert.ToHexString(hash.GetHashAndReset()),complete,length-complete,
-            pair.Frames,pair.Samples,pair.Gaps,pair.Baseline,pair.Candidate);
+            pair.Frames,pair.Samples,pair.Gaps,pair.Baseline,pair.Candidate,pair.Matched,pair.WithoutQuest,pair.Delayed,pair.Duplicates);
     }
 
     internal static IEnumerable<string> Lines(string file)

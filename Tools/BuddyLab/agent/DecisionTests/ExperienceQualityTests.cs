@@ -20,10 +20,12 @@ internal static class ExperienceQualityTests
         var memory=CombatExperience.Empty();
         var fights=FieldReview.Lines(file).Select(FieldRow.Read).Where(r=>r.Mode=="f31")
             .Select(r=>memory.Observe(r.Frame)).OfType<Encounter>().Where(x=>x.Entry==3229).Take(2).ToArray();
-        Check(fights is [{Won:true,CostReliable:true},{Won:true,CostReliable:false,Seconds:>500}],
+        Check(fights is [{Won:true,TimingReliable:true,HealthLost:>0,CostReliable:false},
+            {Won:true,TimingReliable:false,CostReliable:false,Seconds:>500}],
             "live attack failures distinguished from the earlier clean victory");
-        Check(memory.Predict(Clean).Similar==1,"unreliable cost excluded immediately");
-        Console.WriteLine($"Two recorded victories, {fights[0].Seconds:F1}s accepted, {fights[1].Seconds:F1}s excluded from cost");
+        Check(memory.Predict(Clean).Similar==0,"missing counters and stalled attacks cannot establish damage");
+        Console.WriteLine($"Two recorded victories, {fights[0].Seconds:F1}s timed, {fights[1].Seconds:F1}s interrupted, " +
+            $"damage quality {fights[0].CostEvidence}/{fights[1].CostEvidence}, neither used to estimate damage");
     }
 
     private static void Replay(CombatExperience memory)
@@ -56,17 +58,19 @@ internal static class ExperienceQualityTests
         var at=new Point(50,50,50);
         var target=new Actor(123,547,at,Level:12,Hostile:true,Health:300);
         var s=new Snapshot(1,0,at,Stage.Absent,Stage.Absent,[target],new(),Level:12,
-            Vitals:new(200,200,[new(5176,5176,10,1500,30)],false,false,false,0,false,MaxHealth:300));
+            Vitals:new(200,200,[new(5176,5176,10,1500,30)],false,false,false,0,false,MaxHealth:300)){CombatTotals=new()};
+        static CombatTotals Totals(int i)=>new(Damage:30*(i/2),DamageEvents:i/2,
+            SelfHealing:30*((i-1)/2),HealEvents:(i-1)/2);
         memory.Observe(s);
         for(int i=1;i<=120;i++)
         {
             bool rejected=stalled && i<90;
             var next=target with {Attacker=true,Health=rejected?300:300-i};
             memory.Observe(s with {Time=i,Seq=i+1,Units=[next],Combat=true,Hp=i%2==0?90:100,
-                Last=new(i,new(Op.Cast,"cast",Id:target.Id,Spell:5176),rejected?"held":"cast",i)});
+                CombatTotals=Totals(i),Last=new(i,new(Op.Cast,"cast",Id:target.Id,Spell:5176),rejected?"held":"cast",i)});
         }
         return memory.Observe(s with {Time=121,Seq=122,Dead=fatal,Hp=fatal?0:90,
-            Units=[target with {Dead=!fatal,OwnLoot=!fatal}]})!;
+            CombatTotals=Totals(120),Units=[target with {Dead=!fatal,OwnLoot=!fatal}]})!;
     }
 
     private static void LastFight()

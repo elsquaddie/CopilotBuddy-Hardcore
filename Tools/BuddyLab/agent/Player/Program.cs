@@ -47,11 +47,13 @@ try
         double zoningUntil=0;
         bool needsWindow=Environment.GetEnvironmentVariable("BUDDYLAB_GAME")!=null;
         var mode=args.Last();
+        var run=Environment.GetEnvironmentVariable("BUDDYLAB_SESSION");
         if(mode=="f31" && (!int.TryParse(Environment.GetEnvironmentVariable("BUDDYLAB_GAME"),out int game) || game<=0))
             throw new InvalidOperationException("F3.1 requires a bound game window");
         using var camera=new CameraFeed();
         if(mode=="f31") Pilot.UseLocalIndex();
-        using var advisor=mode=="f31"?OpenAiStrategy.Live():null;
+        // Circle01 measures the local policy. Preserve the user's advisor settings on disk.
+        using OpenAiStrategy? advisor=null;
         var field=mode=="f31"?FieldPlayer.Live(Environment.GetEnvironmentVariable("BUDDYLAB_OWNER"),advisor):null;
         bool initializing=field!=null,reviewRecovery=false,reviewNeural=false;
         var experience=CombatExperience.Load(needsWindow && mode=="auto");
@@ -82,7 +84,7 @@ try
                     Stopwatch.GetElapsedTime(since).TotalMilliseconds,probe && FieldSafety.Fresh(sample)?sample:view,field.Plans,
                     decision,initializing?null:field.Advice,background?
                         new CaptureStatus(camera.Status?.Attempt??0,!FieldSafety.Background(frame)?"waiting-clock":
-                            probe?"telemetry":"minimized",camera.Status?.Error):camera.Status,FieldBuild.Here)));
+                            probe?"telemetry":"minimized",camera.Status?.Error):camera.Status,FieldBuild.Here,run)));
                 field.Publish(frame,decision,action);
                 initializing=false;
                 continue;
@@ -112,7 +114,7 @@ try
                 result=new(Op.Stop,"конец проверки движения");
             Console.WriteLine(JsonSerializer.Serialize(new Answer(frame.Seq,result,
                 Stopwatch.GetElapsedTime(start).TotalMilliseconds,view,director.Plans,
-                mode=="auto"?agenda.Describe(frame,result):null,PlayerBuild:FieldBuild.Here)));
+                mode=="auto"?agenda.Describe(frame,result):null,PlayerBuild:FieldBuild.Here,Run:run)));
         }
         // EOF ends this executor. The optional offline reviewer has no camera,
         // game identity or launch permissions and never sends a field ticket.

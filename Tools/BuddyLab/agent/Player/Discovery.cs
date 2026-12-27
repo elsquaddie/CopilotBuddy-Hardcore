@@ -100,6 +100,7 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
 {
     internal FieldAtlas? Atlas {get;set;}
     internal Func<Snapshot,int,bool>? OfferAllowed {get;set;}
+    internal Func<Snapshot,int,bool>? OfferDeferred {get;set;}
     internal OpenAiStrategy? Advisor {get;set;}
     private bool Eligible(Snapshot s,int id)=>OfferAllowed?.Invoke(s,id)??true;
     private Listing[] Catalog(int map)=>listings??QuestCatalog.For(map);
@@ -301,7 +302,11 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
                 continue;
             }
             if(s.Status(id)==Stage.Ready && s.Time-when<1.6) return new(Op.Wait,"жду выдачи награды",id);
-            if(s.Status(id)==Stage.Ready){awaitingReward.Remove(id);continue;}
+            if(s.Status(id)==Stage.Ready)
+            {
+                if(uncertain.Add(id)) return new(Op.Wait,"жду подтверждения уже отправленной награды",id);
+                continue;
+            }
             return new(s.Time-when<12?Op.Wait:Op.Stop,"проверяю историю наград",id);
         }
         return null;
@@ -335,6 +340,7 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
             if(s.Journal!.Length>=25 || source.Unavailable && !source.Available) continue;
             if(PendingOffer(s,source) is >0 and var pending)
             {
+                if(OfferDeferred?.Invoke(s,pending)==true) continue;
                 yield return new(contact,pending,false,true,source,dist-60){Recheck=true};
                 continue;
             }
@@ -476,7 +482,7 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
         }
         if(s.Time<refresh && Advisor?.Ready("sweep")!=true && (OfferAllowed==null || chosen==null || chosen.Live?.Reach==true || travel.Allowed(chosen.Key,s.Time)) && (district==null || chosen==null || district.Safe(s,chosen.Goal.Target)) && (chosen==null ||
             !Unconfirmed(chosen.Quest) &&
-            (chosen.Quest==0 || (chosen.Return?s.CanTurnIn(chosen.Quest) && agenda?.Cooling(chosen.Quest,s.Time)!=true:s.CanAccept(chosen.Quest))) &&
+            (chosen.Quest==0 || (chosen.Return?s.CanTurnIn(chosen.Quest) && agenda?.DeliveryBlocked(s,chosen.Goal)!=true:s.CanAccept(chosen.Quest))) &&
             FitsRoute(chosen))) return chosen;
         refresh=s.Time+.25;
         Remaining=s.Journal!.Where(j=>s.CanTurnIn(j.Id)).Select(j=>j.Id).ToArray();
@@ -485,7 +491,7 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
         var candidates=opportunities
             .Where(o=>!Unconfirmed(o.Quest) && checkedUntil.GetValueOrDefault(o.Key)<=s.Time &&
                 (OfferAllowed==null || o.Live?.Reach==true || travel.Allowed(o.Key,s.Time)) &&
-                (!o.Return || (!working || AtReceiver(o)) && agenda?.Cooling(o.Quest,s.Time)!=true) &&
+                (!o.Return || (!working || AtReceiver(o)) && agenda?.DeliveryBlocked(s,o.Goal)!=true) &&
                 FitsRoute(o) &&
                 (o.Live!=null || o.Marked || !missingCatalog.Contains(o.Key)))
             .ToArray();

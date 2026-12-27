@@ -5,6 +5,8 @@ using System.Text.Json;
 internal sealed class ExperienceGrounds(bool offline=false)
 {
     internal FieldAtlas? Atlas {get;set;}
+    internal bool Background {get;set;}
+    internal Task? Ranking=>pending;
     private sealed record Site(Spawn Mob,Goal View,double Cost);
     private sealed record Omission(Point Center,float Radius,double Until,string? Key=null,bool Danger=false)
     {
@@ -230,7 +232,7 @@ internal sealed class ExperienceGrounds(bool offline=false)
             origin=s.Pos;
         }
         if(pending==null) return true;
-        if(!offline && !pending.IsCompleted) return false;
+        if((!offline || Background) && !pending.IsCompleted) return false;
         try { choices=pending.GetAwaiter().GetResult(); }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException or
             JsonException or FormatException or OverflowException or KeyNotFoundException)
