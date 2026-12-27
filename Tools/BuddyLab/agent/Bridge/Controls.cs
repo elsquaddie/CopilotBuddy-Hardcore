@@ -31,10 +31,7 @@ internal sealed class Controls
     private static WoWObject? Provider(Snapshot s,ulong id)
     {
         if(s.Sources?.FirstOrDefault(x=>x.Id==id && x.Reach) is not { } source) return null;
-        WoWObject? found=source.Object ? ObjectManager.GetObjectByGuid<WoWGameObject>(id)
-            : ObjectManager.GetObjectByGuid<WoWUnit>(id);
-        if(found is not { IsValid:true,WithinInteractRange:true } || found.Entry!=source.Entry) return null;
-        return found switch
+        return Observation.InRange(source) switch
         {
             WoWGameObject {IsQuestGiver:true} o=>o,
             WoWUnit { IsQuestGiver:true,IsHostile:false,Dead:false } u when Observation.Creature(u)=>u,

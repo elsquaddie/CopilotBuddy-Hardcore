@@ -64,14 +64,32 @@ internal sealed class TelemetryFiles(string trace,string decisions)
         try
         {
             File.WriteAllText(tmp,text);
-            lock(publication)
+            // A reader can momentarily hold current.json without delete sharing.
+            // Retry only the replacement, never append the field event twice.
+            ReplaceSnapshot(() =>
             {
-                if(epoch<latest) throw new IOException("Superseded telemetry writer");
-                File.Move(tmp,path,true);
-                latest=epoch;
-            }
+                lock(publication)
+                {
+                    if(epoch<latest) throw new IOException("Superseded telemetry writer");
+                    File.Move(tmp,path,true);
+                    latest=epoch;
+                }
+            });
         }
         finally {if(File.Exists(tmp)) File.Delete(tmp);}
+    }
+
+    internal static void ReplaceSnapshot(Action replace)
+    {
+        for(int attempt=0;;attempt++)
+        {
+            try {replace();return;}
+            catch(Exception e) when(attempt<3 && (e is UnauthorizedAccessException ||
+                e is IOException && (e.HResult&0xffff) is 32 or 33))
+            {
+                System.Threading.Thread.Sleep(2<<attempt);
+            }
+        }
     }
 
     internal void Write(TelemetryEvent item)

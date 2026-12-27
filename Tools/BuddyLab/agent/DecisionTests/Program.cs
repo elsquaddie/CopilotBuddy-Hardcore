@@ -3,6 +3,9 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--object-offer"]) { ObjectOfferTests.Run(); return; }
+if(args is ["--side-delivery"]) { SideDeliveryTests.Run(); Console.WriteLine("PASS delivery loops, different route, combat and ordinary detour"); return; }
+if(args is ["--road-work",var casesPath]) { RoadWorkTests.Run(casesPath); return; }
 if(args is ["--m08-audit"]) { PredictionAudit.Run(); return; }
 if(args is ["--m08-extract"]) { DurationArchive.Run(); return; }
 if(args is ["--m08-trials"]) { DurationTrial.Generate(); return; }

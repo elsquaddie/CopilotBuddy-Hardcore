@@ -104,6 +104,15 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
     internal OpenAiStrategy? Advisor {get;set;}
     private bool Eligible(Snapshot s,int id)=>OfferAllowed?.Invoke(s,id)??true;
     private Listing[] Catalog(int map)=>listings??QuestCatalog.For(map);
+    internal bool ObjectContinuation(Snapshot s,Opportunity from,int next)
+    {
+        if(next<=0 || !QuestAgenda.FreshJournal(s) || s.Completed?.Contains(from.Quest)!=true ||
+            s.Journal!.Any(q=>q.Id==from.Quest) || from.Live is not {Object:true} original ||
+            s.Sources?.FirstOrDefault(p=>p.Id==original.Id) is not {Object:true,Reach:true} live ||
+            live.Entry!=original.Entry || !from.At.Matches(live)) return false;
+        return Catalog(s.Map).Any(q=>q.Map==s.Map && q.Quest==next && q.Previous==from.Quest &&
+            q.Start?.Matches(live)==true && q.Possible(s));
+    }
     private readonly Dictionary<string,double> checkedUntil=[];
     private readonly Dictionary<string,Point> failedApproaches=[];
     private readonly HashSet<string> missingCatalog=[];

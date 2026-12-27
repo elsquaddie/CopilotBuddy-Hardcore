@@ -92,6 +92,7 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
     private QuestDistrict? District=>strategy.District;
     private readonly Camp camp=new();
     private Opportunity? provider;
+    private Opportunity? claimedObject;
     private readonly QuestObjects objects=new();
     private ulong pull,gathered;
     private int pullQuest;
@@ -227,6 +228,8 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
             // TrialGrowth owns the timed transfer and verifies the actual inn.
             // Do not start a second tracker based on minimum travel distance.
             if(Growth==null || action.Op!=Op.Hearth) discovery.Dispatched(s,r);
+            if(action.Op==Op.Claim)
+                claimedObject=provider is {Return:true,Live.Object:true} p0 && p0.Quest==action.Quest?p0:null;
             if(s.Returning && action.Op==Op.Hearth) homeAttempts++;
             camp.Dispatched(s,r);
             if(action.Op is Op.VisitTrainer or Op.VisitVendor or Op.VisitInn or Op.Gather or Op.Hearth) travel.Complete();
@@ -1068,6 +1071,16 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
         bool returning=Agenda.Deliver || resupply || training || unfinished.Length==0 || s.Slots<2 ||
             !strategy.Combine(s,unfinished);
         opportunity??=discovery.Choose(s,returning,travel,managed?Agenda:null,continuing?travel.Focus:null,working);
+        // A reward trip can outlive the failed search that started it. A visible
+        // quest target needs no new search or detour. Keep the receiver and the
+        // agenda intact and send only an already-in-range, screened opener.
+        if(FieldQuests && managed && pull==0 && !campOnly && !camp.Committed && !collecting &&
+            opportunity is {Return:true} delivery && delivery.Goal.Target.Flat(s.Pos)>90 &&
+            !training && !lowWater && !Agenda.Checking && !s.Parking && !s.Returning && !s.Guarding &&
+            !s.Combat && !s.Blocked && s.Ui.Pane==Pane.None && s.Hp>=90 && s.Mana>=85 && s.Slots>2 &&
+            s.Bag is not ({Drinking:true} or {Eating:true}) && s.Travel is not ({Active:true} or {Swimming:true}) &&
+            !s.Units.Any(u=>u.Attacker && !u.Dead) &&
+            PassingTarget(s,unfinished,false,false,delivery.Goal.Target) is {} shot) return shot;
         if(FieldQuests && managed && !campOnly && !training && !resupply &&
             (opportunity==null || opportunity.Return && opportunity.Goal.Target.Distance(s.Pos)>110) &&
             AlongRoute(s,unfinished) is { } localWork) return localWork;
@@ -1157,6 +1170,7 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
             opportunity.Live!.Id),opportunity.Key);
         if(request.Op==Op.Interact)
         {
+            claimedObject=null;
             provider=opportunity;
             dialogUntil=s.Time+1.3;
             dialogQuest=0;
@@ -1269,7 +1283,19 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
             return LeaveDialog(s,"источник диалога исчез");
         if(contact.Live is {Object:true} obj && ui.Pane==Pane.Offer && contact.Quest>0)
         {
-            if(ui.Quest!=contact.Quest) return Hold(s,"другое задание в окне объекта");
+            if(ui.Quest!=contact.Quest)
+            {
+                // A turn-in can switch directly to the next offer before the reward
+                // history updates. Keep the same provider and use normal acceptance.
+                if(!ReferenceEquals(claimedObject,contact) || TripOwner(contact) ||
+                    !discovery.ObjectContinuation(s,contact,ui.Quest) ||
+                    Agenda.Removed(ui.Quest) || !CanTake(s,ui.Quest) ||
+                    District!=null && !District.CanTake(s,ui.Quest))
+                    return Hold(s,"другое задание в окне объекта");
+                claimedObject=null;
+                contact=provider=contact with {Quest=ui.Quest,Return=false};
+                dialogQuest=ui.Quest;
+            }
             if(s.Status(ui.Quest) is Stage.Active or Stage.Ready)
                 return Once(s,new(Op.Close,"задание объекта уже в журнале",ui.Quest,obj.Id),contact.Key);
         }
@@ -1811,7 +1837,7 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
 
     // A failed search suspends the route, not a newly observed safe shot.
     // No second search: allow only one checked stride to a casting position.
-    private ActionPlan? PassingTarget(Snapshot s,int[] unfinished,bool allowApproach,bool earn)
+    private ActionPlan? PassingTarget(Snapshot s,int[] unfinished,bool allowApproach,bool earn,Point? receiver=null)
     {
         if(pull==0 && (s.Slots<2 || s.Casting || s.MissingBuff || readiness.WantsMeal(s) ||
             travel.Focus?.Job==Job.Loot || s.Sources?.Any(x=>(x.Available || x.TurnIn) &&
@@ -1845,7 +1871,9 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
                 s.CanPosition(u) && strategy.SafeContact(s,u,travel) && hunting.Available(s,u)));
         var targets=pool.Where(u=>approachRetry.GetValueOrDefault(u.Id)<=s.Time ||
             u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange && s.CanEngage(u) && s.CanPullGroup(u));
-        var options=localHunt.Rank(s,targets,work,Agenda.Primary,travel.Focus?.Target,Memory,
+        if(receiver!=null) targets=targets.Where(u=>u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange &&
+            work.Any(id=>s.Wants(id,u.Entry)) && s.Neighbors(u)==0 && hunting.Available(s,u));
+        var options=localHunt.Rank(s,targets,work,Agenda.Primary,receiver??travel.Focus?.Target,Memory,
             Ground(s),divert,allowApproach,PreparedShot(s));
         if(Neural!=null && options is [{Shot:true} best,..] && options.Length>1 && PreparedShot(s)==0)
         {
@@ -1879,6 +1907,7 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
             return result;
         }
         if(declined!=null) return declined;
+        if(receiver!=null) return null;
         if(EnablePairs && PreparedPair(s,divert?work:work.Where(q=>q==Agenda.Primary).ToArray(),earn && divert) is {} pair)
             return pair;
         if(EnablePairs && work.Contains(Agenda.Primary) && PairRecovery(s,Agenda.Primary) is {} pause) return pause;

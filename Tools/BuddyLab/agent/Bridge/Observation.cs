@@ -123,6 +123,14 @@ internal sealed class Observation
     }
     private JournalEntry[] journal=[];
     private Source[] sources=[];
+    private readonly SourceReach reach=new();
+    internal static WoWObject? InRange(Source source)
+    {
+        WoWObject? found=source.Object ? ObjectManager.GetObjectByGuid<WoWGameObject>(source.Id)
+            : ObjectManager.GetObjectByGuid<WoWUnit>(source.Id);
+        return found is {IsValid:true,WithinInteractRange:true} && found.Entry==source.Entry &&
+            found is not WoWUnit {Dead:true}?found:null;
+    }
     public readonly CampServices Services=new();
     private CampFrame? camp;
     public void RefreshSkills()=>nextSkills=0;
@@ -690,6 +698,7 @@ internal sealed class Observation
                 FullScan=true;
             }
         }
+        if(!FullScan) sources=reach.Update(sources,At(me.Location),combat,static source=>InRange(source)!=null);
         if(!combat || known.Count==0) ReadSkills(me,time);
         var life=new Vital(me.CurrentMana,me.MaxMana,skills,SpellManager.GlobalCooldown,Aura(me,774),Aura(me,467),
             me.CastingSpellId,me.Rooted || me.Stunned,known.TryGetValue(1126,out var mark) && me.HasAura(mark.Name),

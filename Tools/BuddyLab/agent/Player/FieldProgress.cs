@@ -16,6 +16,8 @@ internal sealed class FieldProgress
     public bool RequireObjective {get;set;}
     internal bool ComparePasses {get;init;}=true;
     private readonly FieldReview passes=new();
+    private readonly FieldReview sidePasses=new();
+    private (int Map,int Quest)? sideTask;
     internal static bool Dropped(Snapshot s)=>s.Last is
         {Issued:false,Effect:"stale" or "held" or "stopped" or "cooldown" or "disconnected" or "pending-readback"};
 
@@ -67,6 +69,22 @@ internal sealed class FieldProgress
         bool RewardAvailable()=>s.Journal?.Any(j=>s.CanTurnIn(j.Id) && agenda?.Cooling(j.Id,s.Time)!=true)==true;
         if(SeekReward && !RewardAvailable()) SeekReward=false;
         if(travel.Focus is not { } goal) return null;
+        if(RequireObjective && goal.Job==Job.HandIn && goal.Quest>0 && goal.Quest!=Primary &&
+            s.CanTurnIn(goal.Quest))
+        {
+            // The agenda keeps the hunt while a ready side quest owns the route.
+            // Do not charge its detours to the hunt or infer a loop from one U-turn.
+            PauseSearch(s);
+            passes.Clear();
+            var task=(s.Map,goal.Quest);
+            if(sideTask!=task || s.LinkRecovering) sidePasses.Clear();
+            sideTask=task;
+            if(!ComparePasses || Paused(s) || sidePasses.Observe(s,goal,travel.Remaining) is not {} cycle)
+                return null;
+            sidePasses.Clear();
+            return DeliveryLoop(s,travel,goal,cycle.Reason,agenda);
+        }
+        sideTask=null;
         bool delivery=RequireObjective && goal.Job==Job.HandIn && goal.Quest==Primary && s.CanTurnIn(Primary);
         if(!delivery && goal.Job is not (Job.Search or Job.Hunt or Job.Gather)) return null;
         var signal=Measure(s,goal,travel.Remaining,strategy.Scans);

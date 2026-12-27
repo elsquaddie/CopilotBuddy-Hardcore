@@ -289,6 +289,13 @@ internal static class TelemetryQueueTests
 
     public static void Run()
     {
+        int tries=0;
+        TelemetryFiles.ReplaceSnapshot(()=>{if(++tries<=2) throw new UnauthorizedAccessException();});
+        Check(tries==3,"transient replacement lock not retried");
+        tries=0;
+        try {TelemetryFiles.ReplaceSnapshot(()=>{tries++;throw new UnauthorizedAccessException();});}
+        catch(UnauthorizedAccessException) when(tries==4){tries=0;}
+        Check(tries==0,"permanent publication failure hidden");
         UnknownDelivery();
         Overload();
         Failures();
