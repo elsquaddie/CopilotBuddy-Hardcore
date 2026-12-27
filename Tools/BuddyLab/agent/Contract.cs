@@ -215,6 +215,8 @@ internal sealed record KitchenState(bool Open,bool Owned,bool Fed,int Skill,int 
     bool CampfireReady=false);
 internal sealed record CampFrame(Shop[] Shops,Junk[] Junk,int Coins,Lesson[] Lessons,bool Loaded=false,int[]? Skills=null,Recipe[]? Recipes=null,int[]? Ingredients=null,WaterPack[]? Water=null,KitchenState? Kitchen=null,int ClassReviewed=0,BagState? Pouch=null,WaterPack[]? Reagents=null)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? TrainerRead {get;init;}
     internal static int ReadCoins(string? raw)=>int.TryParse(raw,out int coins) && coins>=0?coins:-1;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ProfessionFrame? Professions {get;init;}

@@ -283,7 +283,7 @@ internal sealed partial class Camp
         if(s.Slots<1 || local && travel.Focus?.Job!=Job.Recipe) return null;
         string Key(Recipe r)=>"recipe"+r.Vendor+"/"+r.Item;
         if(village==null && travel.Focus?.Job!=Job.Recipe && town.Shops.Length<2) return null;
-        var offer=travel.Prefer(town.Recipes.Where(b=>b.Checked && !b.Owned && !b.Known && b.Price<=town.Coins &&
+        var offer=travel.Prefer(town.Recipes.Where(b=>RecipeTrip(s,b) &&
             !noStock.Contains((b.Vendor,b.Item,b.Rank)) && b.Position.Flat(village??s.Pos)<210 &&
             travel.Allowed(Key(b),s.Time)),Key,b=>s.Pos.Distance(b.Position));
         if(offer==null) return null;
@@ -297,6 +297,9 @@ internal sealed partial class Camp
         }
         return Approach(s,travel,target with {ServiceEntry=offer.Vendor},shop,"сверить рецепты у торговца",item:offer.Item);
     }
+
+    private static bool RecipeTrip(Snapshot s,Recipe book)=>s.Slots>0 && book.Checked && !book.Owned &&
+        !book.Known && TradeReserve.DeferRecipe(s,book)==null;
 
     // The map is a discovery hint. Only an actual reachable merchant or class trainer
     // can receive an interaction. Keep the same errand when a previously unseen NPC loads.

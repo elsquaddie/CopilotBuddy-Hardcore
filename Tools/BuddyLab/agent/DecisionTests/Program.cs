@@ -3,6 +3,9 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--recipe-trip"]) { RecipeTripTests.Run(); Console.WriteLine("PASS recipe spending and service trips"); return; }
+if(args is ["--blocked-delivery",var passagePath]) { BlockedDeliveryTests.Run(passagePath); return; }
+if(args is ["--camp-delivery",var campPath]) { CampDeliveryTests.Run(campPath); return; }
 if(args is ["--delivery-turn"]) { DeliveryTurnTests.Run(); Console.WriteLine("PASS delivery turns"); return; }
 if(args is ["--moving-goal"]) { MovingGoalTests.Run(); Console.WriteLine("PASS moving target"); return; }
 if(args is ["--finish-contact",var contactPath]) { FinishContactTests.Run(contactPath); return; }

@@ -7,6 +7,17 @@ internal sealed class TrainerDesk
 {
     private readonly TrainerWindow window=new();
     private string? query;
+    internal string? ReadState {get;private set;}
+    // TrainerWindow serializes localized text as hex. Even a short list of
+    // ranks can exceed one SDK return value. One Lua call, one ordered menu.
+    private const string ReadMenu="""
+        local parts={tostring(#menu)}
+        for first=1,#menu,480 do
+            if #parts>128 then return 'oversize' end
+            parts[#parts+1]=#parts..':'..string.sub(menu,first,first+479)
+        end
+        return unpack(parts)
+        """;
     private int generation,observed;
     // Closing and reopening an identical menu can fit between two polls.
     // The client callback invalidates the quote without touching owned state.
@@ -14,6 +25,7 @@ internal sealed class TrainerDesk
     internal TrainerMenu? Menu=>window.Current;
     internal void Clear()
     {
+        ReadState=null;
         query=null;
         window.Clear();
     }
@@ -48,22 +60,22 @@ internal sealed class TrainerDesk
         observed=current;
         query=$$"""
             if not ClassTrainerFrame or not ClassTrainerFrame:IsVisible() or
-                UnitAffectingCombat('player') or not UnitGUID then return '' end
+                UnitAffectingCombat('player') or not UnitGUID then return 'not-ready' end
             local npc=UnitGUID('npc')
-            if not npc or string.lower(npc):gsub('^0x',''):gsub('^0+','')~='{{owner:x}}' then return '' end
+            if not npc or string.lower(npc):gsub('^0x',''):gsub('^0+','')~='{{owner:x}}' then return 'owner-mismatch' end
             local function hex(text)
                 return (text:gsub('.',function(b) return string.format('%02X',string.byte(b)) end))
             end
             local count=GetNumTrainerServices()
-            if not count then return '' end
+            if not count or count<1 then return 'empty' end
             local rows={count}
             for i=1,count do
                 local name,rank,status=GetTrainerServiceInfo(i)
-                if not name or not status then return '' end
+                if not name or not status then return 'incomplete-row' end
                 local key=-1
                 local cost=GetTrainerServiceCost(i)
                 if status=='available' then
-                    if not cost then return '' end
+                    if not cost then return 'unpriced' end
                     {{match}}
                 end
                 table.insert(rows,table.concat({cost or 0,key,hex(name),hex(rank or ''),hex(status)},','))
@@ -71,7 +83,12 @@ internal sealed class TrainerDesk
             local menu=table.concat(rows,'|')
 
             """;
-        window.Read(owner,entry,Lua.GetReturnVal<string>(query+"return menu",0));
+        var parts=Lua.GetReturnValues(query+ReadMenu);
+        string? raw=PollReply.Join(parts);
+        window.Read(owner,entry,raw);
+        ReadState=window.Current!=null?null:raw!=null?"invalid-menu":
+            parts is {Count:1} && parts[0] is "oversize" or "not-ready" or "owner-mismatch" or "empty"
+                or "incomplete-row" or "unpriced" ? parts[0] : "incomplete-reply";
         if(observed!=Volatile.Read(ref generation)) Clear();
     }
 

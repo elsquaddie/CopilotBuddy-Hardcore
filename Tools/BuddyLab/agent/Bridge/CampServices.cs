@@ -328,7 +328,7 @@ internal sealed class CampServices
             lessons=desk.Lessons(owner,teacher.Entry,trade);
         else desk.Clear();
         return new(shops,junk,coins,lessons,desk.Menu!=null,skills,recipes,Recipes.Ingredients)
-            {KnownLessonTokens=trade==0 && !me.Combat?knownRanks:null,Menu=desk.Menu,Professions=status,Stock=Recipes.Stock};
+            {KnownLessonTokens=trade==0 && !me.Combat?knownRanks:null,Menu=desk.Menu,TrainerRead=desk.ReadState,Professions=status,Stock=Recipes.Stock};
     }
 
     private static bool Sell(LocalPlayer me,Snapshot s,Junk sale,System.Action authorize)

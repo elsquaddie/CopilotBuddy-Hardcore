@@ -610,6 +610,7 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
         if(!live && CheckJournal(s) is { } check) return check;
         if(TrackQuests && live && s.Work!=null && !s.Guarding && !s.Returning)
         {
+            if(FieldQuests) discovery.ObserveCamp(s);
             int previous=Agenda.Primary;
             ReconcileJournal(s);
             int pinned=episodes.Pinned(s,previous);
@@ -1407,23 +1408,34 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
     private (Goal leg,ActionPlan walk,ulong id,int map,double until)? roadFight;
     internal ActionPlan? OpenRoad(Snapshot s,Goal leg,ActionPlan planned,float? left,ulong committed=0,ulong blocker=0)
     {
-        if(!episodes.MayDivert(s,Agenda.Primary) && !episodes.Budget.Continuing(committed)) return null;
+        bool aged=!episodes.MayDivert(s,Agenda.Primary) && !episodes.Budget.Continuing(committed);
+        if(aged && (leg.Job!=Job.HandIn || leg.Quest<=0 || leg.Quest!=Agenda.Primary ||
+            !s.CanTurnIn(leg.Quest) || episodes.Budget.Current is not {Starts:0,Spent:0} budget ||
+            budget.Primary!=leg.Quest || budget.SinceResult<ObjectiveBudget.ReviewAge)) return null;
         if(s.Parking || s.Guarding || s.Returning || s.Combat || s.Casting || s.Blocked ||
             s.LinkRecovering || s.MissingBuff || s.Hp<90 || s.Mana<85 || s.Ui.Pane!=Pane.None ||
             planned.Point is not Point step || planned.JumpExit!=null || planned.WaterLevel!=null ||
             s.Units.Any(u=>!u.Dead && u.Attacker)) return null;
         float direct=s.Pos.Flat(leg.Target);
         double extra=(left??direct)-direct;
-        if(blocker==0 && committed==0 && extra<18 && step.Flat(leg.Target)<direct-.5f && !Passage.Unsafe(s,step)) return null;
+        if(!aged && blocker==0 && committed==0 && extra<18 && step.Flat(leg.Target)<direct-.5f && !Passage.Unsafe(s,step)) return null;
         foreach(var mob in s.Units.Where(u=>u.Hostile && !u.Dead && u.Sight && u.Free)
             .OrderBy(u=>u.Pos.Flat(s.Pos)))
         {
             if(blocker!=0 && blocker!=mob.Id || committed!=0 && committed!=mob.Id || !Passage.BlocksRoad(s,mob,leg.Target) || !travel.Allowed("hunt"+mob.Id,s.Time) ||
                 approachRetry.GetValueOrDefault(mob.Id)>s.Time || !s.CanPosition(mob,leg.Target) ||
                 !strategy.SafeContact(s,mob,travel)) continue;
+            // A long delivery can exceed the diversion clock without any fight.
+            // Only the first actual obstruction on this leg can qualify. Never
+            // give chase or spend another discretionary start on the way back.
+            if(aged && (!mob.Blocker || mob.Pos.Distance(s.Pos)>s.OpeningRange ||
+                s.Travel is {Grounded:false} or {Active:true} or {Swimming:true} ||
+                s.Units.Any(u=>u.Id!=mob.Id && !u.Dead && u.Hostile && u.Pos.Distance(mob.Pos)<6) ||
+                Passage.Clearance(mob.Pos,s.Pos,leg.Target)>=mob.Aggro ||
+                Ground(s) is not {} surface || !surface.Straight(s.Pos,mob.Pos))) continue;
             var cost=BattleForecast.Estimate(s,mob,Memory);
             if(BattleForecast.Refuse(s,mob,cost)!=null ||
-                blocker==0 && committed==0 && extra<Math.Min(64,cost.Seconds*5) && step.Flat(leg.Target)<direct && !Passage.Unsafe(s,step)) continue;
+                !aged && blocker==0 && committed==0 && extra<Math.Min(64,cost.Seconds*5) && step.Flat(leg.Target)<direct && !Passage.Unsafe(s,step)) continue;
             // The route can disappear during a halt or a casting approach. Only
             // the observed blocker owns this brief window, checked on each frame.
             if(committed==0) roadFight=(leg,planned,mob.Id,s.Map,s.Time+6);
@@ -1431,14 +1443,14 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
                 return Hold(s,"путь перекрыт · остановка перед боем",leg.Quest);
             ActionPlan order=mob.Pos.Distance(s.Pos)>s.OpeningRange
                 ? Reposition(s,mob,0,leg.Target)
-                : Engage(s,mob,[],road:leg.Target);
+                : Engage(s,mob,[],road:leg.Target,clearingDelivery:aged);
             // Selection and facing can take separate frames. Until the cast
             // is actually dispatched, re-evaluate this bounded road contact.
             if(order.Op==Op.Wait && order.Id!=0 || order.Op==Op.Walk && !FieldSafety.Allowed(s,order))
             {roadFight=null;return null;}
             return order with {Reason="расчищаю путь · "+order.Reason};
         }
-        if(blocker==0 && committed==0 && (extra>=64 || Passage.Unsafe(s,step)) &&
+        if(!aged && blocker==0 && committed==0 && (extra>=64 || Passage.Unsafe(s,step)) &&
             PreparedPair(s,[],false,leg.Target) is {} pair) return pair;
         return null;
     }
@@ -1617,9 +1629,9 @@ internal sealed partial class Director(bool includeDelivery, bool offline=false,
         else preparing=(near.Id,s.Map,p.since,s.Time);
         return null;
     }
-    private ActionPlan Engage(Snapshot s,Actor near,int[] unfinished,ulong guardedSource=0,bool experiencePull=false,Point? road=null)
+    private ActionPlan Engage(Snapshot s,Actor near,int[] unfinished,ulong guardedSource=0,bool experiencePull=false,Point? road=null,bool clearingDelivery=false)
     {
-        if(FieldQuests && !episodes.MayDivert(s,Agenda.Primary) && !episodes.Budget.Continuing(near.Id) &&
+        if(FieldQuests && !clearingDelivery && !episodes.MayDivert(s,Agenda.Primary) && !episodes.Budget.Continuing(near.Id) &&
             !StrategicProgress.Objective(s,Agenda.Primary,near,guardedSource==0?0:unfinished.FirstOrDefault()))
         {
             if(pull==near.Id){pull=0;nextContact=0;}

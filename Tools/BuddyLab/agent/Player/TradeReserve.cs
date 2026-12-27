@@ -45,14 +45,29 @@ internal sealed class TradeReserve
 
     internal static string? DeferRecipe(Snapshot s,Recipe offer)
     {
-        if(TradePlanning.Class(s) is not { } study)
+        // A live trainer closes a verified empty class menu. This only clears
+        // the current level's tuition, never grants the simulator's curriculum.
+        var study=TradePlanning.Class(s);
+        if(study==null && !(s.Level>0 && s.Camp is {Professions:{DruidTrial:false,Book:{Length:>0} book}} c &&
+            c.ClassReviewed==s.Level && book.All(id=>id>0) && !c.Lessons.Any(l=>l.Trade==0)))
             return "рецепт отложен · нет подтверждённой оценки классовых уроков";
         if(offer.Price<=0 || s.Camp?.Skills?.Contains(offer.Skill)!=true)
             return "рецепт отложен · не подтверждены навык или цена";
-        var budget=Review(s,study);
-        if(budget.WaterCost==null || budget.CriticalWater)
+        int reserve=study?.Reserve??0;
+        var water=TradeWater.Quote(s,reserve,false).Cost;
+        if(study==null && water==null && s.Bag is {Water:>15 and <WaterPack.Target} bag &&
+            s.Camp.Water is {Length:>0} packs)
+        {
+            // Budget a whole known pack even when buying it now would exceed
+            // the cap. This quote is never passed to the purchase executor.
+            var room=s with {Bag=bag with {Water=WaterPack.Target-5}};
+            water=packs.Where(p=>p.Quantity>WaterPack.Target-bag.Water && p.Fits(room) &&
+                packs.Count(other=>other.Slot==p.Slot)==1).Min(p=>(int?)p.Price);
+        }
+        if(water==null || s.Bag is not {Water:>4})
             return "рецепт отложен · требуется проверить запас воды";
-        return budget.CanSpend(offer.Price)?null:"рецепт отложен · сохраняю резерв на уроки и воду";
+        return (long)s.Camp.Coins>=reserve+(long)water.Value+offer.Price?null:
+            "рецепт отложен · сохраняю резерв на уроки и воду";
     }
 
     public bool CanSpend(int price)=>price>=0 && !CriticalWater && Training is int training && WaterCost is int water &&

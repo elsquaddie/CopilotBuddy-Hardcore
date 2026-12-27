@@ -127,7 +127,8 @@ internal sealed partial class Camp
         Job.Bag=>town.Pouch is not {Owned:>0} and not {Equipped:>0},
         Job.Water=>s.Bag is {Water:<WaterPack.Target} ||
             town.Kitchen?.Dishes.Any(d=>FieldKitchenSafety.Missing(s,d)!=null)==true,
-        Job.Recipe=>town.Recipes?.Any(r=>r.Item==task.Item && (r.Owned || r.Known))!=true,
+        Job.Recipe=>town.Recipes?.Any(r=>r.Item==task.Item && r.Vendor==task.Goal.ServiceEntry &&
+            RecipeTrip(s,r))==true,
         _=>false
     };
 
