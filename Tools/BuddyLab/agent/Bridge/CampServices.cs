@@ -99,7 +99,13 @@ internal sealed class CampServices
     }
 
     private readonly TrainerDesk desk=new();
-    internal void MenuChanged()=>desk.MenuChanged();
+    private int refreshBook=1;
+    internal void MenuChanged()
+    {
+        desk.MenuChanged();
+        // A trainer can close and reopen between observations.
+        Volatile.Write(ref refreshBook,1);
+    }
     // Quantities and discounted prices are those shown by this merchant.
     private static readonly string MerchantQuery="""
         if UnitAffectingCombat('player') or not MerchantFrame or not MerchantFrame:IsVisible() then return '' end
@@ -269,10 +275,12 @@ internal sealed class CampServices
             Secondary.Trades.ContainsKey(k.SkillLineId))
             .Select(k=>(k.SkillLineId,(int?)k.CurrentValue,(int?)k.MaxValue)).ToArray();
         skills=lines?.Select(x=>x.Skill).Distinct().ToArray();
-        var spells=me.KnownSpells.Where(x=>x.Id>0).ToArray();
-        spellbook=spells.Length==0?null:spells.Select(x=>x.Id).Distinct().ToArray();
-        knownRanks=spells.Length==0?null:spells.Where(x=>!string.IsNullOrEmpty(x.Name))
-            .Select(x=>InventoryEvidence.Token(x.Name,x.Rank)).Distinct().ToArray();
+        var ids=me.KnownSpells.Select(x=>x.Id).Where(id=>id>0).Distinct().Order().ToArray();
+        if(!trainer || trade!=0 || ids.Length==0 || spellbook==null || !ids.SequenceEqual(spellbook))
+            knownRanks=null;
+        spellbook=ids.Length==0?null:ids;
+        if(trainer && trade==0 && spellbook!=null)
+            knownRanks??=LocalizedBook.Read(spellbook);
         nextSkills=now+(trainer?.35:3);
     }
 
@@ -309,7 +317,12 @@ internal sealed class CampServices
             tools=Tools(me);
             pouch=bags;
         }
-        if(pane==Pane.Trainer && desk.Menu==null) nextSkills=0;
+        if(pane!=Pane.Trainer) Volatile.Write(ref refreshBook,1);
+        else if(Interlocked.Exchange(ref refreshBook,0)!=0)
+        {
+            knownRanks=null;
+            nextSkills=0;
+        }
         ReadProfessions(me,now,pane==Pane.Trainer);
         var recipes=Recipes.Observe(me,shops,pane,owner,now);
         var status=ProfessionFrame.Observe(lines,spellbook,recipes,tools);

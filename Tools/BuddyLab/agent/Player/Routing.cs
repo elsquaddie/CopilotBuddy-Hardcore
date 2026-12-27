@@ -230,6 +230,7 @@ internal sealed class Corridor(Course course,Terrain surface)
 {
     internal bool ShortRequests {get;set;}
     public Goal Goal => course.Goal;
+    internal Terrain Surface=>surface;
     private readonly Point[] path=course.Route.Path;
     private readonly float[] arc=Lengths(course.Route.Path);
     private int leg=1;
@@ -488,6 +489,7 @@ internal sealed class Travel(bool offline)
     private readonly Pathfinder planner=new();
     private readonly LocalSpace space=new(offline);
     private DetourProgress sidesteps=new();
+    private readonly JumpApproach jumpApproach=new();
     private (string key,double expires)? wider;
     private bool pendingDetour;
     private Deferrals blocked=new();
@@ -523,6 +525,7 @@ internal sealed class Travel(bool offline)
         pendingRoutes=null;
         active=null;
         space.Cancel();
+        jumpApproach.Cancel();
         starvedAt=-1;
     }
     internal void Share(QuestAgenda agenda)
@@ -705,6 +708,7 @@ internal sealed class Travel(bool offline)
             return Waiting(s,"патруль на пути к добыче · перепроверка через секунду");
         }
         active.ShortRequests=offline && ExpeditionSteps && current.Job is Job.Search or Job.Gather or Job.PickUp or Job.HandIn;
+        if(jumpApproach.Step(s,current,active.Surface) is {} jump) return jump;
         var (step,issue)=space.Follow(s,active);
         if(issue==LocalSpace.Reroute && active.LastStep is {} previous && CanResumeDelivery(s,current,previous))
         {

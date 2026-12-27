@@ -251,7 +251,11 @@ internal static class Secondary
 }
 
 internal sealed record MotionReport(Point Requested,Point? Issued,string State,double Start,double? FirstMoveMs,
-    Point[] Obstacles,int Tries);
+    Point[] Obstacles,int Tries)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public Point? Runway {get;init;}
+}
 internal static class HearthState
 {
     // A click may have been dispatched before the movement flag turns on.

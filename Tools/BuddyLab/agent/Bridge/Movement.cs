@@ -273,7 +273,10 @@ internal sealed class Movement(bool field,RunShutdown run,Func<bool>? cancelled)
             start=s.Pos;
             blockedExit=jumpExit;
             goal=p;
-            Report=new(p,null,"blocked",s.Time,null,walls,0);
+            // Preserve the original checked heading across the next frame.
+            // Missing floor and head-level contacts are never run-up candidates.
+            Report=new(p,null,"blocked",s.Time,null,walls,0)
+                {Runway=low && water==null && s.Time>=nextJump?jumpExit:null};
             return "blocked";
         }
         if(!StartClick()) return run.Denial;
