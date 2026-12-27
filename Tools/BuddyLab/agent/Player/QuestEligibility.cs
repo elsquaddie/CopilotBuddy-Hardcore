@@ -4,7 +4,7 @@ internal sealed class QuestEligibility
 {
     internal sealed record Rule(int Id,int Level=0,int Minimum=0,int Maximum=0,
         int Info=0,int Suggested=0,uint Flags=0,uint Classes=0,uint Races=0,
-        int Previous=0,int Next=0,int Group=0,int Breadcrumb=0,int RewardNext=0);
+        int Previous=0,int Next=0,int Group=0,int Breadcrumb=0,int RewardNext=0,int TimeAllowed=0,bool TimedDelivery=false);
 
     // The current lab profile is a Tauren druid. Snapshot.GroupMask is a
     // faction hostility mask, not a race or class. See SharedDefines.h.
@@ -12,6 +12,7 @@ internal sealed class QuestEligibility
     private static readonly Lazy<QuestEligibility> catalog=new(
         ()=>new(WorldCompiler.QuestRules(),Druid,Tauren));
     public static QuestEligibility Load()=>catalog.Value;
+    internal Rule? Find(int quest)=>rules.GetValueOrDefault(quest);
 
     private readonly uint classMask,raceMask;
     private readonly Dictionary<int,Rule> rules;
@@ -45,6 +46,17 @@ internal sealed class QuestEligibility
             breadcrumbs[quest].Any(id=>InJournal(s,id))) return "chain";
         if(previous.Contains(quest) && !previous[quest].Any(id=>Satisfied(s,id))) return "prerequisite";
         return null;
+    }
+
+    // A countdown starts on acceptance. Only take a timed delivery when the
+    // receiver is verified in reach and no intervening objective is required.
+    internal bool CanStartTimer(Snapshot s,int quest)
+    {
+        if(!rules.TryGetValue(quest,out var q) || q.TimeAllowed<=0) return true;
+        if(!q.TimedDelivery || q.TimeAllowed<15 || !s.Calm || s.Slots<2 || s.Returning || s.Guarding ||
+            s.Journal?.Any(j=>Find(j.Id)?.TimeAllowed>0)==true) return false;
+        return QuestCatalog.For(s.Map).Any(c=>c.Quest==quest && c.End is { } end &&
+            s.Sources?.Any(x=>x.Reach && !x.Unavailable && end.Matches(x))==true);
     }
 
     public string? RejectWork(Snapshot s,int quest)
@@ -86,11 +98,16 @@ internal static partial class WorldCompiler
             var a=addons.GetValueOrDefault(id);
             // quest_template_addon is optional. Its SQL defaults are zero.
             int Extra(string column)=>a?.Int(column)??0;
+            int limit=q.Int("TimeAllowed");
+            bool delivery=limit>0 && q.Int("RequiredPlayerKills")==0 &&
+                Enumerable.Range(1,4).All(i=>q.Int("RequiredNpcOrGo"+i)==0) &&
+                Enumerable.Range(1,6).All(i=>q.Int("RequiredItemId"+i) is 0 ||
+                    q.Int("RequiredItemId"+i)==q.Int("StartItem") && q.Int("RequiredItemCount"+i)==1);
             yield return new(id,q.Int("QuestLevel"),q.Int("MinLevel"),Extra("MaxLevel"),
                 q.Int("QuestInfoID"),q.Int("SuggestedGroupNum"),Mask(q,"Flags"),
                 a==null?0:Mask(a,"AllowableClasses"),Mask(q,"AllowableRaces"),Extra("PrevQuestID"),
                 Extra("NextQuestID"),Extra("ExclusiveGroup"),Extra("BreadcrumbForQuestId"),
-                q.Int("RewardNextQuest"));
+                q.Int("RewardNextQuest"),limit,delivery);
         }
     }
 }

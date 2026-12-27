@@ -4,8 +4,14 @@ using System.Text.Json;
 internal sealed record Encounter(int Map, int Entry, int Level, int Difference, double Strength,
     int Neighbors, bool Fed, double Distance, int Rank, int HealthLost, int ManaSpent,
     int Floor, int Peak, double Seconds, bool Dangerous, bool Fatal, bool Won,
-    int CellX,int CellY,int Height)
+    int CellX,int CellY,int Height,bool? Interrupted=null)
 {
+    // Old archives contain totals but no execution history. Multiple full health
+    // bars of loss over a prolonged fight cannot establish an ordinary kill price.
+    // In new samples actual attack progress decides, regardless of duration.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool CostReliable=>!(Interrupted??(Seconds>=90 && HealthLost>=300));
+
     public static int Cell(float coordinate)=>(int)MathF.Floor(coordinate/64);
     public static Encounter Start(Snapshot s,Actor enemy)
     {
@@ -20,7 +26,8 @@ internal readonly record struct Estimate(double Damage,double Mana,double Second
 internal sealed class CombatExperience
 {
     private const int Limit=512;
-    private static string FilePath=>Path.Combine(Paths.Root,"datasets","agent","combat-experience.json");
+    private string FilePath {get;init;}=Path.Combine(Paths.Root,"datasets","agent","combat-experience.json");
+    internal int Samples=>samples.Count;
     private readonly List<Encounter> samples=[];
     private Fight? fight;
     private Snapshot? lastPeace;
@@ -30,13 +37,14 @@ internal sealed class CombatExperience
 
     internal static CombatExperience Empty()=>new();
 
-    public static CombatExperience Load(bool persist=false)
+    public static CombatExperience Load(bool persist=false,string? history=null)
     {
-        var memory=new CombatExperience(persist);
+        var memory=history==null?new CombatExperience(persist):new CombatExperience(persist){FilePath=history};
+        string path=memory.FilePath;
         try
         {
-            if(File.Exists(FilePath) && new FileInfo(FilePath).Length is >0 and <1_000_000)
-                foreach(var item in JsonSerializer.Deserialize<Encounter[]>(File.ReadAllBytes(FilePath))??[])
+            if(File.Exists(path) && new FileInfo(path).Length is >0 and <1_000_000)
+                foreach(var item in JsonSerializer.Deserialize<Encounter[]>(File.ReadAllBytes(path))??[])
                     if(item is {Level:>0,Entry:>0,Strength:>0 and <100,HealthLost:>=0,ManaSpent:>=0,
                         Floor:>=0 and <=100,Seconds:>0 and <900,Distance:>=0 and <=120,Peak:>0})
                         memory.Remember(item);
@@ -54,18 +62,38 @@ internal sealed class CombatExperience
         Math.Abs(x.Distance-y.Distance)*.018+(x.Rank==y.Rank?0:.7)+
         (x.Fed==y.Fed?0:.15)+(x.Entry==y.Entry?.0:.5)+(x.Map==y.Map?0:.4);
 
+    // An unassisted retreat below the safety reserve is evidence against
+    // upgrading the same opponent, not a sample of an ordinary victory.
+    internal int SoloDeficit(Encounter input)
+    {
+        if(input.Difference<=0) return 0;
+        int deficit=0;
+        foreach(var x in samples)
+        {
+            if(!x.Dangerous || x.Won || !x.CostReliable || x.Peak!=1 || x.Neighbors!=0 ||
+                x.Map!=input.Map || x.Entry!=input.Entry || x.Level!=input.Level || x.Rank!=input.Rank ||
+                x.Difference>input.Difference || x.Strength>input.Strength || x.Distance<input.Distance ||
+                x.Floor>=Forecast.SafetyReserve) continue;
+            deficit=Math.Max(deficit,Math.Min(x.HealthLost,100-x.Floor));
+        }
+        return deficit;
+    }
+
     public Estimate Predict(Encounter input)
     {
         double mass=0,loss=0,mana=0,seconds=0,bad=0,total=0;
         int count=0;
-        foreach(var (sample,d) in samples.Select(x=>(x,Difference(input,x))).Where(pair=>pair.Item2<=2.6)
+        foreach(var (sample,d) in samples.Where(x=>x.CostReliable || x.Dangerous)
+                    .Select(x=>(x,Difference(input,x))).Where(pair=>pair.Item2<=2.6)
                     .OrderBy(pair=>pair.Item2).Take(12))
         {
             double weight=1/((1+d)*(1+d));
             total+=weight;
             if(sample.Dangerous) bad+=weight;
-            if(!sample.Won || sample.Peak!=1 || sample.Rank!=input.Rank || sample.Level!=input.Level) continue;
-            loss+=weight*sample.HealthLost;
+            if(!sample.CostReliable || !sample.Won || sample.Peak!=1 || sample.Rank!=input.Rank || sample.Level!=input.Level) continue;
+            // Sum of hits can exceed a full bar when the druid heals. For the
+            // survival gate predict the worst observed deficit, bounded by hits.
+            loss+=weight*Math.Min(sample.HealthLost,100-sample.Floor);
             mana+=weight*sample.ManaSpent;
             seconds+=weight*sample.Seconds;
             mass+=weight;
@@ -87,7 +115,7 @@ internal sealed class CombatExperience
             bool sameCell=e.CellX==x && e.CellY==y && e.Height==z;
             if(!sameCell && e.Entry!=entry) continue;
             if(e.Dangerous) risk+=(e.Fatal?60:20)*(sameCell?1:.18);
-            else if(e.Won) risk*=sameCell?.7:.95;
+            else if(e.Won && e.CostReliable) risk*=sameCell?.7:.95;
         }
         return Math.Min(140,risk);
     }
@@ -95,7 +123,25 @@ internal sealed class CombatExperience
     private sealed class Fight(Encounter start,ulong id,Snapshot s)
     {
         private int hp=s.Hp,lowest=s.Hp,mana=s.Vitals!.Mana,spent,loss,peak;
-        private bool retreat,kill;
+        private bool retreat,kill,interrupted;
+        private int targetHealth=int.MaxValue;
+        private long receipt=-1;
+        private double? failedSince;
+
+        private void CheckProgress(Snapshot frame,Actor target)
+        {
+            if(interrupted) return;
+            if(target.Health<targetHealth) failedSince=null;
+            targetHealth=target.Health;
+            if(frame.Last is not {Command.Op:Op.Cast or Op.Melee or Op.Focus} action ||
+                action.Seq<=receipt || action.Command.Id!=id) return;
+            receipt=action.Seq;
+            // A rejected command is neither a hit nor evidence of a tough enemy.
+            // Ignore a transient rejection and count each receipt only once.
+            if(action.Issued) return;
+            failedSince??=frame.Time;
+            interrupted=frame.Time-failedSince.Value>=FieldLink.GraceSeconds;
+        }
         public void Observe(Snapshot frame,bool escaping)
         {
             int now=frame.Vitals!.Mana;
@@ -106,7 +152,11 @@ internal sealed class CombatExperience
             mana=now;
             peak=Math.Max(peak,frame.Units.Count(u=>u.Attacker && !u.Dead));
             retreat|=escaping || frame.Last is {Issued:true,Command.Op:Op.Escape};
-            kill|=frame.Units.Any(u=>u.Id==id && u.Dead && u.OwnLoot);
+            if(frame.Units.FirstOrDefault(u=>u.Id==id) is { } target)
+            {
+                kill|=target.Dead && target.OwnLoot;
+                if(!target.Dead) CheckProgress(frame,target);
+            }
         }
         public Encounter? Finish(Snapshot end)
         {
@@ -114,17 +164,40 @@ internal sealed class CombatExperience
             bool dead=end.Dead || end.Hp==0;
             if(seconds is <.5 or >=900 || peak==0) return null;
             return start with {HealthLost=loss,ManaSpent=spent,Floor=lowest,Peak=peak,Seconds=seconds,
-                Dangerous=dead || retreat || peak>1 || lowest<40,Fatal=dead,Won=kill && !dead && !retreat};
+                Dangerous=dead || retreat || peak>1 || lowest<40,Fatal=dead,Won=kill && !dead && !retreat,
+                Interrupted=interrupted};
         }
+    }
+
+    private sealed record TerminalRow(string session,string heroId,int pid,string mode,string effect,Snapshot frame);
+
+    // The dead frame is evidence only. It never enters the command loop.
+    internal Encounter? CloseSession(string file,string? session,string? owner,int pid,long lastSeq)
+    {
+        if(fight==null || session is not {Length:32} || owner is not {Length:64} || pid<=0) return null;
+        try
+        {
+            using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            if(input.Length is <1 or >262144) return null;
+            if(JsonSerializer.Deserialize<TerminalRow>(input) is not {mode:"f31",effect:"dead",
+                frame:{Dead:true,Hp:0,Units:not null,Vitals.MaxHealth:>0} end} row ||
+                row.session!=session || row.heroId!=owner || row.pid!=pid || end.Seq<=lastSeq ||
+                !double.IsFinite(end.Time) || end.Time<=previous || end.Time-previous>4 ||
+                end.Map!=lastPeace?.Map || end.Level!=lastPeace.Level) return null;
+            return Observe(end);
+        }
+        catch(Exception e) when(e is IOException or JsonException or UnauthorizedAccessException)
+        {Console.Error.WriteLine("No verified final combat observation.");return null;}
     }
 
     public Encounter? Observe(Snapshot s,bool retreating=false,bool rebuilding=false)
     {
+        bool unavailable=s.Blocked && !(s.Dead && s.Hp==0);
         if(s.Time<=previous || previous>=0 && s.Time-previous>4 || s.Vitals is not {MaxHealth:>0} ||
-            s.Blocked || lastPeace!=null && lastPeace.Map!=s.Map)
+            unavailable || lastPeace!=null && lastPeace.Map!=s.Map)
         {
             Reset();
-            if(s.Blocked || s.Vitals is not {MaxHealth:>0}) return null;
+            if(unavailable || s.Vitals is not {MaxHealth:>0}) return null;
         }
         previous=s.Time;
         bool dead=s.Dead || s.Hp<=0;
@@ -178,7 +251,7 @@ internal sealed class CombatExperience
         {
             files++;
             model.Reset();
-            foreach(string line in File.ReadLines(file))
+            foreach(string line in FieldReview.Lines(file))
             {
                 try
                 {
@@ -190,7 +263,7 @@ internal sealed class CombatExperience
                     { invalid++;model.Reset();continue; }
                     if(model.Observe(frame,rebuilding:true) is not { } sample) continue;
                     var prediction=model.Predict(sample);
-                    if(prediction.Similar>=2 && sample.Won && sample.Peak==1)
+                    if(prediction.Similar>=2 && sample.Won && sample.Peak==1 && sample.CostReliable)
                     { error+=Math.Abs(prediction.Seconds-sample.Seconds);scored++; }
                     model.Remember(sample);
                 }
@@ -200,7 +273,8 @@ internal sealed class CombatExperience
         if(model.samples.Count==0){Console.Error.WriteLine("No completed encounters. Keeping previous model.");return 1;}
         model.Save();
         Console.WriteLine(JsonSerializer.Serialize(new {files,invalid,encounters=model.samples.Count,
-            solo=model.samples.Count(x=>x.Won && x.Peak==1),danger=model.samples.Count(x=>x.Dangerous),
+            solo=model.samples.Count(x=>x.Won && x.Peak==1 && x.CostReliable),
+            interrupted=model.samples.Count(x=>!x.CostReliable),danger=model.samples.Count(x=>x.Dangerous),
             fatal=model.samples.Count(x=>x.Fatal),scored,meanSecondsError=scored>0?error/scored:(double?)null}));
         return 0;
     }

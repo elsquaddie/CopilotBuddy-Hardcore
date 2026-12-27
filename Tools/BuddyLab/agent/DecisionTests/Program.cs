@@ -3,6 +3,76 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--m-defense"]) { CombatResponseTests.Run(); return; }
+if(args is ["--m-grounds"]) { ExperienceGroundsTests.Run(); return; }
+if(args is ["--m-leveling"]) { LevelingTests.Run(); return; }
+if(args is ["--guarded-sites"]) { AutoSafetyReplayTests.GuardedSites(); return; }
+if(args is ["--m-replay"]) { AutoSafetyReplayTests.Run(); return; }
+
+if(args is ["--f33-auto"] or ["--f33-auto","--recovery"])
+{
+    RecoveryReview.Run(()=>
+    {
+        try { if(args.Length>1) RecoveryModelTests.Retrain(); }
+        catch(InvalidDataException ex) {Console.WriteLine("Recovery retained: "+ex.Message);}
+        NeuralTraining.Fit();
+    });
+    return;
+}
+if(args is ["--g-healing"]) { HealingTests.Run(); return; }
+if(args is ["--solo-tactics"]) { SoloTacticsTests.Run(); return; }
+if(args is ["--spell-lab",var phaseLab,var dirLab,var pathLab,var levelsLab])
+{ SpellLab.Run(phaseLab,dirLab,pathLab,int.Parse(levelsLab)); return; }
+if(args is ["--spell-fit",var dirFit]) { SpellFit.Train(dirFit); return; }
+if(args is ["--tactics-check"]) { TacticsTests.Run(); return; }
+if(args is ["--judge-pull",var offersJ,var outputJ]) { JudgePull.Run(offersJ,outputJ); return; }
+if(args is ["--judge-pull-check"]) { JudgePullTests.Run(); return; }
+if(args is ["--tactics",var phaseT,var folderT,var pathT])
+{ SpellLab.Run(phaseT,folderT,pathT,30,tactical:true);return; }
+if(args is ["--spell-retry",var sourceLab,var destLab,var modelLab,var replacementLab])
+{ SpellLab.Run("test",destLab,modelLab,30,sourceLab,int.Parse(replacementLab)); return; }
+if(args is ["--g-shadow"]) { RiskShadow.Run(); return; }
+if(args is ["--f33-audit",var recording]) { NeuralAudit.Read(recording); return; }
+if(args is ["--service-travel"]) { TravelServiceTests.Run();return; }
+if(args is ["--service-receipts"]) { ServiceReceiptTests.Run();return; }
+if(args is ["--service-continuity"]) { ServiceContinuityTests.Run();return; }
+if(args is ["--service-rest"]) { FieldRestTests.Run();return; }
+if(args is ["--passing-targets"]) { PassingTargets.Run();return; }
+if(args is ["--assistance"]) { AssistanceTests.Run();return; }
+if(args is ["--quest-choice"]) { QuestChoiceTests.Run();return; }
+if(args is ["--target-choice"]) { TargetChoiceTests.Run();return; }
+if(args is ["--luna-continuity"]) { LunaContinuityTests.Run();return; }
+if(args is ["--field-choice"]) { FieldChoiceTests.Run();return; }
+if(args is ["--g-luna-replay"]) { FieldChoiceTests.Run(probe:true);return; }
+if(args is ["--field-expeditions"]) { FieldChoiceTests.Expeditions();return; }
+if(args is ["--f36-loops"]) { LoopTests.Run();return; }
+if(args is ["--f36-fallback"]) { FallbackTests.Run();return; }
+if(args is ["--f36"]) { FieldContinuityTests.Run();return; }
+if(args is ["--f35"]) { StrategyV5Tests.Run();return; }
+if(args is ["--f35-probe"]) { StrategyV5Tests.Probe();return; }
+if(args is ["--f34"]) { OpenAiStrategyTests.Run();return; }
+if(args is ["--f34-probe"]) { await OpenAiStrategyTests.Probe();return; }
+if(args is ["--f33"]) { NeuralAudit.Check();return; }
+if(args is ["--f33-fit"]) { NeuralTraining.Fit(); return; }
+if(args is ["--f33-data"]) { NeuralData.Collect(); return; }
+if(args is ["--f33-trials"]) { NeuralTrials.Collect(); return; }
+if(args is ["--f32-auto"])
+{
+    RecoveryReview.Run(RecoveryModelTests.Retrain);
+    return;
+}
+if(args is ["--f32-retrain"]) { RecoveryModelTests.Retrain(); return; }
+if(args is ["--f32-model"]) { RecoveryModelTests.Run(); return; }
+if(args is ["--f32-quality"]) { ExperienceQualityTests.Run(); return; }
+if(args is ["--f32"]) { AutonomyTests.Run(); return; }
+if(args is ["--f31-review"]) { FieldReviewTests.Run(); return; }
+if(args is ["--f31-quest-progress"]) { FieldQuestProgressTests.Run(); return; }
+if(args is ["--f31-travel"]) { TravelStateTests.Run(); return; }
+if(args is ["--f31-kitchen"]) { FieldKitchenTests.Run(); return; }
+if(args is ["--f31-index"]) { LocalIndexTests.Run(); return; }
+if(args is ["--f31-safety"]) { FieldSafetyTests.Run(); return; }
+if(args is ["--f31-defense-loss"]) { LostImageTests.Run(); return; }
+if(args is ["--f31-player"]) { FieldPlayerTests.Run(); LostImageTests.Run(); return; }
 if(args is ["--f21-defense"]) { DefenseTrials.Run(); return; }
 if(args is ["--f21-passage"]) { PassageRiskTests.Run(); return; }
 if(args is ["--f21-objects"]) { QuestObjectTests.Run(); return; }
@@ -256,6 +326,21 @@ Check(SpellSignal.Decode(combat,2)==null && SpellSignal.Decode([],1)==null,"unre
 combat[1]="SPELL_INTERRUPT";combat[11]=5186d;
 Check(SpellSignal.Decode(combat,71)==new SpellSignal(5186,null,"interrupted"),"interrupted player cast");
 
+var totals=new CombatTotals()
+    .Include([0d,"SWING_DAMAGE","0x02","",0d,"0x01","",0d,42d,-1d],1)
+    .Include([0d,"SPELL_DAMAGE","0x02","",0d,"0x01","",0d,1d,"",0d,12d,2d],1)
+    .Include([0d,"SPELL_PERIODIC_HEAL","0x01","",0d,"0x01","",0d,774d,"",0d,19d,3d],1)
+    .Include([0d,"SPELL_HEAL","0x01","",0d,"0x01","",0d,5185d,"",0d,60d,7d],1);
+Check(totals==new CombatTotals(54,2,79,10,2,2),"raw damage, overkill, healing, overheal");
+Check(totals.Include([0d,"SPELL_HEAL","0x02","",0d,"0x01","",0d,1d,"",0d,30d,0d],1)
+    .Include([0d,"SWING_DAMAGE","0x01","",0d,"0x02","",0d,50d,0d],1)
+    .Include([0d,"SWING_DAMAGE","0x02","",0d,"0x01","",0d,3d,15d],1)
+    .Include([],1)==totals,"foreign, outgoing or malformed combat values");
+var measured=first with {Xp=320,NextXp=410,HealthPoints=87,CombatTotals=totals};
+Check(JsonSerializer.Deserialize<Snapshot>(JsonSerializer.Serialize(measured)) is
+    {Xp:320,NextXp:410,HealthPoints:87,CombatTotals.HealEvents:2} &&
+    old is {Xp:null,NextXp:null,HealthPoints:null,CombatTotals:null},"versioned field measurements");
+
 
 Check(ControlTicket.Parse("abc 42 1001 stop 180","abc",42,1000)?.Name=="stop","stop ticket");
 Check(ControlTicket.Parse("abc 42 1001 stop 180","other",42,1000)==null,"wrong owner");
@@ -269,7 +354,7 @@ foreach(string path in args)
 {
     int frames=0,commands=0,confirmed=0;
     var history=new EffectLedger();
-    foreach(string line in File.ReadLines(path).Take(2000))
+    foreach(string line in FieldReview.Lines(path).Take(2000))
     {
         using var doc=JsonDocument.Parse(line);
         var f=doc.RootElement.GetProperty("frame").Deserialize<Snapshot>()!;

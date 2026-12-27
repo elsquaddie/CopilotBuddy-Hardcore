@@ -12,14 +12,33 @@ internal sealed class FieldProgress
     private double lastFailure=double.NegativeInfinity;
     public bool SeekReward {get;private set;}
     public int Primary {get;set;}
+    public bool RequireObjective {get;set;}
+    internal bool ComparePasses {get;init;}=true;
+    private readonly FieldReview passes=new();
+    internal static bool Dropped(Snapshot s)=>s.Last is
+        {Issued:false,Effect:"stale" or "held" or "stopped" or "cooldown" or "disconnected"};
 
-    private static int State(Snapshot s,int quest)
+    // Technical pauses are distinct from a confirmed blockage or a stalled stride.
+    internal static bool Paused(Snapshot s)=>s.LinkRecovering || Dropped(s) || s.Vitals?.Rooted==true ||
+        s.Travel?.Summoning==true || s.Last is {Command.Op:Op.Mount or Op.TravelForm or Op.Dismount} or
+            {Command.Op:Op.Walk,Effect:"immobile" or "changed" or "threat-changed"};
+
+    internal static bool DisconnectedLeg(double last,Point previous,Snapshot s)=>
+        s.Time<last || s.Time-last>6 || previous.Flat(s.Pos)>45;
+
+    internal static int State(Snapshot s,int quest)
     {
         var hash=new HashCode();
         hash.Add(s.Map);hash.Add(quest);
         if(quest!=0) hash.Add(s.Status(quest));
-        else foreach(var j in (s.Journal??[]).OrderBy(j=>j.Id)){hash.Add(j.Id);hash.Add(j.Phase);}
-        foreach(var p in (s.Work??[]).Where(p=>quest==0 || p.Quest==quest)
+        else foreach(var j in (s.Journal??[]).OrderBy(j=>j.Id))
+        {
+            hash.Add(j.Id);
+            hash.Add(j.Delivery && j.Phase==Stage.Active?Stage.Ready:j.Phase);
+        }
+        // An unstarted objective can enter and leave the sensor radius without
+        // any change in the journal. It must not erase the evidence of a loop.
+        foreach(var p in (s.Work??[]).Where(p=>quest==0 ? p.Current>0 : p.Quest==quest)
             .OrderBy(p=>p.Quest).ThenBy(p=>p.Item).ThenBy(p=>p.Creatures.FirstOrDefault()).ThenBy(p=>p.Objects.FirstOrDefault()))
         {
             hash.Add(p.Quest);hash.Add(p.Item);hash.Add(p.Current);hash.Add(p.Need);
@@ -36,38 +55,113 @@ internal sealed class FieldProgress
         remaining=null;
     }
 
-    public ActionPlan? Watch(Snapshot s,Travel travel,IntentPlanner strategy)
+    public ActionPlan? Watch(Snapshot s,Travel travel,IntentPlanner strategy,QuestAgenda? agenda=null)
     {
-        if(SeekReward && s.Journal?.Any(j=>s.CanTurnIn(j.Id))!=true) SeekReward=false;
-        if(travel.Focus is not {Job:Job.Search or Job.Hunt or Job.Gather} goal) return null;
-        int now=State(s,Primary);
+        bool RewardAvailable()=>s.Journal?.Any(j=>s.CanTurnIn(j.Id) && agenda?.Cooling(j.Id,s.Time)!=true)==true;
+        if(SeekReward && !RewardAvailable()) SeekReward=false;
+        if(travel.Focus is not { } goal) return null;
+        bool delivery=RequireObjective && goal.Job==Job.HandIn && goal.Quest==Primary && s.CanTurnIn(Primary);
+        if(!delivery && goal.Job is not (Job.Search or Job.Hunt or Job.Gather)) return null;
+        if(Measure(s,goal,travel.Remaining,strategy.Scans) is not { } signal) return null;
+        var message=signal.Reason;
+        if(delivery) return DeliveryLoop(s,travel,goal,message,agenda);
+        travel.Defer(goal.Key,s.Time+180);
+        if(agenda!=null)
+        {
+            var repeatedSites=passes.RepeatedSearches(signal.Time-signal.Elapsed)
+                .Where(k=>k!=goal.Key && travel.Allowed(k,s.Time)).Distinct().ToArray();
+            foreach(var site in repeatedSites) travel.Defer(site,s.Time+180);
+            if(repeatedSites.Length>0) message+=$" · повторных мест поиска ещё {repeatedSites.Length}";
+        }
+        strategy.SkipArea(s,180,goal.Job==Job.Search?goal.Target:null);
+        SeekReward=RewardAvailable();
+        bool repeated=s.Time-lastFailure<240;
+        lastFailure=s.Time;
+        Start(s);
+        passes.Clear();
+        if(repeated && !SeekReward && agenda==null) return new(Op.Stop,message+" · повторный тупик, ухожу под охрану");
+        return new(s.Moving?Op.Halt:Op.Wait,message+(SeekReward?" · возвращаюсь за наградой":" · меняю район"),goal.Quest);
+    }
+
+    internal const int DeliveryRetry=20;
+    internal ActionPlan DeliveryLoop(Snapshot s,Travel travel,Goal goal,string message,QuestAgenda? agenda)
+    {
+        // A route to a receiver says nothing about the hunting grounds.
+        SeekReward=false;
+        Start(s);
+        passes.Clear();
+        if(agenda!=null && travel.TryDetour(s,goal))
+            return new(s.Moving?Op.Halt:Op.Wait,message+" · обхожу препятствие на пути к сдаче");
+        travel.Defer(goal.Key,s.Time+(agenda!=null?DeliveryRetry:180));
+        return new(s.Moving?Op.Halt:Op.Wait,message+" · откладываю подход к получателю",goal.Quest);
+    }
+    // Both the live guard and the paired replay use this same measurement.
+    // Only the live caller may defer a goal, clear a route or stop the run.
+    internal FieldReview.Signal? Measure(Snapshot s,Goal goal,float? left,long scans)
+    {
+        // Dispatch refusal says nothing about the terrain. Do not use this
+        // sample to diagnose either a circuit or a stationary character.
+        if(s.Combat || s.Dead || s.Blocked || s.Casting || s.Ui.Pane!=Pane.None ||
+            s.Bag is {Eating:true} or {Drinking:true} || s.Units.Any(u=>u.Attacker && !u.Dead))
+        {
+            Start(s);
+            passes.Clear();
+            return null;
+        }
+        // A reconnect may be the first observation on the other side of a
+        // hearth. Split the leg before replacing the last known position.
+        if(state!=null && DisconnectedLeg(last,previous,s))
+        {
+            Start(s);
+            passes.Clear();
+        }
+        if(Paused(s))
+        {
+            // An earlier issued stride may still be advancing through a
+            // dropped update. The next fresh position measures that distance.
+            if(state!=null && (s.LinkRecovering || !s.Moving && previous.Flat(s.Pos)<.15f))
+                started+=Math.Max(0,s.Time-last);
+            if(s.LinkRecovering)
+            {
+                previous=s.Pos;
+                passes.Clear();
+            }
+            last=s.Time;
+            return null;
+        }
+        // Changing the primary while working the same journal is not
+        // progress. A delivery keeps its own destination-specific window.
+        bool shared=ComparePasses && RequireObjective && goal.Job!=Job.HandIn;
+        int now=State(s,shared?0:Primary);
         if(state!=now)
         {
             state=now;
+            passes.Clear();
             SeekReward=false;
             lastFailure=double.NegativeInfinity;
             Start(s);
         }
         // Checking previously unknown sites is progress. Re-visiting a known
         // empty spot cannot reset the movement watchdog.
-        if(goal.Job==Job.Search && lastScans!=strategy.Scans)
+        if(!RequireObjective && goal.Job==Job.Search && lastScans!=scans)
         {
-            lastScans=strategy.Scans;
+            lastScans=scans;
             Start(s);
         }
-        if(s.Time-last>6 || previous.Flat(s.Pos)>45) Start(s);
         walked+=previous.Flat(s.Pos);
         previous=s.Pos;
         last=s.Time;
         // The route to an underground source can turn back under its start.
         // Count only a reduction in remaining path for the same destination.
         if(key!=null && key!=goal.Key){changes++;remaining=null;}
-        if(goal.ObjectEntry>0 && travel.Remaining is { } distance)
+        if((goal.ObjectEntry>0 || goal.Job==Job.HandIn || shared && goal.Job==Job.Search) && left is { } distance)
         {
             if(remaining-distance>70) Start(s);
             remaining??=distance;
         }
         key=goal.Key;
+        if(RequireObjective && ComparePasses && Primary>0 && goal.Quest==Primary &&
+            passes.Observe(s,goal,left) is { } cycle) return cycle;
         double elapsed=s.Time-started,net=s.Pos.Flat(anchor);
         if(elapsed<35) return null;
         if(net>120 && net>walked*.7){Start(s);return null;}
@@ -76,13 +170,6 @@ internal sealed class FieldProgress
         if(!circling && !stalled) return null;
 
         var message=$"нет прогресса {elapsed:F0} с, пройдено {walked:F0}, смещение {net:F0}";
-        travel.Defer(goal.Key,s.Time+180);
-        strategy.SkipArea(s,180);
-        SeekReward=s.Journal?.Any(q=>s.CanTurnIn(q.Id))==true;
-        bool repeated=s.Time-lastFailure<240;
-        lastFailure=s.Time;
-        Start(s);
-        if(repeated && !SeekReward) return new(Op.Stop,message+" · повторный тупик, ухожу под охрану");
-        return new(s.Moving?Op.Halt:Op.Wait,message+(SeekReward?" · возвращаюсь за наградой":" · меняю район"));
+        return new(s.Seq,s.Time,goal.Quest,message,elapsed,walked,net,0);
     }
 }

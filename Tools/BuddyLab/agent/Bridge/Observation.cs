@@ -9,13 +9,33 @@ using Styx.Logic.Pathing;
 using Styx.WoWInternals;
 using Styx.WoWInternals.WoWObjects;
 
+internal sealed class MissingHeartbeatException() : IOException("Game heartbeat unavailable");
+
 internal sealed class Observation
 {
-    private double nextSample,nextQuery,nextSkills,fastUntil,changed;
-    private int clock=-1,meat,feathers,belts,heads,slots;
+    private double nextSample,nextWorld,nextQuery,nextSkills,fastUntil;
+    private int slowWorld;
+    internal int Clock {get;private set;}
+    internal bool FullScan {get;private set;}
+    private int meat,feathers,belts,heads,slots;
     private bool history,blocked,stompReady;
+    private bool subscribed;
+    private volatile bool historyConfirmed;
+    private const string HistoryEvent="QUEST_QUERY_COMPLETE";
+    private void OnHistory(object sender,LuaEventArgs args)=>historyConfirmed=true;
+    public void Unsubscribe()
+    {
+        if(!subscribed) return;
+        Lua.Events.DetachEvent(HistoryEvent,OnHistory);
+        subscribed=false;
+    }
+    public readonly FieldTravel Transport=new();
+    public readonly WeaponDesk Weapons=new();
+    private LocalFrame? local;
     public bool CheckKitchen {get;set;}
+    public bool CheckGuards {get;set;}
     public readonly Cooking Kitchen=new();
+    internal readonly MedicineDesk Medicine=new();
     private readonly HashSet<int> rewards=[];
     private readonly Dictionary<int,Stage> phases=[];
     private readonly Dictionary<ulong,(double until,bool sight)> sight=[];
@@ -36,6 +56,17 @@ internal sealed class Observation
         return hostile;
     }
     private readonly Dictionary<int,WoWSpell> known=[];
+    private int fishingSpell;
+    internal static bool Rod(LocalPlayer me)=>me.Inventory?.Equipped?.MainHand?.ItemInfo is
+        {ItemClass:WoWItemClass.Weapon,WeaponClass:WoWItemWeaponClass.FishingPole};
+    private FishingState? Fishing(LocalPlayer me)
+    {
+        if(fishingSpell==0 || !Rod(me)) return null;
+        var own=ObjectManager.GetObjectsOfType<WoWGameObject>(true,false)
+            .FirstOrDefault(o=>o.IsValid && o.CanFish && o.CreatedByGuid==me.Guid && o.Distance<35);
+        return new(fishingSpell,own?.Guid??0,own?.SubObj is WoWFishingBobber {IsBobbing:true},
+            me.BagItems.Where(i=>i.IsValid).Sum(i=>(int)i.StackCount));
+    }
     private Ability[] skills=[];
     private static readonly int[] SpellKeys=[5176,5185,8921,774,467,339,1126,8936,20549];
     private readonly Dictionary<int,int> cooldowns=[];
@@ -56,6 +87,7 @@ internal sealed class Observation
     private QuestPart[] work=[];
     private Resource[] resources=[];
     private Dialog ui=new();
+    private int selectedOffer;
     private string menu="";
     private Dictionary<int,int> offers=[],turnIns=[];
     public bool SelectQuest(int id,bool turn)
@@ -64,6 +96,7 @@ internal sealed class Observation
         string method=ui.Greeting ? (turn?"SelectActiveQuest":"SelectAvailableQuest")
             : (turn?"SelectGossipActiveQuest":"SelectGossipAvailableQuest");
         Lua.DoString(method+"("+index+")");
+        selectedOffer=turn?0:id;
         return true;
     }
     private JournalEntry[] journal=[];
@@ -84,7 +117,7 @@ internal sealed class Observation
     public void Refresh(double now,bool reward=false)
     {
         fastUntil=now+2;
-        nextSample=0;
+        nextSample=nextWorld=0;
         if(reward) {nextQuery=now+.4;gear.Invalidate();}
         nextDrink=0;
     }
@@ -93,7 +126,7 @@ internal sealed class Observation
     // a sequence number from the adapter alone cannot prove that the game is advancing.
     // This client SDK measures scripts in characters but transmits UTF-8 bytes.
     // Escape non-ASCII literals to keep both lengths identical on localized clients.
-    private static readonly string ReadUi=string.Concat(System.Text.Encoding.UTF8.GetBytes(BindSpells(Query).Replace("#waterCount#",WaterPack.CountLua))
+    private static readonly string ReadUi=string.Concat(System.Text.Encoding.UTF8.GetBytes(BindSpells(Query).Replace("#waterCount#",WaterPack.CountLua).Replace("#medicine#",MedicineDesk.Scan))
         .Select(b=>b<128?((char)b).ToString():"\\"+b.ToString("D3",CultureInfo.InvariantCulture)));
     private static string BindSpells(string body)=>body.Replace("#spells#",string.Join(",",SpellKeys));
     private const string InterfaceState="""
@@ -158,7 +191,18 @@ internal sealed class Observation
         local ss,sd,se=GetSpellCooldown(20549)
         local stomp=ss and sd and se==1 and (ss==0 or ss+sd<=GetTime())
         local water=#waterCount#
-        table.insert(fields,table.concat({GetBindLocation() or '',GetSubZoneText() or '',bindPrompt and 1 or 0,stomp and 1 or 0,water,UnitFactionGroup('player')=='Alliance' and 3 or 5,spellClocks()},'~'))
+        local drops={}
+        if pane==1 and GetLootSlotLink then
+            for i=1,GetNumLootItems() do
+                local id=string.match(GetLootSlotLink(i) or '','item:(%d+)')
+                if id then table.insert(drops,id) end
+            end
+        end
+        local function medical()
+            #medicine#
+        end
+        local medOk,med=pcall(medical)
+        table.insert(fields,table.concat({GetBindLocation() or '',GetSubZoneText() or '',bindPrompt and 1 or 0,stomp and 1 or 0,water,UnitFactionGroup('player')=='Alliance' and 3 or 5,spellClocks(),IsOutdoors() and 1 or 0,table.concat(drops,','),medOk and med or ''},'~'))
         local drinking,eating=0,0
         for i=1,40 do
             local name,_,_,_,_,_,_,_,_,_,id=UnitBuff("player",i)
@@ -220,26 +264,42 @@ internal sealed class Observation
     private static readonly string CombatQuery=BindSpells(InterfaceState+"\n"+"""
         local ss,sd,se=GetSpellCooldown(20549)
         local ready=ss and sd and se==1 and (ss==0 or ss+sd<=GetTime())
-        return table.concat({math.floor(GetTime()*1000)%100000000,pane,locked,bindPrompt and 1 or 0,ready and 1 or 0,spellClocks()},'|')
+        local p=#potion#
+        local n=0
+        if p>0 then
+            local t,d,on=GetItemCooldown(p)
+            n=GetItemCount(p)
+            if not (on==1 and t and d and (t==0 or t+d<=GetTime())) then n=-n end
+        end
+        return table.concat({math.floor(GetTime()*1000)%100000000,pane,locked,bindPrompt and 1 or 0,ready and 1 or 0,spellClocks(),n},'|')
         """);
 
-    private void PulseClock(string token,double time)
+    private void PulseClock(string token)
     {
-        if(!int.TryParse(token,out int current)) throw new InvalidDataException("Game heartbeat unavailable");
-        if(current!=clock){clock=current;changed=time;}
-        if(time-changed>1) throw new InvalidDataException("Game clock stalled");
+        if(!int.TryParse(token,out int current) || current is <0 or >=100000000)
+            throw new MissingHeartbeatException();
+        Clock=current;
     }
 
-    private bool CombatPoll(double time)
+    // Reconnecting must not depend on the inventory scan which just timed out.
+    // This token proves liveness only. It never substitutes for a UI or combat poll.
+    internal void CheckClock()=>PulseClock(Lua.GetReturnVal<string>(
+        "return tostring(math.floor(GetTime()*1000)%100000000)",0)??"");
+
+    private bool LivePoll(double time,bool recovery)
     {
-        if(ui.Pane!=Pane.None || supplies==null || supplies.BindPrompt) return false;
-        var f=Lua.GetReturnVal<string>(CombatQuery,0)?.Split('|');
-        if(f is not {Length:6} || f[1]!="0") return false;
-        PulseClock(f[0],time);
+        if(supplies==null || supplies.BindPrompt) return false;
+        // A changed interface requires a full poll, including a newly opened
+        // merchant. Never substitute a cached quest, loot or trainer dialog.
+        string? expected=ui.Pane switch {Pane.None=>"0",Pane.Merchant when recovery=>"8",_=>null};
+        if(expected==null) return false;
+        var f=Lua.GetReturnVal<string>(Medicine.CombatPoll(CombatQuery),0)?.Split('|');
+        if(f is not {Length:7} || f[1]!=expected || f[3]!="0") return false;
+        Medicine.ReadPotion(f[6]);
+        PulseClock(f[0]);
         blocked=f[2]!="0" || f[3]!="0";
         stompReady=f[4]=="1";
         ReadCooldowns(f[5],time);
-        nextSample=time+.18;
         return true;
     }
 
@@ -247,23 +307,34 @@ internal sealed class Observation
     {
         if(time>=nextQuery)
         {
+            if(!subscribed && !history)
+            {
+                Lua.Events.AttachEvent(HistoryEvent,OnHistory);
+                subscribed=true;
+            }
             Lua.DoString("if QueryQuestsCompleted then QueryQuestsCompleted() end");
             nextQuery=time+(history?60:8);
         }
         var fields=(Lua.GetReturnVal<string>(ReadUi,0)??"").Split('|');
-        if(fields.Length<16) throw new InvalidDataException("Game heartbeat unavailable");
-        PulseClock(fields[0],time);
+        if(fields.Length<16) throw new MissingHeartbeatException();
+        PulseClock(fields[0]);
         var bind=fields[10].Split('~');
+        Medicine.Read(bind.ElementAtOrDefault(9));
         bool prompt=bind.ElementAtOrDefault(2)=="1";
         stompReady=bind.ElementAtOrDefault(3)=="1";
         ReadCooldowns(bind.ElementAtOrDefault(6),time);
+        Transport.Outdoors=bind.ElementAtOrDefault(7)=="1";
         groupMask=bind.ElementAtOrDefault(5)=="3"?3:5;
         int water=bind.Length>=5 && int.TryParse(bind[4],out var count)?count:-1;
         blocked=fields[2]!="0" || prompt && !Services.Binding(time);
         foreach(var id in fields[3].Split(',').Select(Number).Where(id=>id>0)) rewards.Add(id);
-        history=rewards.Count>0;
+        // A new high-level character can legitimately have no rewards. Read
+        // back the game list after its own completion event before trusting it.
+        history=rewards.Count>0 || historyConfirmed;
+        if(history) Unsubscribe();
         int[] tracked=[747,752,757,3376];
         radar=ReadRadar(fields[8]);
+        if(!StyxWoW.IsInWorld || !me.IsValid) throw new MissingHeartbeatException();
         if(time>=nextDrink && !me.Combat && (me.ManaPercent<85 || me.HealthPercent<90 || supplies==null || supplies.Water!=water || water>0 && drink==0))
         {
             nextDrink=time+3;
@@ -276,7 +347,10 @@ internal sealed class Observation
         supplies=new(fields[9]=="1",bind[0],drink,(rest&1)!=0,
             wear,Number(fields[12]),food,(rest&2)!=0,gear.Weapon,gear.Weapons,equipped,bind.ElementAtOrDefault(1)??"",prompt,water);
         List<Shop> shops=[];
+        Transport.Flights.Begin();
+        Weapons.Begin();
         sources=Sources(me,time,shops).ToArray();
+        if(Pilot.LocalMap((int)me.MapId)) Transport.Flights.Observe(me);
         meat=int.Parse(fields[4]);feathers=int.Parse(fields[5]);belts=int.Parse(fields[6]);heads=int.Parse(fields[7]);
         slots=(int)me.FreeNormalBagSlots;
         var quests=me.QuestLog.GetAllQuests();
@@ -314,13 +388,21 @@ internal sealed class Observation
         if(pane is not (5 or 7) || menu!=signature)
         {
             ui=Window(pane,fields[15]);
+            if(ui.Pane==Pane.Loot && bind.Length>=9)
+                ui=ui with {LootItems=bind[8].Split(',').Select(Number).Where(id=>id>0).ToArray()};
+            // An offered quest may open the reward pane without a log entry.
+            // Match the actual selected offer. Never infer completion from it.
+            if(ui.Pane==Pane.Reward && selectedOffer>0 && ui.Quest==selectedOffer)
+                ui=ui with {DirectReward=true};
+            else if(ui.Pane!=Pane.Gossip || ui.Offers?.Contains(selectedOffer)!=true)
+                selectedOffer=0;
             menu=signature;
         }
         camp=Services.Observe(me,shops.ToArray(),Number(fields[14]),ui.Pane,supplies.Wear,time);
         camp=camp with {ClassReviewed=Services.ClassReviewed};
+        local=CheckKitchen?Weapons.Observe(me,ui.Pane,camp.Coins):null;
         if(CheckKitchen && !me.Combat && !me.IsActuallyInCombat)
             camp=camp with {Kitchen=Kitchen.Read(me,time)};
-        nextSample=time+(ui.Pane!=Pane.None || time<fastUntil?.105:.32);
     }
 
     private static Minimap? ReadRadar(string text)
@@ -344,8 +426,11 @@ internal sealed class Observation
         }
         foreach(var u in ObjectManager.GetObjectsOfType<WoWUnit>(true,false))
         {
+            if(Pilot.LocalMap((int)me.MapId) && Creature(u) && !u.Dead && u.Distance<=12 && u.IsFlightMaster && !Hostile(u,time))
+                Transport.Flights.See(u);
             if(!Creature(u) || u.Dead || u.Distance>120 ||
                 !(u.IsQuestGiver || u.IsVendor || u.IsInnkeeper || u.IsTrainer || u.IsClassTrainer) || Hostile(u,time)) continue;
+            if(CheckKitchen && u.IsTrainer && u.IsFriendly) Weapons.See(u);
             if(u.IsQuestGiver) yield return Describe(u,false);
             if(Services.Describe(u,me) is { } shop) shops.Add(shop);
         }
@@ -424,6 +509,9 @@ internal sealed class Observation
     {
         if(time<nextSkills) return;
         var book=me.KnownSpells;
+        fishingSpell=book.Where(k=>k.Id is 7620 or 7731 or 7732 or 18248 or 33095 or 51294)
+            .Select(k=>k.Id).DefaultIfEmpty().Max();
+        if(Pilot.LocalMap((int)me.MapId)) Transport.Refresh(book);
         known.Clear();
         foreach(int key in SpellKeys)
         {
@@ -445,7 +533,7 @@ internal sealed class Observation
         (unit.CurrentTargetGuid==me.Guid || me.Combat && unit.TaggedByMe &&
          (unit.Fleeing || unit.CurrentTargetGuid==0 && me.CurrentTargetGuid==unit.Guid)) && !unit.IsFriendly;
     private bool Aura(WoWUnit u,int id)=>known.TryGetValue(id,out var spell) && u.HasAura(spell.Id);
-    private IEnumerable<Actor> Nearby(LocalPlayer me,double now)
+    private IEnumerable<Actor> Nearby(LocalPlayer me,double now,bool combat)
     {
         if(sight.Count>300) sight.Clear();
         foreach(var u in ObjectManager.GetObjectsOfType<WoWUnit>(true,false))
@@ -454,24 +542,41 @@ internal sealed class Observation
             int entry=(int)u.Entry;
             bool threat=Attacking(u,me),important=work.Any(t=>t.Creatures.Contains(entry));
             bool mine=u.Dead && u.CanLoot && u.KilledByMe;
-            if(!threat && !mine && (u.Dead || u.IsQuestGiver)) continue;
+            bool recipient=Pilot.ItemUses.Any(t=>t.Target==entry && work.Any(w=>w.Quest==t.Quest && w.Current>=w.Need));
+            if(!threat && !mine && (u.Dead || u.IsQuestGiver && !recipient)) continue;
             bool hostile=!u.Dead && Hostile(u,now);
-            if(!threat && !important && !mine && !hostile && !(u.Distance<10 && u.Attackable && !u.IsFriendly)) continue;
+            bool experience=!recipient && !threat && !combat && !u.Dead && u.Distance<(me.Level>=Snapshot.SoloHuntStart?40:32) &&
+                u.Level<=Snapshot.ExperienceCeiling(me.Level) && u.Level>Snapshot.GrayLevel(me.Level) && !u.Elite &&
+                (u.IsBeast || u.IsHumanoid || me.Level>=Snapshot.SoloHuntStart && !u.IsCritter && !u.IsTotem && !u.IsNonCombatPet) &&
+                !u.IsFriendly && !u.IsGuard && !u.IsVendor && !u.IsTrainer && u.Attackable;
+            if(!threat && !important && !mine && !hostile && !experience && !recipient && !(u.Distance<10 && u.Attackable && !u.IsFriendly)) continue;
+            // A live quest source can be guarded by a creature absent from the kill list.
+            // Only query spell sight for relevant actors inside casting distance.
+            if(!combat && hostile && !important && CheckGuards && (sources.Length>0 || resources.Length>0))
+            {
+                var pos=At(u.Location);
+                float aggro=u.MyAggroRange;
+                important=sources.Any(source=>(source.Available || source.TurnIn) && !source.Reach &&
+                    (Passage.Covers(pos,aggro,source.Pos) || Passage.Screens(pos,aggro,At(me.Location),source.Pos))) ||
+                    resources.Any(node=>node.Cache
+                        ? Passage.Covers(pos,aggro,node.Pos) || Passage.Screens(pos,aggro,At(me.Location),node.Pos)
+                        : Passage.Covers(pos,aggro,node.Pos) && work.Any(w=>w.Current<w.Need && w.Objects.Contains(node.Entry)));
+            }
             bool visible=false;
-            if((threat || important) && !u.Dead && u.Distance<32)
+            if((threat || !combat && (important || recipient || experience)) && !u.Dead && u.Distance<32)
             {
                 if(!sight.TryGetValue(u.Guid,out var old) || old.until<=now)
                     sight[u.Guid]=old=(now+.22,u.InLineOfSpellSight);
                 visible=old.sight;
             }
             yield return new(u.Guid,entry,At(u.Location),u.Level,threat,hostile,
-                important && !u.Dead && !u.Combat && u.Attackable && !u.TaggedByOther,visible,
+                !recipient && (important || experience) && !u.Dead && !u.Combat && u.Attackable && !u.TaggedByOther,visible,
                 u.WithinInteractRange,u.Dead,mine,
-                (int)u.HealthPercent,threat && Aura(u,8921),u.Rooted,hostile?u.MyAggroRange:0,u.IsWithinMeleeRange,
-                u.CurrentHealth,u.Elite,u.Stunned);
+                (int)u.HealthPercent,threat && Aura(u,8921),threat && Aura(u,339),hostile?u.MyAggroRange:0,u.IsWithinMeleeRange,
+                u.CurrentHealth,u.Elite,u.Stunned,experience,u.IsBeast);
         }
     }
-    public Snapshot Read(LocalPlayer me,long seq,double time)
+    public Snapshot Read(LocalPlayer me,long seq,double time,bool resync=false,bool quick=false)
     {
         refreshedReaction=false;
         if(time>=nextTrim)
@@ -481,20 +586,47 @@ internal sealed class Observation
                 factions.Remove(id);
         }
         bool combat=me.Combat || me.IsActuallyInCombat;
-        if(time>=nextSample || combat!=previousCombat)
+        FullScan=false;
+        if(resync || time>=nextSample || combat!=previousCombat)
         {
+            bool light=combat || (resync?quick:time<nextWorld) && combat==previousCombat;
             previousCombat=combat;
-            if(!combat || !CombatPoll(time)) Poll(me,time);
+            long began=System.Diagnostics.Stopwatch.GetTimestamp();
+            if(light && LivePoll(time,resync))
+            {
+                // Give the reply a fresh health/target read before another Lua round trip.
+                double elapsed=System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalSeconds;
+                nextSample=time+elapsed+.12;
+            }
+            else
+            {
+                Poll(me,time);
+                // Leave room for several live heartbeats after a slow inventory
+                // read. A change of pane, command or combat end forces refresh.
+                double elapsed=System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalSeconds;
+                double finished=time+elapsed;
+                slowWorld=elapsed>.20?Math.Min(slowWorld+1,3):0;
+                // Repeated expensive scans must leave enough uninterrupted live
+                // ticks to settle the link. Interaction and pane changes bypass this.
+                double interval=ui.Pane!=Pane.None || time<fastUntil?.105:
+                    slowWorld switch {0=>.32,1=>1.2,2=>3,_=>6.5};
+                nextWorld=finished+interval;
+                nextSample=finished+Math.Min(.16,interval);
+                FullScan=true;
+            }
         }
         if(!combat || known.Count==0) ReadSkills(me,time);
         var life=new Vital(me.CurrentMana,me.MaxMana,skills,SpellManager.GlobalCooldown,Aura(me,774),Aura(me,467),
             me.CastingSpellId,me.Rooted || me.Stunned,known.TryGetValue(1126,out var mark) && me.HasAura(mark.Name),
             me.MaxHealth,me.Stunned,me.Silenced,stompReady);
-        return patrols.Update(new(seq,time,At(me.Location),phases[747],phases[752],Nearby(me,time).ToArray(),ui,
+        return patrols.Update(new(seq,time,At(me.Location),phases[747],phases[752],Nearby(me,time,combat).ToArray(),ui,
             meat,feathers,slots,me.Level,(int)me.HealthPercent,(int)me.ManaPercent,
             combat,me.IsMoving,me.IsCasting,known.ContainsKey(5185),
             me.Dead || me.IsGhost,(int)me.MapId,(int)me.ZoneId,Rite:phases[757],Belts:belts,
             Chief:phases[3376],Heads:heads,Vitals:life,Objectives:objectives,Facing:me.Rotation,Blocked:blocked,
-            Sources:sources,Journal:journal,Completed:rewards.ToArray(),Radar:radar,Bag:supplies,Target:me.CurrentTargetGuid,Camp:camp,Work:work,Resources:resources,GroupMask:groupMask,Form:(int)me.Shapeshift));
+            Sources:sources,Journal:journal,Completed:rewards.ToArray(),Radar:radar,Bag:supplies,Target:me.CurrentTargetGuid,Camp:camp,Work:work,Resources:resources,GroupMask:groupMask,Form:(int)me.Shapeshift,
+            Local:local,Travel:Pilot.LocalMap((int)me.MapId)?Transport.Read(me):null)
+            {Fishing=combat || me.IsMoving?null:Fishing(me),Medicine=CheckKitchen?Medicine.Stock:null,
+                Xp=me.CurrentXP,NextXp=me.XPToNextLevel,HealthPoints=me.CurrentHealth,AutoAttacking=me.IsAutoAttacking});
     }
 }

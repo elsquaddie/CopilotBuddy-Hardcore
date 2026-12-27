@@ -59,7 +59,10 @@ internal sealed class AreaIndex
         IReadOnlyCollection<Actor> seen,Func<Point,bool> allowed)
     {
         var ids=work.Creatures.Concat(work.Objects.Select(id=>-id)).ToHashSet();
-        var spots=ids.SelectMany(id=>entries[id]).Where(u=>!u.Elite && u.Low<=level+1 &&
+        // A search lead never authorizes combat. Keep the same level horizon
+        // as the final live checks and still charge for stronger neighbours.
+        int ceiling=level+Snapshot.QuestLevelGap;
+        var spots=ids.SelectMany(id=>entries[id]).Where(u=>!u.Elite && u.Low<=ceiling &&
             u.Pos.Flat(origin)<radius && allowed(u.Pos));
         // A pack may share a search area. Each stationary object is its own
         // observation, even if a second one is just across a wall or below it.
@@ -72,7 +75,7 @@ internal sealed class AreaIndex
             var point=nearest.Pos;
             var actors=seen.Where(a=>!a.Dead && a.Pos.Distance(point)<53).ToArray();
             var live=actors.Where(a=>ids.Contains(a.Entry) && !a.Elite).ToArray();
-            if(live.Length>0 && live.All(a=>a.Level>level+1)) continue;
+            if(live.Length>0 && live.All(a=>a.Level>ceiling)) continue;
             int low=live.Length>0?live.Min(a=>a.Level):members.Min(m=>m.Low);
             int high=live.Length>0?live.Max(a=>a.Level):members.Max(m=>m.High);
             double delta=live.Length>0?live.Average(a=>LevelCost(a.Level,level)):

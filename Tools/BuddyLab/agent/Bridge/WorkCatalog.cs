@@ -39,11 +39,18 @@ internal static class WorkCatalog
     {
         var active=journal.Where(j=>j.Phase==Stage.Active).Select(j=>j.Id).ToHashSet();
         if(active.Count==0) return [];
-        var candidates=active.SelectMany(id=>byQuest.Value[id]).ToArray();
-        if(candidates.Length==0) return [];
+        var tasks=Pilot.ItemUses.Where(t=>active.Contains(t.Quest) &&
+            counts.Any(o=>o.Id==t.Quest && o.Current<o.Need)).ToArray();
+        var candidates=active.Where(id=>!tasks.Any(t=>t.Quest==id)).SelectMany(id=>byQuest.Value[id]).ToArray();
+        if(candidates.Length==0 && tasks.Length==0) return [];
         var inventory=me.BagItems.Where(i=>i.IsValid).GroupBy(i=>(int)i.Entry)
             .ToDictionary(g=>g.Key,g=>g.Sum(i=>(int)i.StackCount));
         List<QuestPart> result=[];
+        foreach(var t in tasks)
+        {
+            int held=inventory.GetValueOrDefault(t.Item);
+            result.Add(new(t.Quest,t.Item,held,1,held>0?[]:t.Sources,[],[]));
+        }
         foreach(var spec in candidates)
         {
             // The XML definition and client journal can order objectives differently.

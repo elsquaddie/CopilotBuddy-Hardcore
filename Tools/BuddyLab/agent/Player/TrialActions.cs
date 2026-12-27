@@ -30,10 +30,11 @@ internal sealed partial class TrialWorld
         var unit=enemies.Find(u=>u.State.Id==a.Id);
         switch(a.Op)
         {
-            case Op.Walk or Op.Escape or Op.Kite when a.Point is { } point:
+            case Op.Walk or Op.Escape or Op.Kite or Op.CloseRange when a.Point is { } point:
                 if(!float.IsFinite(point.X+point.Y+point.Z) || point.Distance(pos)>13.5 ||
                    (!ServiceArea(point) && !(Tour?.Contains(s.Map,point)??Pilot.Inside(s.Map,point))) || ui.Pane!=Pane.None ||
-                   (a.Op==Op.Walk ? Fighting || Passage.Unsafe(s,point) : !Fighting || !s.SafeEscape(point)))
+                   (a.Op==Op.Walk ? Fighting || Passage.Unsafe(s,point) :
+                     a.Op==Op.CloseRange ? !FieldSafety.Allowed(s,a) : !Fighting || !s.SafeEscape(point)))
                 {destination=null;return "invalid-step";}
                 if(Spec.Block && !Blocked && accepted.Count>0){blockUntil=now+3.5;Blocked=true;}
                 if(destination==null){lastMotion=now;lastPosition=pos;}

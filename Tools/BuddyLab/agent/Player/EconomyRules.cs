@@ -48,8 +48,8 @@ internal static class EconomyProof
                 after.Slots==before.Slots+1,
             Op.BuyBag when a.Pouch is {Owned:0} buy=>prev.Pouch==buy && delta==-buy.Price &&
                 pouch is {Owned:1} && pouch.Item==buy.Item && after.Slots==before.Slots-1,
-            Op.EquipBag when a.Pouch is {Owned:1} fit=>prev.Pouch==fit && delta==0 &&
-                pouch is {Owned:0,Equipped:1} && pouch.Item==fit.Item && pouch.Storage==fit.Storage+fit.Capacity &&
+            Op.EquipBag when a.Pouch is { } fit=>prev.Pouch==fit && delta==0 &&
+                pouch?.EquippedFrom(fit)==true &&
                 after.Slots==before.Slots+1+fit.Capacity,
             Op.Equip when before.Bag?.Wear is { } u=>u.Item==a.Item && delta==0 &&
                 before.Bag.Equipped?.ElementAtOrDefault(u.Slot-1)==u.Old &&

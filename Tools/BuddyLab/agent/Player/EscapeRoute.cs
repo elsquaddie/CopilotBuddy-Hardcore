@@ -7,7 +7,7 @@ internal sealed class EscapeRoute
     private Task<Terrain?>? pending;
     private Point loadingAt;
     public bool Loading=>pending!=null && surface==null;
-    private readonly Queue<Point> trail=[];
+    private readonly Queue<(Point pos,double time)> trail=[];
     private Point? last,step;
     private float? heading;
     private double avoidUntil;
@@ -55,6 +55,8 @@ internal sealed class EscapeRoute
         });
     }
 
+    internal Terrain? Current(Snapshot s)=>surface?.MapId==s.Map && center.Flat(s.Pos)<=410?surface:null;
+
     private Terrain? Surface(Snapshot s)
     {
         if(surface?.MapId==s.Map && center.Flat(s.Pos)<=410) return surface;
@@ -67,7 +69,7 @@ internal sealed class EscapeRoute
     private static Point Ray(Point from,float angle,float distance)=>
         new(from.X+MathF.Cos(angle)*distance,from.Y+MathF.Sin(angle)*distance,from.Z);
 
-    private static Point? Walkable(Terrain terrain,Point from,Point aim)
+    internal static Point? Walkable(Terrain terrain,Point from,Point aim)
     {
         try
         {
@@ -79,10 +81,48 @@ internal sealed class EscapeRoute
         catch(InvalidDataException){return null;}
     }
 
-    public Point[]? Prepare(Snapshot s,Actor enemy,IntentPlanner strategy)
+    // Check the actual floor and the whole stride. The destination is only a
+    // candidate: sight, isolation and the escape route are checked again on arrival.
+    internal static bool Suitable(Snapshot s,Actor target,Point at,Point? road=null)
+    {
+        if(at.Distance(s.Pos)>13.5f || !Pilot.Inside(s.Map,at) ||
+            at.Distance(target.Pos)>s.OpeningRange || Passage.Unsafe(s,at)) return false;
+        var there=s with {Pos=at};
+        if(!there.CanPullGroup(target) || !there.CanEngage(target,road:road)) return false;
+        if(s.ForecastPositions is not {Count:>0}) return true;
+        var future=there with {Units=s.Units.Select(u=>u with {Pos=s.Ahead(u)}).ToArray()};
+        return future.CanPullGroup(target with {Pos=s.Ahead(target)});
+    }
+
+    internal Point? OpeningStep(Snapshot s,Actor target,Point? road=null)
+    {
+        if(s.Vitals?.Rooted==true || Surface(s) is not { } terrain) return null;
+        float heading=MathF.Atan2(target.Pos.Y-s.Pos.Y,target.Pos.X-s.Pos.X);
+        if(!target.Hostile && !s.CanEngage(target)) heading+=MathF.PI;
+        // The viable band between aggro clearance and spell reach can be
+        // narrower than a full stride. Test an actual casting point first.
+        float approach=target.Pos.Distance(s.Pos)-s.OpeningRange;
+        if(approach>0 && approach<6)
+        {
+            float stride=Math.Max(1.2f,approach+.55f);
+            if(Walkable(terrain,s.Pos,Ray(s.Pos,heading,stride)) is { } near && Suitable(s,target,near,road))
+                return near;
+        }
+        foreach(int distance in new[]{6,9,12})
+            for(int i=0;i<16;i++)
+            {
+                float angle=heading+(i%2==0?-1:1)*((i+1)/2)*MathF.PI/8;
+                var aim=Ray(s.Pos,angle,distance);
+                if(aim.Flat(target.Pos)>s.OpeningRange+.45f || Passage.Unsafe(s,aim)) continue;
+                if(Walkable(terrain,s.Pos,aim) is { } at && Suitable(s,target,at,road)) return at;
+            }
+        return null;
+    }
+
+    public Point[]? Prepare(Snapshot s,Actor enemy,IntentPlanner strategy,bool resource=false)
     {
         if(preparedFor==enemy.Id && s.Time<validUntil && reserve!=null &&
-            s.ClearExit(enemy,reserve) && strategy.ClearPatrol(s,enemy,reserve)) return reserve;
+            s.ClearExit(enemy,reserve) && strategy.ClearPatrol(s,enemy,reserve,resource)) return reserve;
         reserve=null;
         if(Surface(s) is not { } terrain) return null;
         float away=MathF.Atan2(s.Pos.Y-enemy.Pos.Y,s.Pos.X-enemy.Pos.X);
@@ -99,9 +139,9 @@ internal sealed class EscapeRoute
                 var second=Walkable(terrain,first.Value,Ray(first.Value,turn,9));
                 if(second==null || Walkable(terrain,second.Value,Ray(second.Value,turn,9)) is not { } lastPoint) continue;
                 Point[] route=[first.Value,second.Value,lastPoint];
-                if(!s.ClearExit(enemy,route) || !strategy.ClearPatrol(s,enemy,route)) continue;
+                if(!s.ClearExit(enemy,route) || !strategy.ClearPatrol(s,enemy,route,resource)) continue;
                 double score=lastPoint.Flat(enemy.Pos)-Math.Abs(bend);
-                if(trail.Count!=0) score+=Math.Max(0,16-trail.Min(p=>lastPoint.Flat(p)));
+                if(trail.Count!=0) score+=Math.Max(0,16-trail.Min(p=>lastPoint.Flat(p.pos)));
                 if(Roads.OnRoad(lastPoint,s.Map)) score+=3;
                 if(score<=best) continue;
                 best=score;
@@ -139,9 +179,9 @@ internal sealed class EscapeRoute
         if(s.Combat || s.Units.Any(u=>u.Attacker && !u.Dead)) return;
         if(s.Time>=validUntil) reserve=null;
         if(last is { } prev && s.Pos.Flat(prev)>65) trail.Clear();
-        if(s.Calm && (last==null || s.Pos.Flat(last.Value)>3))
+        if(s.Calm && (last==null || s.Pos.Flat(last.Value)>3 || trail.Count==0 || s.Time-trail.Last().time>=1))
         {
-            trail.Enqueue(s.Pos);
+            trail.Enqueue((s.Pos,s.Time));
             if(trail.Count>35) trail.Dequeue();
             last=s.Pos;
         }
@@ -149,9 +189,41 @@ internal sealed class EscapeRoute
         heading=null;
     }
 
+    internal ActionPlan? ReturnToTrail(Snapshot s)
+    {
+        if(!s.RecentEnemyHit || s.Ui.Pane==Pane.Other || s.Bag?.BindPrompt==true ||
+            s.Vitals is not {Rooted:false,Stunned:false} || s.Casting ||
+            s.Motion is {State:"blocked" or "stalled"} || trail.Count==0 || Surface(s) is not { } map) return null;
+        foreach(var (origin,time) in trail.Reverse())
+        {
+            if(s.Time-time is <0 or >8 || s.Pos.Flat(origin) is <3 or >45) continue;
+            var aim=s.Pos.Toward(origin,Math.Min(10,s.Pos.Distance(origin)));
+            if(Walkable(map,s.Pos,aim) is not { } floor || !s.SafeTrailEscape(floor,origin)) continue;
+            return new ActionPlan(Op.Escape,"источник пропал · вернуться по проверенному следу",Point:floor)
+                { TrailOrigin=origin };
+        }
+        return null;
+    }
+
+    // A valid first stride can point straight at the next patrol. Prefer the
+    // larger free sector when another stride also clears the pursuers.
+    internal static float Exposure(Snapshot s,Point point)
+    {
+        float distance=s.Pos.Flat(point);
+        if(distance<1) return 0;
+        var far=new Point(s.Pos.X+(point.X-s.Pos.X)*36/distance,s.Pos.Y+(point.Y-s.Pos.Y)*36/distance,point.Z);
+        float risk=0;
+        foreach(var u in s.Units)
+        {
+            if(!u.Hostile || u.Dead || u.Attacker) continue;
+            float gap=Math.Min(Passage.Clearance(u.Pos,s.Pos,far),Passage.Clearance(s.Ahead(u),s.Pos,far));
+            risk+=Math.Clamp(Math.Min(u.Pos.Flat(s.Pos),Passage.Buffer(u)+8)-gap,0,20)*2;
+        }
+        return risk;
+    }
     public Point? Next(Snapshot s)
     {
-        if(s.Vitals?.Rooted==true || s.Ui.Pane!=Pane.None) return null;
+        if(s.Vitals?.Rooted==true || !FieldSafety.CombatPane(s,new(Op.Escape,"проверка пути"))) return null;
         if(s.Motion is { State:"blocked" or "stalled" } motion)
         {
             blocked=motion.Obstacles.FirstOrDefault(motion.Requested);
@@ -160,14 +232,15 @@ internal sealed class EscapeRoute
             step=null;
         }
         if(Surface(s) is not { } map) return null;
-        if(Planned(s,map) is { } prepared) return prepared;
-        if(step is { } current && s.Pos.Flat(current)>5 && s.SafeEscape(current) &&
+        var fallback=Planned(s,map);
+        if(fallback is { } prepared && Exposure(s,prepared)==0) return prepared;
+        if(step is { } current && s.Pos.Flat(current)>5 && s.SafeEscape(current) && Exposure(s,current)==0 &&
             Walkable(map,s.Pos,current) is { } fresh && s.SafeEscape(fresh)) return fresh;
         var pursuers=s.Units.Where(u=>u.Attacker && !u.Dead).ToArray();
         if(pursuers.Length==0) return null;
         var nearest=pursuers.MinBy(u=>u.Pos.Flat(s.Pos))!;
         float away=MathF.Atan2(s.Pos.Y-nearest.Pos.Y,s.Pos.X-nearest.Pos.X);
-        var tracks=trail.Where(p=>p.Flat(s.Pos) is >=7 and <=45).ToArray();
+        var tracks=trail.Select(p=>p.pos).Where(p=>p.Flat(s.Pos) is >=7 and <=45).ToArray();
         float best=float.NegativeInfinity;
         bool bestDirect=false;
         step=null;
@@ -184,7 +257,7 @@ internal sealed class EscapeRoute
                 if(!direct && (bestDirect || !s.SafeEscape(point))) continue;
                 if(s.Time<avoidUntil && blocked.HasValue && Passage.Clearance(blocked.Value,s.Pos,point)<1.7f) continue;
                 float separation=pursuers.Min(u=>u.Pos.Flat(point)-u.Pos.Flat(s.Pos));
-                float score=separation+distance+(heading.HasValue?9*MathF.Cos(heading.Value-angle):0);
+                float score=separation+distance+(heading.HasValue?9*MathF.Cos(heading.Value-angle):0)-Exposure(s,point);
                 if(tracks.Length>0) score+=Math.Max(0,11-tracks.Min(p=>p.Flat(point)));
                 if(Roads.OnRoad(point,s.Map)) score+=2;
                 if(Passage.Unsafe(s,At(24),escaping:true)) score-=20;
@@ -196,6 +269,7 @@ internal sealed class EscapeRoute
             }
             if(bestDirect && best>0) break;
         }
+        step??=fallback;
         if(step is { } goal) heading=MathF.Atan2(goal.Y-s.Pos.Y,goal.X-s.Pos.X);
         return step;
     }

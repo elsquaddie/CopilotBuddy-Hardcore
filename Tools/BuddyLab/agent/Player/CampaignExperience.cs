@@ -38,7 +38,7 @@ internal sealed class CampaignExperience
     // AzerothCore Miscellaneous/Formulas.{h,cpp}, BaseGain for CONTENT_1_60.
     public static int KillXp(int level,int mobLevel)
     {
-        int gray=level<=5?0:level<=39?level-5-level/10:level<=59?level-1-level/5:level-9;
+        int gray=Snapshot.GrayLevel(level);
         if(mobLevel<=gray) return 0;
         int basis=5*level+45;
         if(mobLevel>=level) return (basis*(20+Math.Min(4,mobLevel-level))/10+1)/2;

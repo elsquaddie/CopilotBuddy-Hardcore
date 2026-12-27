@@ -7,6 +7,61 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     internal CampaignPlan? Campaign {get;init;}
     internal TrialGrowth? Growth {get;init;}
     public QuestAgenda Agenda {get;init;}=new();
+    private readonly FieldFallback fallback=new();
+    private readonly ExperienceGrounds grounds=new(offline:offline);
+    private readonly ExperienceHunt hunting=new();
+    // A supervised field visit can track quest progress without enabling
+    // unattended trade, training or cache collection.
+    private QuestEligibility? fieldRules;
+    internal bool FieldQuests
+    {
+        get=>fieldRules!=null;
+        init
+        {
+            if(!value) return;
+            fieldRules=QuestEligibility.Load();
+            strategy.Atlas=discovery.Atlas=grounds.Atlas=new FieldAtlas();
+            camp.KeepVisits=true;
+            Services=new(LocalServiceCatalog.Sites.Where(site=>site.Lessons.Length>0).ToArray());
+            discovery.OfferAllowed=CanTake;
+            progress.RequireObjective=true;
+        }
+    }
+    private bool CanTake(Snapshot s,int id)
+    {
+        if(!s.CanAccept(id) || discovery.Unconfirmed(id)) return false;
+        if(fieldRules==null) return true;
+        if(Agenda.Removed(id) || !fieldRules.CanStartTimer(s,id)) return false;
+        // A verified live offer supersedes incomplete local chain links.
+        // Difficulty, solo eligibility and manual exclusions still apply.
+        if(s.Ui.Pane==Pane.Offer && s.Ui.Quest==id ||
+            s.Ui.Pane==Pane.Gossip && s.Ui.Offers?.Contains(id)==true)
+            return fieldRules.RejectWork(s,id)==null;
+        return fieldRules.Reject(s,id)==null;
+    }
+    internal OpenAiStrategy? Advisor {get=>discovery.Advisor;init=>discovery.Advisor=value;}
+    internal NeuralPolicy? Neural {get;init;}
+    internal Terrain? Ground(Snapshot s)=>druid.Ground(s);
+    internal CampaignStrategy? FieldStrategy {get;init;}
+    internal float? FieldRemaining=>travel.Remaining;
+    internal FieldAtlas? Atlas=>strategy.Atlas;
+    internal Point[] FieldPath=>travel.Path;
+    internal int[] PreviousJournal {get;init;}=[];
+    internal int[] Withdrawn=>Agenda.Withdrawn;
+    private long reconciled=-1;
+    internal void ReconcileJournal(Snapshot s)
+    {
+        if(!FieldQuests || s.Seq<=reconciled || s.Journal==null || s.Completed==null) return;
+        reconciled=s.Seq;
+        int previous=Agenda.Primary;
+        Agenda.Reconcile(s,PreviousJournal);
+        if(previous!=0 && previous!=Agenda.Primary)
+        {
+            pull=0;
+            if(travel.Focus?.Quest==previous) travel.Complete();
+        }
+    }
+    private bool TrackQuests=>autonomous || FieldQuests;
 
     // The local simulator supplies a catalogue and a preloaded index. It runs the
     // Auto decision path without advancing game time during background queries.
@@ -26,46 +81,140 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     private readonly PatrolModel patrols=new();
     private readonly Readiness readiness=new();
     private readonly FieldProgress progress=new();
+    private readonly FieldRecovery recovery=new();
     private readonly Discovery discovery=new();
     private QuestDistrict? District=>strategy.District;
     private readonly Camp camp=new();
     private Opportunity? provider;
     private readonly QuestObjects objects=new();
     private ulong pull,gathered;
-    private int combatQuest;
+    private int pullQuest;
     private double gatherUntil;
     private Point? campOrigin;
     private double? safeSince;
     private int homeAttempts;
     private double pullExpires;
+    private ActionPlan? openingWrath;
+    private bool sawWrath;
     private bool recovering;
     private double nextDrink,nextFood,checkBodiesUntil;
+    private double? parkingLootUntil;
+    private (ulong body,double until)? lootMana;
+    private double mergeAfter,bagReadback;
+    private ulong openedLoot,discardedLoot;
+    private double lootAttempt;
     private double? unseenSince;
     private readonly Dictionary<int,double> gear=[];
     private (Upgrade target,double until)? equipping;
     private (long seq,string key,(int tries,double next) previous)? provisional;
     private double spellSent=-10;
+    private readonly HealStartup healing=new();
     private int beforeMana;
     private bool spellStarted;
+    private ulong attackPending;
     private string? rejected;
     private double rejectedSince;
+    private (Op op,int quest,ulong id,int item,int map,Point origin,double since,double last)? declined;
+
+    internal string Declined(Snapshot s,ActionPlan action)
+    {
+        // A single refused proposal costs no attempt. Only a persistent
+        // conflict at the same location warrants changing the route.
+        if(declined is not { } d || d.op!=action.Op || d.quest!=action.Quest || d.id!=action.Id ||
+            d.item!=action.Item || d.map!=s.Map || s.Time-d.last>2 || d.origin.Distance(s.Pos)>3)
+            declined=(action.Op,action.Quest,action.Id,action.Item,s.Map,s.Pos,s.Time,s.Time);
+        else if(s.Time-d.since>=1)
+        {
+            declined=null;
+            return Divert(s,action);
+        }
+        else declined=d with {last=s.Time};
+        return "переоценка · условия действия изменились · "+action.Op;
+    }
+
+    private string Divert(Snapshot s,ActionPlan action)
+    {
+        double retry=s.Time+12;
+        if(action.Op==Op.Equip) gear[action.Item]=retry;
+        if(action is {Op:Op.EquipBag,Pouch:{ } pack}) camp.DeferBag(pack,retry);
+        if(action.Id!=0)
+        {
+            if(action.Op==Op.Gather) travel.Defer((action.Quest==0?"cache":"resource")+action.Id,retry);
+            if(action.Op==Op.Interact)
+            {
+                travel.Defer("loot"+action.Id,retry);
+                discovery.DeferContact(action.Id,retry);
+            }
+            if(action.Op==Op.Cast || action.HuntApproach) travel.Defer("hunt"+action.Id,retry);
+        }
+        if(action.Op==Op.Walk || action.Id!=0 && travel.Focus?.Id==action.Id)
+        {
+            if(travel.ActiveKey is { } key) travel.Defer(key,retry);
+            else travel.Interrupt();
+        }
+        recovery.Reconsider(s);
+        return "повторный отказ · ищу другой подход · "+action.Op;
+    }
 
     private ActionPlan? Acknowledge(Snapshot s)
     {
         if(s.Last is not { } r || r.Seq!=lastSeq) return null;
         var action=r.Command;
+        if(action.Op==Op.MergeWater && r.Effect!="stale")
+        {
+            mergeAfter=r.At+(r.Issued?1:15);
+            if(r.Issued) bagReadback=r.At+.45;
+        }
+        if(action.Op==Op.MakeRoom && r.Effect!="stale" && r.Effect!="held")
+        {
+            discardedLoot=action.Id;
+            bagReadback=r.At+.55;
+        }
+        if(action.Op==Op.TakeLoot && r.Issued)
+        {
+            openedLoot=action.Id;
+            lootAttempt=r.At;
+        }
+        if(action.Op==Op.LeaveLoot && r.Issued)
+        {
+            travel.Defer("loot"+action.Id,r.At+20);
+            travel.Defer("resource"+action.Id,r.At+20);
+        }
         druid.Sent(s,r);
+        healing.Sent(s,r);
         readiness.Sent(s,r);
         if(r.Issued)
         {
-            if(action is {Op:Op.Close,Id:>0} && provider?.Live?.Id==action.Id)
+            declined=null;
+            if(action is {Op:Op.Cast,ExperiencePull:true}) extraHuntAt=r.At+5;
+            if(action is {Op:Op.Cast,Forecast:not null})
             {
-                provider=null;
-                dialogQuest=0;
-                dialogUntil=0;
+                pulls.TryAdd(action.Id,r.At);
+                openingWrath=!sawWrath && pull==action.Id && s.Vitals?.Skills.Any(k=>
+                    k.Base==5176 && k.Rank==action.Spell && k.CastMs>0)==true ? action : null;
+            }
+            // A close receipt only confirms dispatch. Conversation keeps ownership
+            // until the pane disappears and Once bounds retries on unchanged UI.
+            if(action is {Op:Op.Close,Id:>0} && provider?.Live?.Id==action.Id)
+                dialogUntil=r.At;
+            rejected=null;
+            if(action.Op==Op.Fish)
+            {
+                fishingUntil=r.At+24;
+                nextFishing=r.At+300;
+                beforeFishing=s.Fishing?.BagCount??-1;
+            }
+            if(action.Op==Op.Reel)
+            {
+                gathered=action.Id;
+                gatherUntil=r.At+3;
+                fishingUntil=gatherUntil;
+            }
+            if(action.Op==Op.UseQuestItem)
+            {
+                itemAttempt=(action.Quest,r.At);
                 travel.Complete();
             }
-            rejected=null;
             // TrialGrowth owns the timed transfer and verifies the actual inn.
             // Do not start a second tracker based on minimum travel distance.
             if(Growth==null || action.Op!=Op.Hearth) discovery.Dispatched(s,r);
@@ -75,6 +224,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
             if(action.Op is Op.Cast or Op.Heal)
             {
                 spellSent=r.At;
+                attackPending=action.Op==Op.Cast?action.Id:0;
                 beforeMana=s.Vitals?.Mana??0;
                 spellStarted=false;
             }
@@ -99,10 +249,26 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         // A declined command did not consume a game attempt. Resolve the next action
         // from the latest frame, never replay an old target or a stale coordinate.
         if(provisional is { } p && p.seq==r.Seq) attempts[p.key]=p.previous;
+        if(action is {Op:Op.EquipBag,Pouch:{ } bag} && r.Effect=="bag-changed")
+        {
+            camp.DeferBag(bag,r.At+5);
+            return null;
+        }
+        if(action.Op==Op.Equip)
+        {
+            pendingWear=null;
+            // Inventory may have changed before dispatch. Allow its next scan
+            // without charging a failed quest/service attempt or blocking travel.
+            if(r.Effect=="gear-changed") gear[action.Item]=r.At+2;
+            return null;
+        }
         if(action.Op==Op.Interact){provider=null;dialogQuest=0;}
         if(action.Op==Op.Cast && action.Forecast!=null)
         {
+            if(sawWrath && openingWrath?.Id==pull && pull==action.Id && s.Time<nextContact &&
+                r.Effect is "face" or "target" or "stale" or "held") return null;
             // Targeting, facing and discarded requests are not a pull.
+            if(r.Effect is "target" or "face" or "cast-rejected") pulls.TryAdd(action.Id,r.At);
             pull=0;
             nextContact=0;
             if(r.Effect=="exit-blocked")
@@ -112,12 +278,21 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
                 return new(Op.Wait,"проверка поверхности закрыла путь отхода",action.Quest,action.Id);
             }
         }
-        if(r.Effect=="stale") return null;
-        if(action.Op is Op.Cast or Op.Melee or Op.Focus or Op.Walk or Op.Heal or Op.Stomp or Op.Escape or Op.Kite) return null;
+        if(FieldProgress.Dropped(s)) return null;
+        if(action.Op==Op.LightCampfire)
+        {
+            camp.FireDeclined();
+            return null;
+        }
+        if(action.Op is Op.Cast or Op.Melee or Op.Focus or Op.Walk or Op.Heal or Op.Stomp or Op.Escape or Op.Kite or Op.CloseRange) return null;
         string key=$"{action.Op}/{action.Quest}/{action.Id}";
         if(rejected!=key){rejected=key;rejectedSince=s.Time;}
         if(s.Time-rejectedSince>8 && !s.Combat && !s.Units.Any(u=>u.Attacker))
-            return new(Op.Stop,"исполнитель не смог выполнить действие · "+r.Effect,action.Quest);
+        {
+            if(!FieldQuests) return new(Op.Stop,"исполнитель не смог выполнить действие · "+r.Effect,action.Quest);
+            rejected=null;
+            return Hold(s,Divert(s,action)+" · "+r.Effect,action.Quest);
+        }
         return null;
     }
 
@@ -125,7 +300,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     {
         if(s.Casting || s.Vitals is { } v && (v.Mana<beforeMana || v.Gcd)) spellStarted=true;
         // Some clients expose a false GCD for one or more frames after an instant cast.
-        return s.Time-spellSent<(spellStarted?1.42:.48);
+        return s.Time-spellSent<(spellStarted?1.42:HealStartup.StartWindow);
     }
     private readonly IntentPlanner strategy=new(rite,includeDelivery,experience);
     private readonly HashSet<int> active=[],settled=[];
@@ -133,6 +308,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     private readonly Dictionary<int,double> vanished=[];
     private readonly Dictionary<ulong,double> pulls=[];
     private double? dangerAt;
+    private ulong objectChannel;
     private double lastTime=-1,lastChange,dialogUntil,nextContact;
     private readonly HashSet<(int,int)> visited=[];
     private long lastSeq=-1;
@@ -148,19 +324,28 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     private static bool Ready(Snapshot s,int id)=>s.CanTurnIn(id);
     public ActionPlan Step(Snapshot s)
     {
+        Agenda.Priority=null;
         if(offline && TrialIntent!=null)
         {
             TrialIntent.Observe(s,Agenda,Economy!=null && !recovering);
             if(TrialIntent.Current?.Choice.Kind==IntentKind.Stop) return new(Op.Stop,"остановка испытания");
         }
         var action=Decide(s);
-        if(autonomous && !s.Combat && !s.Dead && !s.Blocked && !s.Units.Any(u=>u.Attacker && !u.Dead))
+        if(FieldQuests && pull==0 && action is {Op:Op.Walk,GuardedSource:0,HuntApproach:false} &&
+            travel.Focus is {Job:Job.Vendor or Job.Water or Job.Trainer or Job.HandIn or Job.PickUp or
+                Job.Bag or Job.Inn or Job.Search or Job.Gather} leg &&
+            OpenRoad(s,leg,action,travel.Remaining) is {} passage)
+            action=passage;
+        if(FieldQuests && s.Seq==lastSeq && !s.Blocked) hunting.Track(s,action);
+        if(TrackQuests && !s.Combat && !s.Dead && !s.Blocked && !s.Units.Any(u=>u.Attacker && !u.Dead))
             Agenda.Save(s.Time);
         return action;
     }
-    private ActionPlan Decide(Snapshot s)
+    private readonly FieldMedicine medicine=new();
+    private ActionPlan Decide(Snapshot s,bool defenseOnly=false)
     {
         if(s.Time<lastTime || s.Seq<=lastSeq || !double.IsFinite(s.Time)) return new(Op.Wait,"устаревший снимок");
+        travel.EnterMap(s.Map);
         var ack=Acknowledge(s);
         objects.Observe(s,travel);
         lastTime=s.Time;
@@ -172,105 +357,253 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
             return new(Op.Stop,"нет подходящего профиля для персонажа или зоны");
         if(s.Blocked || s.Units.Length>256 || !serviceArea && !(itinerary?.Contains(s.Map,s.Pos)??Pilot.Inside(s.Map,s.Pos)))
             return new(Op.Stop,"недостоверный снимок или недоступно управление");
+        if(!defenseOnly && Atlas?.Observe(s,druid.Retreating)==true) priorities.Restart();
+        if(!defenseOnly && trackedBodies.Count>0) ForgetRespawnedBodies(s);
         if(ack!=null && !s.Guarding && !s.Combat && !s.Units.Any(u=>u.Attacker)) return ack;
-        if(s.Work!=null) s=patrols.Update(s);
-        if(s.Work!=null && autonomous) Memory.Observe(s,druid.Retreating);
+        if(s.Work!=null && s.ForecastPositions==null) s=patrols.Update(s);
+        if(s.Work!=null && TrackQuests) Memory.Observe(s,druid.Retreating);
         camp.ObserveLevel(s);
         readiness.Observe(s);
         strategy.Observe(s);
         var threat=druid.Threat(s);
-        bool engaging=pull!=0 || travel.Focus?.Job is Job.Hunt or Job.Gather or Job.Search;
+        bool fighting=threat!=null || s.Combat;
+        if(FieldQuests || defenseOnly) druid.Response.Observe(s,fighting);
         if(threat!=null || s.Combat)
         {
-            if(engaging) combatQuest=Agenda.Primary;
             // Contact is confirmed even if the first response is a heal or control.
+            roadFight=null;
+            reposition=null;
             if(pull!=0) pulls.Remove(pull);
             pull=0;
             nextContact=0;
         }
+        if(s.Combat || s.Mana>=90 || manaWait is { } pendingTarget && !s.Units.Any(u=>u.Id==pendingTarget.target))
+            manaWait=null;
         if(!s.Calm || s.Moving || s.Casting) safeSince=null;
+        if(FieldQuests && !defenseOnly && fighting && s.Medicine!=null)
+        {
+            medicine.Observe(s);
+            if(medicine.Rescue(s) is { } potion) return potion;
+        }
         bool casting=AwaitSpell(s);
-        if(threat!=null && !s.Casting && provider?.Live is {Id:>0} contact &&
-            s.Ui.Pane is Pane.Gossip or Pane.Offer or Pane.Progress or Pane.Reward)
-            return new(Op.Close,"закрываю свой диалог при нападении",s.Ui.Quest,contact.Id);
+        if(healing.Pending(s)) return new(Op.Wait,"жду начала произнесения лечения");
         bool fleeing=druid.Retreating;
-        if(druid.Disengage(s,threat,casting) is { } retreat)
+        ActionPlan? response=null;
+        if(fighting)
+        {
+            travel.Interrupt();
+            fishingUntil=0;
+            objectChannel=0;
+            dangerAt??=s.Time;
+            if(s.Vitals?.Stunned==true)
+                return new(Op.Wait,"оглушён · проверяю снятие контроля на следующем снимке");
+            if(s.Casting && s.Vitals is {CastingId:>0} life && FieldSafety.PeacefulCast(s,life.CastingId) &&
+                FieldSafety.CanCancel(s,life.CastingId))
+                return new(Op.CancelCast,"прервать мирное действие для защиты",Spell:life.CastingId);
+            // A cast receipt precedes the observed GCD by several frames.
+            // Do not let the previous swing's watchdog overwrite a new order.
+            if(casting && !spellStarted && !fleeing && s.Hp>68 && !druid.Response.Imminent &&
+                threat is {Elite:false} && attackPending==threat.Id && attackPending!=0 &&
+                !s.Units.Any(u=>u.Attacker && !u.Dead && u.Id!=threat.Id) &&
+                s.Signals?.Any(e=>e.Kind=="interrupted")!=true)
+                return new(Op.Wait,"проверяю начало атаки");
+            // A measured GCD or cast takes precedence over a guessed delay.
+            if(druid.Response.Due || s.Vitals is {Gcd:false} && spellStarted && !s.Casting)
+                casting=false;
+            bool surrounded=Druid.Surrounded(s);
+            if(!surrounded && !casting && druid.FirstResponse(s,threat) is { } protection)
+                return protection;
+            if(FieldQuests && !defenseOnly && !casting && druid.SplitPair(s,threat) is { } separate)
+                return separate;
+            if(FieldQuests && !surrounded && !defenseOnly && !casting && druid.CloseRange(s,threat) is { } approach)
+                return approach;
+            bool stationary=defenseOnly && !FieldSafety.RecoveryExit(s);
+            if(!surrounded || stationary) response=druid.Alternative(s,threat,stationary);
+            if(response is {Op:not Op.Escape}) return response;
+        }
+        else if(druid.Response.Review && !defenseOnly)
+        {
+            // Orders which never reached the game must not own a vanished pane.
+            // The next ordinary step reads the journal, inventory and camp again.
+            if(s.Ui.Pane==Pane.None) {provider=null;dialogQuest=0;dialogUntil=0;}
+            return Hold(s,"бой окончен · сверяю журнал, сумки и деньги");
+        }
+        else if(druid.Response.UnexplainedLoss && !s.Casting && !defenseOnly)
+            return druid.Recover(s,true)??Hold(s,"снижение здоровья · проверяю источник без выбора новой цели");
+        // Defense preempts dialog work. Reconcile the pane and journal after combat.
+        if((!defenseOnly || FieldSafety.RecoveryExit(s)) && (response??druid.Disengage(s,threat,casting)) is { } retreat)
         {
             if(!fleeing)
             {
                 travel.Complete();
-                foreach(var enemy in s.Units.Where(e=>!e.Dead && e.Attacker)) travel.Defer("hunt"+enemy.Id,s.Time+120);
-                strategy.Avoid(s,s.Time+120);
-                if(autonomous && !Agenda.Deliver && (engaging || combatQuest!=0 && combatQuest==Agenda.Primary))
-                    Agenda.Defer(s,"отход от опасной группы",120);
+                // A known pursuer owns the cooldown. Neither an identical
+                // creature nor the remaining quest objectives inherit it.
+                if(s.Units.Any(e=>e.Id!=0 && !e.Dead && e.Attacker))
+                {
+                    grounds.Reset();
+                    foreach(var enemy in s.Units.Where(e=>e.Id!=0 && !e.Dead && e.Attacker))
+                        travel.Defer("hunt"+enemy.Id,s.Time+120);
+                }
+                else
+                {
+                    grounds.Interrupt(s);
+                    strategy.Avoid(s,s.Time+120);
+                }
                 dangerAt=s.Time;
                 pull=0;
                 nextContact=0;
             }
             return retreat;
         }
+        if(threat!=null || s.Combat || s.Returning || s.Guarding) fishingUntil=0;
+        if(fishingUntil>0 && s.Time<fishingUntil && s.Ui.Pane==Pane.None && s.Fishing is { } line)
+        {
+            if(gathered!=0 && beforeFishing>=0 && line.BagCount>beforeFishing)
+            {
+                fishingUntil=0;
+                return Hold(s,"после подсечки предмет добавлен в сумку");
+            }
+            var reel=new ActionPlan(Op.Reel,"подсечь свой поплавок",Id:line.Bobber);
+            if(line.Bobber!=gathered && FieldSafety.Allowed(s,reel)) return reel;
+            if(line.Bobber!=0 || s.Casting || fishingUntil-s.Time>21 || gathered!=0)
+                return Hold(s,"проверяю поклёвку и поступление добычи");
+            fishingUntil=0;
+        }
+        // Start the response interval at the observed end of the object's cast.
+        // A combat spell, another object or a lost source cannot extend ownership.
+        if(objectChannel!=0 || s.Casting && s.Time<=dialogUntil)
+        {
+            bool same=threat==null && !s.Combat && provider?.Live is {Object:true} source &&
+                (objectChannel==0 || source.Id==objectChannel) &&
+                s.Sources?.Any(x=>x.Id==source.Id && x.Reach)==true;
+            if(same && objectChannel!=0 && !s.Casting) dialogUntil=s.Time+1.2;
+            objectChannel=same && s.Casting && s.Ui.Pane==Pane.None?provider!.Live!.Id:0;
+        }
         if(s.Casting)
         {
             discovery.ObserveCast(s);
-            if(pull!=0) nextContact=s.Time+1.9;
+            if(pull!=0)
+            {
+                nextContact=s.Time+1.9;
+                if(openingWrath is { } cast && cast.Id==pull && s.Target==pull &&
+                    s.Vitals?.CastingId==cast.Spell) sawWrath=true;
+            }
             return druid.DuringCast(s);
         }
         if(s.Vitals?.Stunned==true) return Hold(s,"оглушён, слежу за боем");
-        if(threat!=null && druid.Kite(s,threat) is { } kite) return kite;
-        if(threat!=null && s.Journal!=null && s.Target!=threat.Id && s.Hp>=69)
+        if(!defenseOnly && threat!=null && druid.Kite(s,threat) is { } kite) return kite;
+        if(threat!=null && s.Journal!=null && s.Target!=threat.Id && s.Hp>=69 &&
+            !druid.Response.Due && s.Ui.Pane!=Pane.Other && s.Bag?.BindPrompt!=true)
         {
             if(s.Moving) return new(Op.Halt,"остановка для смены цели");
             return new(Op.Focus,"переключиться на нападающего",IntentPlanner.For(threat,s),threat.Id);
         }
         if(casting && s.Hp>=40) return new(Op.Wait,"подтверждение применения способности");
-        if(threat!=null || s.Combat) return Fight(s,threat);
-        if(dangerAt.HasValue) checkBodiesUntil=s.Time+.75;
+        if(threat!=null || s.Combat) return Fight(s,threat,defenseOnly);
+        if(defenseOnly) return Hold(s,"защита завершена · жду изображение");
+        if(dangerAt.HasValue && (s.Time-dangerAt.Value>=.3 || s.Units.Any(u=>u.Dead && u.OwnLoot)))
+            checkBodiesUntil=s.Time+.75;
         dangerAt=unseenSince=null;
-        combatQuest=0;
-        if(discovery.AfterHearth(s) is { } loading) return loading;
+        if(discovery.AfterHearth(s) is { } loading)
+        {
+            if(!FieldQuests || loading.Op!=Op.Stop) return loading;
+            travel.Complete();
+            return Hold(s,loading.Reason+" · пересчитываю путь от фактического места");
+        }
         if(s.Guarding && !s.Returning && s.Calm && s.Ui.Pane==Pane.None && s.Hp>=95 && s.Mana>=90 &&
             !s.Units.Any(u=>u.OwnLoot && u.Reach))
             return druid.Recover(s,false)??new(Op.Wait,"охрана · наблюдаю за окружением");
+        if(FieldQuests && pull==0 && !camp.Visiting && provider==null && s.Medicine!=null &&
+            (s.Medicine.Open || s.Hp<=72 || !Agenda.ReturningForReward && !camp.Committed && guardedVisit==null) &&
+            medicine.Peace(s) is { } aid) return aid;
         if(s.Hp<60 && druid.Recover(s,false) is { } urgent) return urgent;
         bool live=s.Journal!=null && s.Sources!=null && s.Completed!=null;
         if(!live && CheckJournal(s) is { } check) return check;
-        if(autonomous && live && s.Work!=null && !s.Guarding && !s.Returning)
+        if(TrackQuests && live && s.Work!=null && !s.Guarding && !s.Returning)
         {
             int previous=Agenda.Primary;
-            Agenda.Observe(s);
+            ReconcileJournal(s);
+            Agenda.Nominate(Atlas?.Tasks.Selected is {Kind:"Work"} main?main.Quest:0);
+            Agenda.Observe(s,fieldRules);
+            if(FieldQuests && previous!=0 && Agenda.Primary!=previous) pull=0;
             if(previous!=0 && (Agenda.Primary!=previous || Agenda.Deliver) &&
                 travel.Focus is {Job:Job.Search or Job.Hunt or Job.Gather} old && old.Quest==previous)
                 travel.Complete();
         }
         if(live && !s.Guarding && discovery.Confirmation(s) is { } confirm) return confirm;
-        if(live && camp.Visiting && (!s.Guarding || s.Ui.Pane!=Pane.None)) return camp.Continue(s);
+        if(live && camp.Visiting && (!s.Guarding || s.Ui.Pane!=Pane.None)) return camp.FinishVisit(s);
         if(live && provider!=null && !s.Guarding) return Conversation(s);
+        if(FieldQuests && live && s.Local is {City:>0} && Services!=null && (Services.Pending || !camp.Committed) && !s.Guarding && !s.Returning &&
+            pull==0 && s.Hp>=85 && s.Calm && !s.Casting && (Services.Pending || !s.SpareMeal) &&
+            Services.Step(s,travel) is { } lesson) return lesson;
+        if(FieldQuests && s.Ui.Pane is Pane.None or Pane.Loot && !s.Returning && !s.Guarding)
+        {
+            if(s.Time<bagReadback) return Hold(s,"сверяю содержимое сумок");
+            if(s.Ui.Pane==Pane.None && s.Time>=mergeAfter && s.Camp?.Merge is {Fits:true} merge &&
+                (s.Slots<=3 || s.Calm && !s.Moving) && pull==0 && !s.LinkRecovering &&
+                s.Bag is {Eating:false,Drinking:false})
+            {
+                if(s.Moving) return Hold(s,"остановка для объединения воды");
+                var join=new ActionPlan(Op.MergeWater,"объединить одинаковую воду"){Merge=merge};
+                if(FieldSafety.Allowed(s,join)) return join;
+            }
+        }
         if(s.Ui.Pane!=Pane.None) return HandleWindow(s);
         if(dialogQuest!=0 && s.Time<dialogUntil) return Hold(s,"жду обновления журнала",dialogQuest);
         if(!live && s.Time-lastChange>150) return new(Op.Stop,"нет продвижения задания");
-        if(s.Time<nextContact) return Hold(s,"жду подтверждения контакта");
+        if(s.Time<nextContact) return FollowWrath(s) ?? Hold(s,"жду подтверждения контакта");
         if(objects.Pending) return Hold(s,"жду подтверждения добычи в журнале");
         if(gathered!=0 && s.Time<gatherUntil && s.Resources?.Any(x=>x.Id==gathered)==true)
             return Hold(s,"жду добычу из объекта");
-        var loot=travel.Prefer(s.Units.Where(u=>u.Dead && u.OwnLoot && s.Pos.Distance(u.Pos)<40 &&
-                travel.Allowed("loot"+u.Id,s.Time) && (TrialIntent?.Allows(IntentKind.Loot,u.Id)??true)),u=>"loot"+u.Id,u=>s.Pos.Distance(u.Pos));
-        if(loot is {Reach:true} && s.Slots>0) return Collect(s,loot);
+        if(FieldQuests && pull==0 && s.Camp is { } bags && s.Ui.Pane==Pane.None && !camp.Visiting &&
+            s.Calm && !s.Casting && !s.Guarding && !s.Returning &&
+            camp.FitBag(s,bags) is { } fit) return fit;
+        bool reserve=FieldQuests && QuestRanking.ReserveSpace(s);
+        var loot=NearbyLoot(s,reserve);
+        if(!s.Parking) parkingLootUntil=null;
+        else parkingLootUntil??=s.Time+14;
+        if(loot!=null && s.CanLoot(loot)) return Collect(s,loot);
         if(live && s.Time<checkBodiesUntil) return Hold(s,"проверяю добычу после боя");
+        if(live && s.Parking && s.Returning && s.Time<parkingLootUntil && loot!=null &&
+            !s.LinkRecovering && !FieldSafety.AtCamp(s) && pull==0 && s.Hp>=85 && s.Mana>=55 &&
+            s.Bag is not ({Eating:true} or {Drinking:true}) && s.Pos.Distance(loot.Pos)<35 &&
+            !Passage.Unsafe(s,LootSpot(s,loot),margin:2))
+            return Collect(s,loot);
         if(live && travel.Focus?.Job==Job.Rest && s.Calm) travel.Complete();
+        if(FieldQuests && live && pull==0 && !s.Returning && !s.Guarding && !s.Parking &&
+            s.Hp>=85 && s.Mana>=55 && s.Bag is not ({Eating:true} or {Drinking:true}))
+        {
+            if(loot!=null) return Collect(s,loot);
+            if(ClearLootPath(s) is { } patrol) return patrol;
+        }
         if(live && (autonomous || campOnly) && s.Hp>=76 && pull==0 && readiness.Meal(s) is { } meal)
         {
             if(meal.Op==Op.Halt) travel.Interrupt();
             return meal;
         }
         if(live && Rest(s) is { } rest) return rest;
-        if(loot!=null && !s.Returning && !s.Guarding && s.Slots>0 && s.Hp>=60) return Collect(s,loot);
+        if(loot!=null && !s.Returning && !s.Guarding && s.Hp>=60) return Collect(s,loot);
         var heal=druid.Recover(s,false);
         if(heal!=null) {travel.Interrupt();return heal;}
         if(s.Hp<65) return Hold(s,"восстановление здоровья");
         if(live)
         {
+            if(s.Returning || s.Guarding || s.Parking) roadFight=null;
             if(s.Returning) return Shelter(s);
             if(s.Guarding) return new(Op.Wait,"охрана · наблюдаю за окружением");
+            if(FieldQuests && pull==0 && ContinueSite(s) is {} nextGuard) return nextGuard;
+            if(FieldQuests && pull==0 && roadFight is {} road)
+            {
+                if(s.Time<road.until && s.Map==road.map &&
+                    (road.leg.Quest==0 || !Agenda.Cooling(road.leg.Quest,s.Time)) &&
+                    OpenRoad(s,road.leg,road.walk,null,road.id) is {} order) return order;
+                roadFight=null;
+            }
+            if(FieldQuests && pull==0 && Atlas?.Tasks.Pending(s) is {Quest:>0} desired &&
+                (s.Status(desired.Quest)==Stage.Active || s.CanTurnIn(desired.Quest))) camp.PauseTopUp(s,travel);
+            if(FieldQuests && pull==0 && camp.Committed && travel.Focus?.Job is Job.Water or Job.Trainer or Job.Vendor &&
+                discovery.ReturnToTown(s,travel,null,false) is {} shortcut) return shortcut;
+            if(FieldQuests && pull==0 && camp.Resume(s,travel) is { } visitPlan) return visitPlan;
             if(serviceArea && pull==0)
             {
                 Services??=new();
@@ -278,19 +611,28 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
                 if(ServiceVisit) return new(Op.Done,"завершена проверка местных услуг");
             }
             if(Maintain(s) is { } upkeep) return upkeep;
-            if(autonomous && pull==0)
+            if(TrackQuests && pull==0)
             {
                 if(s.MissingBuff && s.Moving && s.Calm) return Hold(s,"остановка для обновления защиты");
-                if(s.SpareMeal && !s.Calm && !Discovery.NeedsBagSpace(s) &&
+                if(readiness.WantsMeal(s) && !s.Calm && !Discovery.NeedsBagSpace(s) &&
                     readiness.Break(s,travel,false) is { } pause) return pause;
-                if(s.Slots>1 && !Agenda.Deliver && !Discovery.NeedsBagSpace(s) && Treasure(s) is { } cache)
+                if(autonomous && !reserve && s.Slots>1 && !Agenda.Deliver && !Discovery.NeedsBagSpace(s) && Treasure(s) is { } cache)
                     return cache;
             }
             if(itinerary!=null && Growth!=null) return Growth.Plan(s,travel,camp,itinerary)??itinerary.Next(s,travel);
             if(itinerary!=null && Economy?.AtShop(s,travel,camp) is { } service) return service;
             if(Campaign is {Active:true} && Agenda.Primary==0)
                 return Campaign.Next(s,travel,mob=>Engage(s,mob,[]));
-            return itinerary?.Next(s,travel)??Field(s);
+            var plan=itinerary?.Next(s,travel)??Field(s);
+            // A strategic dead end keeps watch duty active until a fresh
+            // opportunity or the next retry. Invalid input stays terminal.
+            if(FieldQuests && plan.Op==Op.Stop)
+            {
+                travel.Complete();
+                pull=0;
+                return plan with {Op=Op.Done};
+            }
+            return plan;
         }
         if(s.Mana<12) return Hold(s,"восстановление");
         var ready=Quests.Where(q=>Ready(s,q) && travel.Allowed(NpcKey(q,true),s.Time)).ToArray();
@@ -310,9 +652,11 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     }
     private ActionPlan Shelter(Snapshot s)
     {
+        if(s.Parking && FieldSafety.AtCamp(s) && s.Calm)
+            return Hold(s,"под охраной · жду безопасного обновления");
         bool near=s.Camp?.Shops.Any(u=>(u.Inn || u.Vendor || u.Trainer) && u.Pos.Distance(s.Pos)<24)==true;
         if(s.Calm && !s.Guarding && camp.Provision(s,travel,false,false) is { } buy) return buy;
-        if((s.Guarding || near) && s.Calm && s.Hp>=90 && s.Mana>=75)
+        if(!s.Parking && (s.Guarding || near) && s.Calm && s.Hp>=90 && s.Mana>=75)
         {
             if(s.Moving){safeSince=null;return Hold(s,"останавливаюсь в лагере");}
             safeSince??=s.Time;
@@ -320,9 +664,8 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
                 Hold(s,"проверяю безопасность места остановки");
         }
         safeSince=null;
-        if(!s.Guarding && !near && homeAttempts<2 && s.Bag is {CanHearth:true} bag && bag.Bind.Length>1 && bag.Bind!=bag.Area &&
-            !Pilot.ZoneLabel(bag.Bind) && !s.Units.Any(u=>!u.Dead && u.Hostile &&
-            u.Pos.Flat(s.Pos)<Passage.Buffer(u)))
+        if((!s.Guarding || s.Parking) && !near && homeAttempts<2 && s.Bag is {CanHearth:true} bag && bag.Bind.Length>1 && bag.Bind!=bag.Area &&
+            !Pilot.ZoneLabel(bag.Bind) && s.Calm && s.Ui.Pane==Pane.None)
         {
             if(s.Moving || s.Vitals?.Gcd==true) return Hold(s,"готовлю камень возвращения");
             return new(Op.Hearth,"завершение похода у хозяина таверны",Item:6948);
@@ -339,14 +682,18 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         {
             var w=swap.target;
             if(s.Bag?.Equipped?.ElementAtOrDefault(w.Slot-1)!=w.Item && s.Time<swap.until)
-                return Hold(s,"проверяю смену экипировки");
+                return s.Calm?Hold(s,"проверяю смену экипировки"):null;
             equipping=null;
         }
         if(s.Bag?.Wear is { } upgrade && gear.GetValueOrDefault(upgrade.Item)<=s.Time)
         {
+            var swapAction=new ActionPlan(Op.Equip,upgrade.Slot==16?"улучшить оружие":"улучшить экипировку",Item:upgrade.Item);
+            // An optional upgrade must pass the same gate as the executor
+            // before it can interrupt movement. Reconsider on a safe frame.
+            if(!FieldSafety.Allowed(s,swapAction)) return null;
             if(s.Moving || s.Vitals?.Gcd==true) return Hold(s,"готовлю смену экипировки");
             pendingWear=upgrade;
-            return new(Op.Equip,upgrade.Slot==16?"улучшить оружие":"улучшить экипировку",Item:upgrade.Item);
+            return swapAction;
         }
         return null;
     }
@@ -357,19 +704,38 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         var bag=s.Bag;
         var mana=s.Vitals;
         int Cost(int id)=>mana?.Skills.FirstOrDefault(a=>a.Base==id)?.Cost??0;
-        int budget=Cost(5176)*5+Cost(5185)*2+Cost(8921);
-        if(s.Hp<85 || s.Mana<75 || mana is {Max:>0} && mana.Mana<Math.Min(budget,mana.Max*.8))
+        int attack=Cost(5176),healCost=Cost(5185);
+        int budget=attack*5+healCost*2+Cost(8921);
+        bool reserve=mana is {Max:>0} && mana.Mana>=Math.Min(budget,mana.Max*.8);
+        if(s.Hp<85 || s.Mana<75 || mana is {Max:>0} && !reserve)
             recovering=true;
-        if(s.Hp>=95 && s.Mana>=95) recovering=false;
+        else if(s.Hp>=95 && s.Mana>=95 || FieldQuests && reserve &&
+            bag is {Drinking:false,Eating:false} && !s.Guarding && !s.Returning) recovering=false;
         if(!recovering) return null;
-        bool exposed=s.Units.Any(u=>u.Hostile && !u.Dead && Math.Min(u.Pos.Flat(s.Pos),s.Ahead(u).Flat(s.Pos))<Passage.Buffer(u)+5);
-        if(exposed)
+        // On ordinary transit retain two heals and five attacks. An optional
+        // extra DoT belongs to the pull budget, not the emergency reserve.
+        // Keep the existing short supply/hand-in exception only on calm legs.
+        bool journey=Discovery.NeedsBagSpace(s) || s.Slots<=1 && s.Camp?.Junk.Length>0 ||
+            travel.Focus is {Job:Job.Vendor or Job.HandIn or Job.Trainer} destination && destination.Target.Flat(s.Pos)>90;
+        int attacks=journey && s.Calm && s.Hp>=85?2:5;
+        int emergency=healCost*2+Math.Max(attack*attacks,Cost(8921));
+        bool spare=FieldQuests && s.Hp>=76 && mana is {Max:>0} && mana.Mana>=emergency && attack>0 && healCost>0 &&
+            !s.Guarding && !s.Returning &&
+            bag is {Drinking:false,Eating:false} && pull==0;
+        if(spare && Readiness.CanRecoverEnRoute(s,travel,Agenda))
+        {
+            recovering=false;
+            return null;
+        }
+        if(!Readiness.CanRefill(s))
         {
             if(s.Hp<76 && druid.Recover(s,false) is { } direct) return direct;
-            if(autonomous && readiness.Break(s,travel,true) is { } back) return back;
+            if(TrackQuests && readiness.Break(s,travel,true) is { } back) return back;
             return Hold(s,"рядом угроза, не сажусь на отдых");
         }
         if(s.Moving || mana?.Gcd==true) return Hold(s,"подготовка к отдыху");
+        if(readiness.WaitForManaTick(s,spare && s.Hp>=85 && s.Mana is >=70 and <75))
+            return Hold(s,"жду естественного восстановления маны перед боем");
         if(bag is {Drink:>0,Drinking:false} && s.Mana<75 && s.Time>=nextDrink)
             return new(Op.Drink,"восполнить ману",Item:bag.Drink);
         if(bag is {Food:>0,Eating:false} && s.Hp<85 && s.Time>=nextFood)
@@ -379,11 +745,125 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         return Hold(s,"естественное восстановление здоровья и маны");
     }
 
+    private (int quest,double at)? itemAttempt;
+    private double nextFishing,fishingUntil;
+    private int beforeFishing;
+    private ActionPlan? ShoreBreak(Snapshot s)
+    {
+        if(s.Time<nextFishing || s.Fishing is not {Bobber:0} rod) return null;
+        var cast=new ActionPlan(Op.Fish,"рыбалка на безопасной стоянке",Spell:rod.Spell);
+        if(!FieldSafety.Allowed(s,cast)) return null;
+        foreach(float d in new[]{12f,18f})
+        {
+            var p=s.Pos with {X=s.Pos.X+d*MathF.Cos(s.Facing),Y=s.Pos.Y+d*MathF.Sin(s.Facing)};
+            if(Waterways.Level(s.Map,p)==null || Passage.Unsafe(s,p)) return null;
+        }
+        return cast;
+    }
+    private ActionPlan? UseNearbyItem(Snapshot s)
+    {
+        if(itemAttempt is { } pending)
+        {
+            if(s.CanTurnIn(pending.quest) || s.Status(pending.quest)!=Stage.Active)
+                itemAttempt=null;
+            else if(s.Time-pending.at<14)
+                return Hold(s,"проверяю прогресс задания после применения предмета",pending.quest);
+        }
+        foreach(var task in Pilot.ItemUses)
+        {
+            if(!s.ItemReady(task) || itemAttempt is { } last && last.quest==task.Quest && s.Time-last.at<55) continue;
+            var recipient=s.Units.Where(u=>u.Entry==task.Target && !u.Dead && !u.Hostile && u.Sight &&
+                !Passage.Unsafe(s,u.Pos)).MinBy(u=>u.Pos.Distance(s.Pos));
+            if(recipient==null) continue;
+            if(recipient.Pos.Distance(s.Pos)>task.Range)
+            {
+                var key="item"+recipient.Id;
+                if(!travel.Allowed(key,s.Time)) continue;
+                return travel.Go(s,[new(Job.Gather,task.Quest,recipient.Pos,recipient.Id,key,task.Range*.6f)]);
+            }
+            if(s.Moving) return Hold(s,"остановка для применения предмета задания",task.Quest);
+            var action=new ActionPlan(Op.UseQuestItem,"применить предмет у цели задания",task.Quest,
+                recipient.Id,Spell:task.Spell,Item:task.Item);
+            if(FieldSafety.Allowed(s,action)) return action;
+        }
+        return null;
+    }
+    // Two to four drinks are a shopping reminder. They only justify a local
+    // visit, never a trip through another district while out hunting.
+    private bool WaterTrip(Snapshot s)=>camp.NeedsWater(s) &&
+        (s.Bag?.Water<=1 || FieldSafety.AtCamp(s));
+
+    private void MapPreference(Snapshot s,int[] work)
+    {
+        if(Atlas is not {} atlas || Agenda.Checking || pull!=0 || camp.Committed || s.Parking ||
+            s.Casting || s.Ui.Pane!=Pane.None || s.Guarding || s.Returning || s.LinkRecovering) return;
+        var tasks=atlas.Tasks;
+        if(tasks.Returning)
+        {
+            if(travel.Focus?.Job is Job.Search or Job.Hunt or Job.HandIn or Job.Gather or Job.Recovery)
+                travel.Complete();
+            grounds.Release();
+            Agenda.SwitchFromMap(s,0);
+            tasks.Release();
+        }
+        if(tasks.Selected is {Quest:>0} selected && tasks.Waiting==null)
+        {
+            int id=selected.Quest;
+            if(Agenda.Removed(id) && selected.Kind=="Work" && s.Status(id)==Stage.Absent)
+                tasks.Finish("Задание убрано из журнала · Auto");
+            else if(Agenda.Cooling(id,s.Time) || !(selected.Kind=="Work"?work.Contains(id):s.CanTurnIn(id)))
+                tasks.Pause("жду доступного подхода");
+            else if(progress.SeekReward || s.Slots<2 || WaterTrip(s)) tasks.Pause("обслуживание");
+            else
+            {
+                if(Agenda.Primary!=id)
+                {
+                    travel.Complete();
+                    priorities.Restart();
+                    Agenda.SwitchFromMap(s,id);
+                }
+                tasks.Resume();
+            }
+        }
+        if(tasks.Selected?.Kind=="Experience" && !grounds.HasSite) tasks.Finish("Район сменился · Auto");
+        if(tasks.Pending(s) is not {} wanted || progress.SeekReward || s.Slots<=1 ||
+            camp.NeedsWater(s) && s.Bag?.Water<2) return;
+        if(wanted.Kind=="Experience")
+        {
+            if(!grounds.Select(s,wanted,travel,Memory))
+            {
+                if(s.Hp>=85 && s.Mana>=65) tasks.Reject("Район недоступен · обнови выбор");
+                return;
+            }
+        }
+        else
+        {
+            bool early=wanted.Kind=="Work" && Agenda.WaitingForLevel(wanted.Quest) &&
+                Agenda.CanFightHere(wanted.Quest,s.Time) && District?.BlockedWork(s,wanted.Quest)==null &&
+                fieldRules?.RejectWork(s,wanted.Quest)==null;
+            if(!early && Agenda.Cooling(wanted.Quest,s.Time) || !tasks.Options.Any(o=>o.Stop.Key==wanted.Key) ||
+                (wanted.Kind=="HandIn" ? !s.CanTurnIn(wanted.Quest) :
+                 wanted.Kind!="Work" || !early && !work.Contains(wanted.Quest) || s.Status(wanted.Quest)!=Stage.Active))
+            {tasks.Reject("Задача уже недоступна");return;}
+            if(early) Agenda.Nominate(wanted.Quest);
+            grounds.Release();
+        }
+        travel.Complete();
+        priorities.Restart();
+        Agenda.SwitchFromMap(s,wanted.Quest);
+        tasks.Apply(s,wanted);
+        tasks.Journey.Update(s,tasks,Agenda,atlas.Route,travel,strategy,CanTake,true);
+    }
+
     private ActionPlan Field(Snapshot s)
     {
         if(s.Completed!.Length==0 && s.Level>1 && s.Hunt==Stage.Unknown)
             return Hold(s,"жду истории заданий");
-        bool managed=autonomous && s.Work!=null;
+        bool managed=TrackQuests && s.Work!=null;
+        if(FieldQuests && managed && !campOnly && pull==0 && !s.Casting && s.Ui.Pane==Pane.None &&
+            UseNearbyItem(s) is { } item) return item;
+        if(FieldQuests && managed && pull==0 && recovery.Step(s,Agenda,travel,Neural,Advisor) is { } correction)
+            return correction;
         if(District!=null && Agenda.Primary>0 && !Agenda.Deliver &&
             District.BlockedWork(s,Agenda.Primary) is { } blocked)
         {
@@ -391,43 +871,130 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
             travel.Complete();
         }
         var unfinished=s.Work?.Where(p=>p.Current<p.Need && !s.CanTurnIn(p.Quest) &&
-                District?.BlockedWork(s,p.Quest)==null &&
+            District?.BlockedWork(s,p.Quest)==null && fieldRules?.RejectWork(s,p.Quest)==null &&
                 (!managed || !Agenda.Cooling(p.Quest,s.Time))).Select(t=>t.Quest).Distinct().ToArray() ??
             s.Journal!.Where(j=>j.Phase==Stage.Active && World.CombatQuest(j.Id)).Select(j=>j.Id).ToArray();
+        if(Atlas!=null && managed && !campOnly && pull==0)
+        {
+            Atlas.Refresh(s,unfinished,Agenda,travel,strategy,fieldRules!,CanTake);
+            MapPreference(s,unfinished);
+            if(Atlas.Tasks.Selected is {Kind:"Work"} main && !unfinished.Contains(main.Quest) &&
+                Agenda.Primary==main.Quest && !Agenda.Cooling(main.Quest,s.Time) &&
+                District?.BlockedWork(s,main.Quest)==null && fieldRules?.RejectWork(s,main.Quest)==null &&
+                s.Work!.Any(p=>p.Quest==main.Quest && p.Current<p.Need))
+                unfinished=[main.Quest,..unfinished];
+        }
+        bool selectedHunt=Atlas?.Tasks.Selected?.Kind=="Experience";
+        bool selectedReward=Atlas?.Tasks.Selected?.Kind=="HandIn";
+        bool working=FieldQuests && managed && !campOnly && unfinished.Length>0 && s.Slots>=2 &&
+            !progress.SeekReward && !Agenda.ReturningForReward;
+        bool transit=managed && FieldQuests && Agenda.PendingDelivery(s);
+        bool rewardDue=managed && (transit || s.Journal!.Any(j=>s.CanTurnIn(j.Id) && !Agenda.Cooling(j.Id,s.Time)));
+        bool idle=managed && FieldQuests && !campOnly && unfinished.Length==0 && !Agenda.Deliver &&
+            !Agenda.Checking && !rewardDue;
+        if(FieldQuests && !idle) fallback.Resume(s,travel,Advisor);
         campOrigin??=s.Pos;
         if(TrialIntent?.Current is {Choice.Kind:IntentKind.Review,Quest:>0} pending && pending.Quest==Agenda.Primary)
             return Hold(s,"сверяю сохранённый шаг",pending.Quest);
         if(managed && Agenda.Checking) return Hold(s,"сверяю этап основного задания",Agenda.Primary);
         progress.Primary=Agenda.Primary;
-        if(autonomous && pull==0 && progress.Watch(s,travel,strategy) is { } redirect)
+        if(TrackQuests && pull==0 && progress.Watch(s,travel,strategy,FieldQuests?Agenda:null) is { } redirect)
         {
-            if(managed && !Agenda.Deliver && (progress.SeekReward || redirect.Op==Op.Stop))
-                Agenda.Defer(s,redirect.Reason,180);
+            if(FieldQuests && Agenda.Deliver && redirect.Quest==0) return redirect;
+            if(managed && (FieldQuests ? redirect.Quest==Agenda.Primary :
+                !Agenda.Deliver && (progress.SeekReward || redirect.Op==Op.Stop)))
+                Agenda.Defer(s,redirect.Reason,FieldQuests && Agenda.Deliver?FieldProgress.DeliveryRetry:180,routeOnly:FieldQuests);
+            if(managed && FieldQuests) travel.Complete();
             return redirect;
         }
-        bool training=autonomous && camp.NeedsTraining(s);
-        bool lowWater=autonomous && camp.NeedsWater(s);
-        bool homeDue=autonomous && discovery.NeedsTown(s,training,progress.SeekReward,lowWater);
-        if(homeDue && pull==0 && discovery.ReturnToTown(s,travel) is { } homeTrip) return homeTrip;
-        bool resupply=homeDue || autonomous && (progress.SeekReward || Discovery.NeedsBagSpace(s) ||
+        bool lowWater=autonomous && WaterTrip(s);
+        bool pinned=Atlas?.Tasks.Selected is {Kind:"Work"} focus && focus.Quest==Agenda.Primary;
+        bool stay=FieldQuests && managed && !campOnly && !progress.SeekReward && !lowWater &&
+            unfinished.Contains(Agenda.Primary) && (pinned && s.Slots>=2 || QuestRanking.InProgressHere(s,Agenda.Primary));
+        bool training=autonomous && !stay && camp.NeedsTraining(s);
+        // Look for a short finish before committing to a distant hand-in or
+        // vendor. Keep local conversations, urgent supplies and the current hunt.
+        int[] nearby=FieldQuests && managed && !campOnly && !selectedReward && !progress.SeekReward && !training && !lowWater &&
+            s.Slots>=2 && s.Camp?.Shops.Any(v=>v.Vendor && v.Pos.Distance(s.Pos)<=115)!=true &&
+            (Agenda.Deliver || Discovery.NeedsBagSpace(s) || s.Slots==2 && s.Camp?.Junk.Length>0)
+            ? unfinished.Where(q=>(Agenda.Deliver || Agenda.Primary==0 || q==Agenda.Primary) &&
+                QuestRanking.NearbyFinish(s,q)).ToArray() : [];
+        bool homeDue=autonomous && !stay && nearby.Length==0 && discovery.NeedsTown(s,training,progress.SeekReward,lowWater);
+        bool resupply=homeDue || autonomous && (progress.SeekReward || !stay && nearby.Length==0 && Discovery.NeedsBagSpace(s) ||
             s.Slots<=1 && s.Camp?.Junk.Length>0 || lowWater);
         if(pull==0 && (resupply || training) && travel.Focus?.Job is Job.Hunt or Job.Search or Job.Gather)
             travel.Complete();
         bool continuing=!resupply && !training && !Agenda.Deliver && travel.Focus is {Job:Job.Search or Job.Hunt or Job.Gather} field &&
             unfinished.Contains(field.Quest) && s.Slots>1 && !campOnly;
+        bool serviceDue=training || resupply;
+        bool canPauseTrip=!s.CarefulHunt && !lowWater && s.Slots>2 && !camp.Committed && !progress.SeekReward &&
+            s.Camp?.Shops.Any(shop=>shop.Reach)!=true;
+        bool pickups=FieldQuests && s.Slots>=2 && s.Sources!.Any(x=>(x.Reach || x.Pos.Flat(s.Pos)<=110) &&
+            (s.Journal!.Length<25 && discovery.Offered(s,x) || x.TurnIn && !x.Unavailable &&
+                (x.Reach || FieldSafety.AtCamp(s) || travel.Focus?.Job==Job.HandIn)));
+        Opportunity? opportunity=pickups && pull==0 ? discovery.Choose(s,!working,travel,Agenda,working:working):null;
+        bool collecting=opportunity is {Return:false,Live:{ } offer} && opportunity.Local(s) && discovery.Offered(s,offer);
+        bool handIn=Agenda.Deliver || transit && unfinished.Length==0 ||
+            opportunity is {Return:true,Live.TurnIn:true} && opportunity.Local(s) ||
+            s.CarefulHunt && (opportunity?.Return==true ||
+            s.Sources!.Any(x=>x.TurnIn && x.Reach) || unfinished.Length==0 && rewardDue);
+        bool free=FieldQuests && managed && !campOnly && !collecting && !handIn && !camp.Committed &&
+            !s.Parking && !serviceDue && !progress.SeekReward && !Agenda.Checking && s.Slots>=2;
+        bool earn=free && (unfinished.Length==0 || selectedHunt) && (Agenda.Leveling || idle || s.CarefulHunt);
+        if(!earn && !selectedHunt) grounds.Release();
+        if(Atlas!=null && pull==0 && !campOnly && !serviceDue && managed && (grounds.HasSite || !earn))
+            grounds.Preview(s,travel,Memory);
+        if(selectedHunt && free && pull==0 && !readiness.WantsMeal(s) && !s.MissingBuff &&
+            travel.Focus?.Job!=Job.Loot)
+        {
+            if(s.Pos.Flat(Atlas!.Tasks.Selected!.At)<85 &&
+                PassingTarget(s,unfinished,true,true) is {} nearbyPrey) return nearbyPrey;
+            if(grounds.Seek(s,travel,Memory) is {} directed) return directed;
+        }
+        if(FieldQuests && managed && (pull!=0 || free || !campOnly && !collecting && !handIn && canPauseTrip) &&
+            PassingTarget(s,unfinished,!serviceDue,earn) is { } contact) return contact;
+
         if(continuing && !managed || managed && pull!=0 && Agenda.Primary!=0 && !Agenda.Deliver)
             return WorkOnQuest(s,unfinished,managed);
         bool returning=Agenda.Deliver || resupply || training || unfinished.Length==0 || s.Slots<2 ||
             !strategy.Combine(s,unfinished);
-        var opportunity=discovery.Choose(s,returning,travel,managed?Agenda:null,continuing?travel.Focus:null);
+        opportunity??=discovery.Choose(s,returning,travel,managed?Agenda:null,continuing?travel.Focus:null,working);
+        if(FieldQuests && managed && !campOnly && !training && !resupply &&
+            (opportunity==null || opportunity.Return && opportunity.Goal.Target.Distance(s.Pos)>110) &&
+            AlongRoute(s,unfinished) is { } localWork) return localWork;
         if(continuing && opportunity==null) return WorkOnQuest(s,unfinished,managed);
-        bool local=opportunity!=null && (opportunity.Goal.Target.Distance(s.Pos)<=110 ||
+        bool local=opportunity!=null && (opportunity.Local(s) ||
             campOnly && opportunity.Goal.Target.Flat(campOrigin.Value)<=205);
         if(travel.Focus is {Job:Job.PickUp or Job.HandIn} && travel.ActiveKey!=opportunity?.Key) travel.Complete();
+        if(stay && !local && pull==0)
+        {
+            if(travel.Focus?.Job is Job.HandIn or Job.PickUp or Job.Trainer or Job.Vendor) travel.Complete();
+            return WorkOnQuest(s,unfinished,true);
+        }
         bool town=autonomous && s.Camp is { } here && (here.Shops.Any(v=>v.Inn) || here.Shops.Length>=2 ||
             s.Bag is { Bind.Length:>1 } home && home.Bind==home.Area && !Pilot.ZoneLabel(home.Bind));
-        if(camp.Plan(s,travel,local,!campOnly,opportunity?.Goal.Target,secondary?campOrigin:town?s.Pos:null) is { } service) return service;
+        if(!local && !town && nearby.Length>0 && pull==0)
+        {
+            if(Agenda.Primary==0 || Agenda.Deliver)
+            {
+                var (id,reason)=QuestRanking.Choose(s,nearby,travel,strategy,FieldStrategy,fieldRules,Neural,Ground(s),Advisor);
+                if(id==0 && strategy.Loading) return Hold(s,"сравниваю местную цель с дальней сдачей");
+                if(id>0)
+                {
+                    Agenda.FinishBeforeReturn(s,id,reason);
+                    travel.Complete();
+                }
+            }
+            if(nearby.Contains(Agenda.Primary)) return WorkOnQuest(s,nearby,true);
+        }
         if(!local && discovery.BeforeDeparture(s) is { } deferred) return deferred;
+        if(!local && !town && !campOnly && pull==0 &&
+            discovery.ReturnToTown(s,travel,opportunity,homeDue) is { } homeTrip) return homeTrip;
+        bool claimHere=opportunity is {Return:true,Live:{TurnIn:true,Unavailable:false} receiver} &&
+            (receiver.Reach || local && (FieldSafety.AtCamp(s) || travel.ActiveKey==opportunity.Key));
+        bool sellHere=s.Slots<=3 && s.Camp is {Junk.Length:>0} market && market.Shops.Any(shop=>shop.Vendor && shop.Reach);
+        if((!collecting && !claimHere || camp.Committed || s.Slots<2 || sellHere) &&
+            camp.Plan(s,travel,local,!campOnly,opportunity?.Goal.Target,secondary?campOrigin:town?s.Pos:null) is { } service) return service;
         if(!local && campOnly)
         {
             if(s.Journal!.Any(j=>s.CanTurnIn(j.Id) && QuestCatalog.For(s.Map).Any(c=>
@@ -439,9 +1006,14 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
                 return new(Op.Stop,"не все побочные профессии подтверждены в списке навыков");
             return new(Op.Done,"местные задания и обслуживание проверены");
         }
+        if(earn && !selectedHunt && s.CarefulHunt && !local && opportunity?.Return!=true && pull==0 &&
+            !readiness.WantsMeal(s) && !s.MissingBuff && travel.Focus?.Job!=Job.Loot &&
+            grounds.Seek(s,travel,Memory) is { } search) return search;
         if(opportunity!=null)
         {
-            if(managed && opportunity.Return) Agenda.Commit(s,opportunity.Quest,"к ожидающей награде");
+            if(FieldQuests) fallback.Resume(s,travel,Advisor);
+            if(managed && opportunity.Return && !claimHere) Agenda.BeginReturn(s,opportunity.Quest);
+            if(GuardedApproach(s,opportunity) is { } approach) return approach;
             if(discovery.Navigate(s,opportunity,travel) is { } action)
                 return managed && opportunity.Return && opportunity.Quest==Agenda.Primary
                     ? HandleDeadEnd(s,action,unfinished) : action;
@@ -455,18 +1027,29 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
             }
             else if(request.Op==Op.Wait && !travel.Allowed(opportunity.Key,s.Time))
             {
-                discovery.RetryLater(opportunity.Key,s.Time+20);
+                if(FieldQuests) discovery.CheckLater(opportunity.Key,s.Time+20);
+                else discovery.RetryLater(opportunity.Key,s.Time+20);
             }
             return request;
         }
         if(pull==0 && (training || lowWater) && camp.Resupply(s,travel,training,lowWater) is { } errand) return errand;
-        if(managed && (unfinished.Length==0 || progress.SeekReward) && Agenda.WaitForRetry(s) is { } retry) return retry;
-        if(progress.SeekReward && discovery.Remaining.Length>0)
+        if(idle && town && pull==0 && ShoreBreak(s) is { } fish) return fish;
+        if(idle)
+            return fallback.Step(s,Agenda,travel,Advisor)??new(Op.Done,"временно нет безопасной цели");
+        if(managed && (unfinished.Length==0 || progress.SeekReward && !FieldQuests) &&
+            Agenda.WaitForRetry(s) is { } retry) return retry;
+        if(transit && unfinished.Length==0 && Agenda.Primary==0) return Hold(s,"проверяю безопасный проход к сдаче");
+        if(progress.SeekReward && discovery.Remaining.Length>0 && (!FieldQuests || unfinished.Length==0))
             return new(Op.Stop,"нужна сдача, безопасный путь пока не найден");
+        if(working && Agenda.Deliver) Agenda.ContinueWork();
         if(managed && Agenda.Deliver)
             return HandleDeadEnd(s,new(Op.Stop,QuestCatalog.MissingReceiver(Agenda.Primary,s.Map),Agenda.Primary),unfinished);
         if(unfinished.Length>0 && s.Slots>1) return WorkOnQuest(s,unfinished,managed);
         if(discovery.Remaining.Length>0) return new(Op.Stop,"сдача пока не подтверждена",discovery.Remaining[0]);
+        if(unfinished.Length>0 && s.Slots<=1) return new(Op.Stop,"нужно освободить место в сумках",unfinished[0]);
+        if(fieldRules!=null && s.Journal!.FirstOrDefault(j=>j.Phase==Stage.Active &&
+            fieldRules.RejectWork(s,j.Id)=="red") is { } red)
+            return new(Op.Stop,$"задание №{red.Id} красное · уровень задания {fieldRules.Find(red.Id)!.Level}, героя {s.Level}",red.Id);
         if(s.Journal!.Length>0) return new(Op.Stop,"оставшиеся цели требуют другого действия",s.Journal[0].Id);
         return new(Op.Done,"журнал и ближайшие источники проверены");
     }
@@ -474,16 +1057,35 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
     private ActionPlan WorkOnQuest(Snapshot s,int[] unfinished,bool managed)
     {
         if(!managed) return Hunt(s,unfinished);
+        if(pull==0 && !Agenda.Deliver && !Agenda.Checking && Atlas?.Tasks.Selected==null && Advisor?.ReviewQuest(Agenda.Primary)==true &&
+            unfinished.Contains(Agenda.Primary) && unfinished.Length>1)
+        {
+            int original=Agenda.Primary;
+            int before=Advisor.Trace.Changes;
+            var alternative=QuestRanking.Choose(s,unfinished,travel,strategy,Campaign?.Strategy??FieldStrategy,
+                fieldRules,Neural,Ground(s),Advisor);
+            if(Advisor.Trace.Changes>before &&
+                Agenda.ReviseApproach(s,original,alternative.quest,alternative.reason)) travel.Complete();
+            Advisor.Discard("quest");
+        }
         if(Agenda.Primary==0)
         {
-            var (id,reason)=QuestRanking.Choose(s,unfinished,travel,strategy,Campaign?.Strategy);
+            var (id,reason)=QuestRanking.Choose(s,unfinished,travel,strategy,Campaign?.Strategy??FieldStrategy,fieldRules,Neural,Ground(s),Advisor);
+            if(id==0 && FieldQuests && !strategy.Loading &&
+                s.Journal!.Any(j=>s.CanTurnIn(j.Id) && !Agenda.Cooling(j.Id,s.Time)))
+            {
+                // No target, resource or search area survived ranking. Only
+                // suspend the route. Live opportunities can still interrupt.
+                Agenda.DeferSearch(s,unfinished);
+                travel.Complete();
+                return Hold(s,"нет доступного подхода · проверяю награды");
+            }
             if(id==0) return NoApproach(s);
             Agenda.Commit(s,id,reason);
         }
         if(Agenda.Primary==0 || Agenda.Deliver || !unfinished.Contains(Agenda.Primary))
             return Hold(s,"обновляю план по журналу");
-        // Once committed, even a temporary loss of sight leaves the entire
-        // remaining search constrained to sources of this quest.
+        // The long-distance search remains scoped to the primary quest.
         return HandleDeadEnd(s,Hunt(s,[Agenda.Primary]),unfinished);
     }
 
@@ -492,7 +1094,7 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         if(action.Op!=Op.Stop || Agenda.Primary==0) return action;
         int blocked=Agenda.Primary;
         District?.Defer(blocked,action.Reason);
-        Agenda.Defer(s,action.Reason,90);
+        Agenda.Defer(s,action.Reason,90,recoverable:FieldQuests);
         travel.Complete();
         if(unfinished.Any(id=>id!=blocked) || s.Journal!.Any(j=>j.Id!=blocked && s.CanTurnIn(j.Id)))
             return new(s.Moving?Op.Halt:Op.Wait,"отложено · "+action.Reason,blocked);
@@ -507,16 +1109,36 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
             ? wait with {Reason="рассчитываю подходящие районы",Quest=Agenda.Primary} : wait;
     }
 
+    private ActionPlan LeaveDialog(Snapshot s,string why,bool close=true)
+    {
+        if(!FieldQuests) return new(Op.Stop,why,dialogQuest);
+        var source=provider?.Live;
+        if(provider!=null) discovery.CheckLater(provider.Key,s.Time+20);
+        int quest=dialogQuest;
+        if(quest!=0 && Agenda.Primary==quest && s.CanTurnIn(quest))
+            Agenda.Defer(s,why,20);
+        provider=null;
+        dialogQuest=0;
+        dialogUntil=0;
+        travel.Complete();
+        // Close only a still-owned quest pane. A foreign or changed window
+        // is left untouched; defense remains active while waiting for it.
+        if(close && source!=null && s.Sources!.Any(x=>x.Id==source.Id && x.Reach) &&
+            quest!=0 && s.Ui.Quest==quest && s.Ui.Pane is Pane.Offer or Pane.Reward or Pane.Progress)
+            return new(Op.Close,why,quest,source.Id);
+        return Hold(s,why,quest);
+    }
     private ActionPlan Conversation(Snapshot s)
     {
         var contact=provider!;
         var ui=s.Ui;
+        if(discovery.Unconfirmed(dialogQuest)) return LeaveDialog(s,"жду подтверждения задания · проверю другие цели");
         if(ui.Pane==Pane.None)
         {
-            bool changed=dialogQuest>0 && s.Status(dialogQuest) is Stage.Active or Stage.Rewarded;
+            bool changed=dialogQuest>0 && s.Status(dialogQuest) is Stage.Active or Stage.Ready or Stage.Rewarded;
             if(!changed && s.Time<dialogUntil) return Hold(s,"жду диалога или изменения журнала",dialogQuest);
             if(dialogQuest!=0 && s.Status(dialogQuest)==Stage.Absent)
-                return new(Op.Stop,"приём не подтверждён журналом",dialogQuest);
+                return LeaveDialog(s,"приём не подтверждён журналом");
             travel.Complete();
             provider=null;
             dialogQuest=0;
@@ -524,20 +1146,33 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         }
         attempts.Remove(contact.Key+":"+Op.Interact);
         if(s.Sources!.All(p=>p.Id!=contact.Live!.Id || !p.Reach || District!=null && !contact.At.Matches(p)))
-            return new(Op.Stop,"источник диалога исчез");
-        int id=ui.Pane==Pane.Gossip ? (ui.TurnIns??[]).Where(s.CanTurnIn)
-            .OrderByDescending(q=>q==Agenda.Primary).FirstOrDefault():ui.Quest;
-        if(ui.Pane==Pane.Gossip && id==0)
-            id=District?.Offer(s,contact.Quest)??(ui.Offers??[]).FirstOrDefault(s.CanAccept);
+            return LeaveDialog(s,"источник диалога исчез");
+        if(contact.Live is {Object:true} obj && ui.Pane==Pane.Offer && contact.Quest>0)
+        {
+            if(ui.Quest!=contact.Quest) return Hold(s,"другое задание в окне объекта");
+            if(s.Status(ui.Quest) is Stage.Active or Stage.Ready)
+                return Once(s,new(Op.Close,"задание объекта уже в журнале",ui.Quest,obj.Id),contact.Key);
+        }
+        int id=ui.Quest;
+        if(FieldQuests && ui.Pane==Pane.Offer && id>0 && s.Status(id) is Stage.Ready or Stage.Active)
+            return Once(s,new(Op.Close,"задание уже в журнале, проверю остальные предложения",id,contact.Live!.Id),NpcKey(id,false));
+        if(ui.Pane==Pane.Gossip)
+        {
+            var offers=(ui.Offers??[]).Where(q=>CanTake(s,q)).ToArray();
+            discovery.ObserveMenu(s,contact,offers);
+            int accept=District?.Offer(s,contact.Quest)??offers.FirstOrDefault();
+            int deliver=(ui.TurnIns??[]).Where(q=>!discovery.Unconfirmed(q) && s.CanTurnIn(q)).OrderByDescending(q=>q==Agenda.Primary).FirstOrDefault();
+            id=FieldQuests && accept>0 && !contact.Return?accept:deliver>0?deliver:accept;
+        }
         if(District!=null && id>0 && !s.CanTurnIn(id) &&
             (!District.CanTake(s,id) || ui.Pane==Pane.Offer && dialogQuest!=0 && id!=dialogQuest)) id=0;
-        if(id>0 && (s.CanAccept(id) || s.CanTurnIn(id)))
+        if(id>0 && !Agenda.Removed(id) && (CanTake(s,id) || s.CanTurnIn(id)))
         {
             dialogQuest=id;
             return HandleWindow(s);
         }
         if(s.Time<dialogUntil) return Hold(s,"сверяю предложения с журналом");
-        if(ui.Pane==Pane.Other || ui.Pane==Pane.Loot) return new(Op.Stop,"постороннее окно при поиске заданий");
+        if(ui.Pane==Pane.Other || ui.Pane==Pane.Loot) return LeaveDialog(s,"постороннее окно при поиске заданий");
         if(District!=null) dialogQuest=0;
         discovery.CheckLater(contact.Key,s.Time+90);
         return Once(s,new(Op.Close,"источник проверен, новых заданий нет",ui.Quest),contact.Key);
@@ -574,7 +1209,9 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         }
         return Quests.All(settled.Contains)?new(Op.Done,"сдачи подтверждены историей"):null;
     }
-    private ActionPlan Fight(Snapshot s,Actor? enemy)
+    internal ActionPlan Defend(Snapshot s)=>Decide(s,defenseOnly:true);
+
+    private ActionPlan Fight(Snapshot s,Actor? enemy,bool defenseOnly=false)
     {
         travel.Interrupt();
         dangerAt??=s.Time;
@@ -586,7 +1223,11 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         if(enemy!=null && druid.CoverHeal(s,enemy) is { } cover) return cover;
         var heal=druid.Recover(s,true);
         if(heal!=null) return heal;
-        if(enemy==null) return s.Time-unseenSince>6 && !s.Guarding ? new(Op.Stop,"бой без наблюдаемого противника") : Hold(s,"ищу нападающего");
+        if(enemy==null) return !FieldQuests && !defenseOnly && s.Time-unseenSince>6 && !s.Guarding ? new(Op.Stop,"бой без наблюдаемого противника") :
+            Hold(s,s.RecentEnemyHit?"нападающий не виден · проверяю лечение и свободный след":
+                "источник не подтверждён · повторная проверка на следующем снимке");
+        if(s.Ui.Pane==Pane.Other || s.Bag?.BindPrompt==true)
+            return Hold(s,"неизвестное окно · проверяю возможность самозащиты");
         pulls.Remove(enemy.Id);
         return druid.Fight(s,enemy,true);
     }
@@ -595,76 +1236,557 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         travel.Interrupt();
         return new(s.Moving?Op.Halt:Op.Wait,reason,quest);
     }
-    private ActionPlan Engage(Snapshot s,Actor near,int[] unfinished)
+    private (ulong target,Point at,double until)? reposition;
+    private readonly Dictionary<ulong,double> approachRetry=[];
+
+    private (Goal leg,ActionPlan walk,ulong id,int map,double until)? roadFight;
+    internal ActionPlan? OpenRoad(Snapshot s,Goal leg,ActionPlan planned,float? left,ulong committed=0)
     {
-        if(s.Work!=null && s.SpareMeal)
+        if(s.Parking || s.Guarding || s.Returning || s.Combat || s.Casting || s.Blocked ||
+            s.LinkRecovering || s.MissingBuff || s.Hp<90 || s.Mana<85 || s.Ui.Pane!=Pane.None ||
+            planned.Point is not Point step || planned.JumpExit!=null || planned.WaterLevel!=null ||
+            s.Units.Any(u=>!u.Dead && u.Attacker)) return null;
+        float direct=s.Pos.Flat(leg.Target);
+        double extra=(left??direct)-direct;
+        if(committed==0 && extra<18 && step.Flat(leg.Target)<direct-.5f && !Passage.Unsafe(s,step)) return null;
+        foreach(var mob in s.Units.Where(u=>u.Hostile && !u.Dead && u.Sight && u.Free)
+            .OrderBy(u=>u.Pos.Flat(s.Pos)))
+        {
+            if(committed!=0 && committed!=mob.Id || !Passage.BlocksRoad(s,mob,leg.Target) || !travel.Allowed("hunt"+mob.Id,s.Time) ||
+                approachRetry.GetValueOrDefault(mob.Id)>s.Time || !s.CanPosition(mob,leg.Target) ||
+                !strategy.SafeContact(s,mob,travel)) continue;
+            var cost=BattleForecast.Estimate(s,mob,Memory);
+            if(BattleForecast.Refuse(s,mob,cost)!=null ||
+                committed==0 && extra<Math.Min(64,cost.Seconds*5) && step.Flat(leg.Target)<direct && !Passage.Unsafe(s,step)) continue;
+            // The route can disappear during a halt or a casting approach. Only
+            // the observed blocker owns this brief window, checked on each frame.
+            if(committed==0) roadFight=(leg,planned,mob.Id,s.Map,s.Time+6);
+            if(s.Moving && reposition?.target!=mob.Id)
+                return Hold(s,"путь перекрыт · остановка перед боем",leg.Quest);
+            ActionPlan order=mob.Pos.Distance(s.Pos)>s.OpeningRange
+                ? Reposition(s,mob,0,leg.Target)
+                : Engage(s,mob,[],road:leg.Target);
+            if(order.Op==Op.Cast) roadFight=null;
+            if(order.Op==Op.Wait && order.Id!=0 || order.Op==Op.Walk && !FieldSafety.Allowed(s,order))
+            {roadFight=null;return null;}
+            return order with {Reason="расчищаю путь · "+order.Reason};
+        }
+        return null;
+    }
+
+    private ActionPlan Reposition(Snapshot s,Actor enemy,int quest,Point? road=null)
+    {
+        if(approachRetry.GetValueOrDefault(enemy.Id)>s.Time)
+            return new(Op.Wait,"проверяю дистанцию после смены позиции",quest,enemy.Id);
+        if(druid.Loading) return Hold(s,"проверяю поверхность для смены позиции",quest);
+        if(reposition is not { } move || move.target!=enemy.Id)
+        {
+            if(s.Moving) return Hold(s,"оцениваю позицию перед боем",quest);
+            travel.Interrupt();
+            if(druid.OpeningStep(s,enemy,road) is { } step)
+                reposition=(enemy.Id,step,s.Time+4);
+        }
+        if(reposition is { } next && next.target==enemy.Id && s.Time<next.until &&
+            s.Pos.Flat(next.at)>.6f && EscapeRoute.Suitable(s,enemy,next.at,road) &&
+            !(s.Motion is {State:"blocked" or "stalled"} m && m.Requested.Flat(next.at)<.6f))
+            return new(Op.Walk,"смена позиции · безопасная дистанция для заклинания",quest,enemy.Id,next.at)
+                {HuntApproach=s.CarefulHunt,RoadEnd=road};
+        reposition=null;
+        // A missed stride excludes this approach, never a fresh shot from here.
+        if(approachRetry.Count>64)
+            foreach(var id in approachRetry.Where(p=>p.Value<=s.Time).Select(p=>p.Key).ToArray()) approachRetry.Remove(id);
+        approachRetry[enemy.Id]=s.Time+2;
+        return new(s.Moving?Op.Halt:Op.Wait,"проверяю дистанцию после смены позиции",quest,enemy.Id);
+    }
+
+    // While the first projectile is travelling, only its confirmed recipient
+    // may receive one follow-up. Never turn a delayed receipt into another pull.
+    private ActionPlan? FollowWrath(Snapshot s)
+    {
+        if(!FieldQuests || !sawWrath || openingWrath is not { } shot || shot.Id!=pull ||
+            s.Target!=pull || s.Moving || s.Guarding || s.Returning || s.Parking || s.Time>=pullExpires ||
+            s.Vitals is not {Gcd:false,CastingId:0} v || v.Mana>=beforeMana ||
+            s.Signals?.Any(e=>e.Kind=="interrupted")==true ||
+            !FieldSafety.Opening(s,shot)) return null;
+        var mob=s.Units.First(u=>u.Id==pull);
+        var strike=druid.Fight(s,mob,false,shot.GuardedSource!=0);
+        if(strike.Op!=Op.Cast || strike.Spell!=shot.Spell) return null;
+        bool resource=FieldSafety.ResourceGuard(s,shot.GuardedSource);
+        var cost=BattleForecast.Estimate(s,mob,Memory,resource) with {Exit=shot.Forecast!.Exit};
+        var second=shot with {Forecast=cost,Reason="второй гнев · первый уже летит"};
+        return BattleForecast.Refuse(s,mob,cost,resource)==null && FieldSafety.Allowed(s,second) ? second : null;
+    }
+
+    private ActionPlan SkipOpening(Snapshot s,Actor enemy,int quest,string reason,Forecast? forecast=null)
+    {
+        travel.Defer("hunt"+enemy.Id,s.Time+45);
+        pulls.Remove(enemy.Id);
+        pull=0;
+        nextContact=0;
+        return new(s.Moving?Op.Halt:Op.Wait,reason,quest,enemy.Id,Forecast:forecast);
+    }
+
+    private GuardPosition? guardPosition;
+    private (Opportunity offer,int map,double until)? guardedVisit;
+    private (ulong id,int map,double until)? guardedCache;
+    private ActionPlan? ContinueSite(Snapshot s)
+    {
+        if(s.Parking || s.LinkRecovering || s.Slots<2 || s.Ui.Pane!=Pane.None ||
+            s.Travel is {Active:true} or {Swimming:true} || s.Casting) return null;
+        if(guardedVisit is not { } visit) return null;
+        var task=visit.offer;
+        var source=s.Sources?.FirstOrDefault(x=>x.Id==task.Live?.Id && x.Entry==task.Live.Entry);
+        if(visit.map!=s.Map || visit.until<=s.Time || source==null || source.Reach ||
+            task.Return && (Agenda.Primary!=task.Quest || !source.TurnIn || !s.CanTurnIn(task.Quest)) ||
+            !task.Return && (!source.Available || !s.CanAccept(task.Quest)) ||
+            Atlas?.Tasks.Selected is {Quest:>0} manual && manual.Quest!=task.Quest)
+        {
+            guardedVisit=null;
+            return null;
+        }
+        var refreshed=task with {Live=source};
+        if(GuardedApproach(s,refreshed) is { } guard) return guard;
+        guardedVisit=null;
+        return discovery.Navigate(s,refreshed,travel);
+    }
+    private Actor? OuterGuard(Snapshot s,int quest,ulong site)
+    {
+        var ready=s.Mana<90 && !Passage.Unsafe(s,s.Pos) && s.Vitals is {Max:>0} v
+            ?s with {Mana=100,Vitals=v with {Mana=v.Max}}:s;
+        return s.Units.Where(u=>FieldSafety.Guarded(s,quest,site,u) && travel.Allowed("hunt"+u.Id,s.Time) &&
+                ready.CanEngage(u,true) && ready.Neighbors(u)==0 && GuardPosition.Vantage(ready,u)!=null &&
+                BattleForecast.Refuse(ready,u,BattleForecast.Estimate(ready,u,Memory))==null)
+            .OrderByDescending(u=>guardPosition?.Current(site,u)==true || travel.Focus is {Job:Job.Hunt} g && g.Id==u.Id)
+            .ThenBy(u=>s.Pos.Distance(u.Pos)).ThenBy(u=>u.Id).FirstOrDefault();
+    }
+    private ActionPlan? GuardedApproach(Snapshot s,Opportunity opportunity)
+    {
+        if(!FieldQuests || opportunity.Live is not {Reach:false} source ||
+            !(source.Available || source.TurnIn) || s.Work==null) return null;
+        if(!s.Units.Any(u=>Passage.Covers(u,source.Pos))) return null;
+        if(s.LinkRecovering) return Hold(s,"восстанавливаю связь · сохраняю подход к сдаче",opportunity.Quest);
+        var enemy=s.CarefulHunt?OuterGuard(s,opportunity.Quest,source.Id):
+            s.Units.FirstOrDefault(u=>Passage.Covers(u,source.Pos) && s.Neighbors(u)==0 && !s.TooStrong(u,true));
+        string key=opportunity.Key;
+        int quest=opportunity.Quest;
+        ActionPlan Defer(string why)
+        {
+            guardPosition=null;
+            if(enemy!=null && s.CarefulHunt)
+            {
+                travel.Defer("hunt"+enemy.Id,s.Time+20);
+                return Hold(s,why+" · проверяю другой подход к цели",quest);
+            }
+            discovery.DeferApproach(opportunity,s.Time+45);
+            guardedVisit=null;
+            travel.Defer(key,s.Time+45);
+            if(opportunity.Return) Agenda.DelayGuarded(s,quest);
+            return new(Op.Halt,"откладываю подход · "+why,quest);
+        }
+        if(enemy==null) return Defer("нет доступного охранника с края");
+        if(s.CarefulHunt && guardedVisit?.offer.Live?.Id!=source.Id)
+            guardedVisit=(opportunity,s.Map,s.Time+75);
+        return ApproachGuard(s,quest,source.Id,enemy,"hunt"+enemy.Id,Defer);
+    }
+
+    private ActionPlan ApproachGuard(Snapshot s,int quest,ulong source,Actor enemy,string key,
+        Func<string,ActionPlan> defer)
+    {
+        if(s.LinkRecovering) return Hold(s,"восстанавливаю связь · повторю проверку охранника",quest);
+        if(!FieldSafety.Guarded(s,quest,source,enemy) ||
+            !travel.Allowed("hunt"+enemy.Id,s.Time)) return defer("бой с охранником сейчас недоступен");
+        bool resource=FieldSafety.ResourceGuard(s,source);
+        if(!s.CanEngage(enemy,true,resource))
+            return NeedPullMana(s,[quest],enemy,resource) ?? defer("бой с охранником сейчас недоступен");
+        if(!s.GuardInRange(enemy) || !enemy.Sight)
+        {
+            if(s.Pos.Distance(enemy.Pos)<=Math.Max(s.OpeningRange+3,Passage.Buffer(enemy)+2))
+            {
+                if(druid.Loading) return Hold(s,"проверяю поверхность у охранника",quest);
+                travel.Interrupt();
+                if(guardPosition?.Current(source,enemy)!=true)
+                    guardPosition=new(s,source,enemy);
+                return guardPosition.Next(s,enemy,quest,Ground(s)) ??
+                    defer("нет позиции с видимостью и запасом до агрессии");
+            }
+            // Approach the guard only to casting distance, never walk through it to the source.
+            Point aim=enemy.Pos;
+            if(resource || s.CarefulHunt)
+            {
+                if(GuardPosition.Vantage(s,enemy) is not Point vantage)
+                    return defer("закрылся подход к позиции для выстрела");
+                aim=vantage;
+                if(Ground(s) is { } terrain)
+                {
+                    try {aim=terrain.Ground(aim);}
+                    catch(InvalidDataException){return defer("не подтверждена поверхность для выстрела");}
+                }
+            }
+            var approach=travel.Go(s,[new(Job.Hunt,quest,aim,enemy.Id,key,resource?1.5f:3.5f)]);
+            if(approach.Op==Op.Stop || !travel.Allowed(key,s.Time)) return defer("нет безопасного подхода к охраннику");
+            if(approach.Op!=Op.Walk) return approach;
+            var stride=approach with {Reason="к позиции для боя с охранником",GuardedSource=source,HuntApproach=false};
+            return FieldSafety.Allowed(s,stride)?stride:defer("нет безопасного шага к охраннику");
+        }
+        guardPosition=null;
+        var command=Engage(s,enemy,[quest],source);
+        if(!travel.Allowed("hunt"+enemy.Id,s.Time)) return defer(command.Reason);
+        return command;
+    }
+
+    private ActionPlan Engage(Snapshot s,Actor near,int[] unfinished,ulong guardedSource=0,bool experiencePull=false,Point? road=null)
+    {
+        if(guardedSource==0 && road==null && s.Work!=null && readiness.WantsMeal(s))
             return readiness.Break(s,travel,true)??Hold(s,"жду безопасной возможности поесть");
         travel.Interrupt();
-        if(s.Moving) return new(Op.Halt,"остановка перед применением");
+        if(s.Moving) return new(Op.Halt,"остановка перед применением",IntentPlanner.For(near,s,unfinished),near.Id);
         if(s.Work!=null && s.MissingBuff) return Hold(s,"перед боем проверяю защитные эффекты");
         if(s.Work!=null && druid.Loading) return Hold(s,"проверяю поверхность для отхода");
-        pulls.TryAdd(near.Id,s.Time);
-        if(s.Time-pulls[near.Id]>5)
+        if(pulls.TryGetValue(near.Id,out var since) && s.Time-since>5)
         {
             travel.Defer("hunt"+near.Id,s.Time+20);
             pulls.Remove(near.Id);
             return new(Op.Wait,"нет контакта, меняю цель");
         }
-        var cmd=druid.Fight(s,near,false);
-        if(s.Work!=null) cmd=cmd with {Quest=IntentPlanner.For(near,s,unfinished)};
+        var cmd=druid.Fight(s,near,false,guardedSource!=0);
+        if(road!=null) cmd=cmd with {Quest=0,RoadEnd=road};
+        else if(experiencePull)
+            cmd=cmd with {Quest=0,ExperiencePull=true,Reason="охота за опытом · "+cmd.Reason};
+        else if(guardedSource!=0)
+            cmd=cmd with {Quest=unfinished.Single(),GuardedSource=guardedSource};
+        else if(s.Work!=null) cmd=cmd with {Quest=IntentPlanner.For(near,s,unfinished)};
         if(cmd.Op==Op.Cast)
         {
             if(s.Work!=null)
             {
-                var forecast=BattleForecast.Estimate(s,near,Memory);
-                var problem=BattleForecast.Refuse(s,near,forecast);
+                bool resource=FieldSafety.ResourceGuard(s,guardedSource);
+                var forecast=BattleForecast.Estimate(s,near,Memory,resource);
+                var problem=BattleForecast.Refuse(s,near,forecast,resource);
                 if(problem==null)
                 {
-                    forecast=forecast with {Exit=druid.Prepare(s,near,strategy)};
+                    forecast=forecast with {Exit=druid.Prepare(s,near,strategy,resource)};
                     if(forecast.Exit==null) problem="нет проверенного пути отхода";
                     else if(!forecast.Fits(s,near)) problem="нужно подготовиться к бою";
                 }
-                if(problem!=null)
-                {
-                    travel.Defer("hunt"+near.Id,s.Time+45);
-                    pulls.Remove(near.Id);
-                    pull=0;
-                    return new(Op.Wait,problem,cmd.Quest,near.Id,Forecast:forecast);
-                }
+                if(problem!=null) return SkipOpening(s,near,cmd.Quest,problem,forecast);
                 cmd=cmd with {Forecast=forecast};
+                // Reuse the executor's complete gate before committing a voluntary pull.
+                if(FieldQuests && !FieldSafety.Allowed(s,cmd))
+                    return SkipOpening(s,near,cmd.Quest,"условия начала боя изменились · меняю цель",forecast);
             }
             TrialIntent?.Bind(s,cmd.Quest,near.Entry,false);
-            if(pull==0){pull=near.Id;pullExpires=s.Time+6;}
+            if(pull==0)
+            {
+                pull=near.Id;pullQuest=cmd.Quest;pullExpires=s.Time+6;
+                openingWrath=null;
+                sawWrath=false;
+            }
             nextContact=s.Time+.15;
         }
         return cmd;
     }
 
+    private (ulong target,double deadline)? manaWait;
+    private ActionPlan? NeedPullMana(Snapshot s,int[] unfinished,Actor? guard=null,bool resource=false)
+    {
+        if(s.Combat || s.Dead || s.Blocked || s.Vitals is not {Max:>0} life || life.Mana>=life.Max || s.Mana>=90 ||
+            s.Slots<2 || s.Hp<85 || s.MissingBuff) return null;
+        // A stationary pause at casting distance is safe only outside the
+        // current and predicted threat buffers. Drinking still requires Calm.
+        if(!s.Calm && (guard==null || Passage.Unsafe(s,s.Pos))) return null;
+        // Project only eligibility; estimate costs from the observed actor
+        // and real vitals. Never engage using projected resources.
+        var restored=s with {Mana=100,Vitals=life with {Mana=life.Max}};
+        if(guard!=null && !restored.CanEngage(guard,true,resource)) return null;
+        var candidate=guard??strategy.Targets(restored,unfinished,travel)
+            .FirstOrDefault(u=>u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange);
+        if(candidate==null) return null;
+        var forecast=BattleForecast.Estimate(s,candidate,Memory,resource);
+        int required=forecast.Mana+forecast.Reserve;
+        if(required>life.Max || BattleForecast.ExcessiveLoss(s.Hp,forecast)) return null;
+        if(manaWait?.target!=candidate.Id) manaWait=(candidate.Id,s.Time+15);
+        if(s.Time>=manaWait.Value.deadline) return null;
+        if((s.Calm || resource && Readiness.CanRefill(s)) && (required>life.Mana || resource && s.Mana<75) &&
+            s.Mana<80 && s.Bag is {Drink:>0,Drinking:false} bag && s.Time>=nextDrink &&
+            !life.Gcd)
+            return s.Moving?Hold(s,"остановка для питья перед боем"):
+                new(Op.Drink,"запас на бой и лечение перед выбранной целью",Item:bag.Drink);
+        return Hold(s,"восстанавливаю ману перед боем с видимой целью",
+            guard!=null?unfinished.Single():IntentPlanner.For(candidate,s,unfinished));
+    }
+
+    // The adapter may need several pulses to select and face the target.
+    // The next decision must still find it in the freshly screened pool.
+    private Actor? PreparedShot(Snapshot s,Actor[] pool,Actor baseline,int[] work)
+    {
+        if(s.Last is not {Effect:"target" or "face",Command:{Op:Op.Cast,Forecast:not null} a} r ||
+            s.Time-r.At>FieldLink.ReadBudget || !pulls.ContainsKey(a.Id) || !work.Contains(a.Quest)) return null;
+        var prepared=pool.FirstOrDefault(u=>u.Id==a.Id);
+        return prepared!=null && !prepared.Elite && s.Wants(a.Quest,prepared.Entry) &&
+            prepared.Level<=baseline.Level && s.Neighbors(prepared)<=s.Neighbors(baseline) &&
+            work.Count(q=>s.Wants(q,prepared.Entry))>=work.Count(q=>s.Wants(q,baseline.Entry))
+            ?prepared:null;
+    }
+
+    private double extraHuntAt;
+    private readonly FieldPriorities priorities=new();
+    private ActionPlan? PatrolStep(Snapshot s)
+    {
+        if(s.LinkRecovering || s.Time<extraHuntAt || Agenda.Primary<=0 || s.Casting ||
+            s.Resources?.Any(r=>s.Wants(Agenda.Primary,r.Entry,true))==true) return null;
+        bool Blocks(Actor u)
+        {
+            if(!u.Hostile || !u.Sight || u.Pos.Distance(s.Pos)>s.OpeningRange+5) return false;
+            if(s.Target==u.Id && pulls.TryGetValue(u.Id,out double prepared) && s.Time-prepared<4) return true;
+            if(travel.Focus is not {Job:Job.Search or Job.Gather} goal || goal.Quest!=Agenda.Primary) return false;
+            var ahead=s.Pos.Toward(goal.Target,Math.Min(34,s.Pos.Distance(goal.Target)));
+            return Passage.Clearance(u.Pos,s.Pos,ahead)<Passage.Buffer(u) && u.Pos.Flat(ahead)<u.Pos.Flat(s.Pos);
+        }
+        // Only a short checked step, never a detour to another hunting ground.
+        if(hunting.Best(s,[],travel,strategy,approachRetry,Blocks) is not {quest:0} pick) return null;
+        var step=Reposition(s,pick.mob,0);
+        if(step.Op==Op.Wait && step.Id!=0 || step.Op==Op.Walk && !FieldSafety.Allowed(s,step)) return null;
+        Agenda.Priority="патруль перекрыл путь · подхожу на дальность заклинания";
+        return step with {Reason=Agenda.Priority};
+    }
+
+    private ActionPlan? LocalPriority(Snapshot s,int[] work)
+    {
+        priorities.Observe(s);
+        var choice=priorities.Choose(s,Agenda,travel,work,strategy,hunting,s.Time>=extraHuntAt);
+        if(s.LinkRecovering && choice.Kind is FieldPriorities.Kind.Guard or FieldPriorities.Kind.Detour)
+            return Hold(s,"восстанавливаю связь · сохраняю задачу у охраны",choice.Quest);
+        ActionPlan NextGuard(string reason)
+        {
+            guardPosition=null;
+            travel.Defer("hunt"+choice.Mob!.Id,s.Time+20);
+            return Hold(s,reason+" · проверяю других охранников",choice.Quest);
+        }
+        ActionPlan OtherGrounds(string reason)
+        {
+            guardPosition=null;
+            grounds.AvoidGuards(s,choice.Quest);
+            string message=reason+" · охота в другом месте, вернусь за предметом";
+            Agenda.DelayGather(s,message);
+            priorities.Restart();
+            travel.Complete();
+            return Hold(s,message,choice.Quest);
+        }
+        switch(choice.Kind)
+        {
+            case FieldPriorities.Kind.Continue:
+                return PatrolStep(s);
+            case FieldPriorities.Kind.Guard:
+                return ApproachGuard(s,choice.Quest,choice.Site,choice.Mob!,"hunt"+choice.Mob!.Id,NextGuard);
+            case FieldPriorities.Kind.Detour:
+                return OtherGrounds("нет безопасного одиночного боя у предмета");
+            case FieldPriorities.Kind.Reward:
+                if(!Agenda.PreferReward(s,choice.Quest)) return null;
+                travel.Complete();
+                return Hold(s,"готовая награда перед дальним поиском",choice.Quest);
+            case FieldPriorities.Kind.Finish:
+                var enemy=choice.Mob!;
+                return travel.Go(s,[new(Job.Hunt,choice.Quest,enemy.Pos,enemy.Id,"hunt"+enemy.Id,3.5f)]);
+            case FieldPriorities.Kind.Experience:
+                return Engage(s,choice.Mob!,[],experiencePull:true);
+            case FieldPriorities.Kind.Replan:
+                const string why="повтор маршрута без прогресса · проверяю другие цели";
+                Agenda.Defer(s,why,120,routeOnly:true);
+                priorities.Restart();
+                travel.Complete();
+                return Hold(s,why,choice.Quest);
+            default: return null;
+        }
+    }
+
+    // A failed search suspends the route, not a newly observed safe shot.
+    // No second search: allow only one checked stride to a casting position.
+    private ActionPlan? PassingTarget(Snapshot s,int[] unfinished,bool allowApproach,bool earn)
+    {
+        if(pull==0 && (s.Slots<2 || s.Casting || s.MissingBuff || readiness.WantsMeal(s) ||
+            travel.Focus?.Job==Job.Loot || s.Sources?.Any(x=>(x.Available || x.TurnIn) &&
+                (x.Reach || x.Object && x.Pos.Distance(s.Pos)<=s.OpeningRange+8))==true)) return null;
+        var work=unfinished.Concat(s.Work!.Where(w=>w.Current<w.Need && w.Creatures.Length>0 &&
+            Agenda.Cooling(w.Quest,s.Time) && Agenda.CanFightHere(w.Quest,s.Time) &&
+            s.Status(w.Quest)==Stage.Active && !s.CanTurnIn(w.Quest) &&
+            District?.BlockedWork(s,w.Quest)==null && fieldRules?.RejectWork(s,w.Quest)==null)
+            .Select(w=>w.Quest)).Distinct().ToArray();
+        if(pull!=0)
+        {
+            var contact=s.Units.FirstOrDefault(u=>u.Id==pull);
+            if(contact!=null && pullQuest==0 && s.Time<pullExpires && !s.Objective(contact) && strategy.SafeContact(s,contact,travel) &&
+                s.ExperienceTarget(contact) && s.CanEngage(contact) && hunting.Available(s,contact))
+                return Engage(s,contact,[],experiencePull:true);
+            int quest=contact==null?0:IntentPlanner.For(contact,s,work);
+            return Hunt(s,quest>0?[quest]:[]);
+        }
+        if(earn && hunting.Best(s,work,travel,strategy) is { } prey)
+            return prey.quest==0 ? Engage(s,prey.mob,[],experiencePull:true) : Engage(s,prey.mob,[prey.quest]);
+        if(earn && s.CarefulHunt && allowApproach &&
+            hunting.Best(s,work,travel,strategy,approachRetry) is { } inspect)
+            return Reposition(s,inspect.mob,inspect.quest);
+        if(work.Length==0 || s.Resources?.Any(r=>r.Reach && s.Wants(Agenda.Primary,r.Entry,true))==true) return null;
+        var targets=strategy.Targets(s,work,travel,contact:true).Where(u=>u.Sight &&
+            (!s.CarefulHunt || unfinished.Any(id=>s.Wants(id,u.Entry)) ||
+                (earn || u.Pos.Distance(s.Pos)<=s.OpeningRange && s.CanEngage(u)) &&
+                u.Level>Snapshot.GrayLevel(s.Level) && hunting.Available(s,u))).ToArray();
+        // A nearby primary target can justify staying on task before a shot
+        // is possible. Its own approach and final cast still require full checks.
+        if(Agenda.Primary>0 && work.Contains(Agenda.Primary) &&
+            targets.Any(u=>u.Level>s.Level+1 && !s.Wants(Agenda.Primary,u.Entry)) &&
+            s.Units.Any(u=>u.Free && !u.Dead && !u.Elite && u.Level>0 && u.Level<=s.Level+1 &&
+                u.Pos.Flat(s.Pos)<=s.OpeningRange*2 && s.Wants(Agenda.Primary,u.Entry) &&
+                travel.Allowed("hunt"+u.Id,s.Time) && s.Neighbors(u)==0 &&
+                BattleForecast.Refuse(s,u,BattleForecast.Estimate(s,u,Memory))==null))
+            targets=targets.Where(u=>u.Level<=s.Level+1 || s.Wants(Agenda.Primary,u.Entry)).ToArray();
+        var shots=targets.Where(u=>u.Pos.Distance(s.Pos)<=s.OpeningRange && s.CanEngage(u) && s.CanPullGroup(u) &&
+            BattleForecast.Refuse(s,u,BattleForecast.Estimate(s,u,Memory))==null).ToArray();
+        if(shots.Length>0)
+        {
+            var last=shots.Where(u=>work.Any(q=>s.Wants(q,u.Entry) && QuestRanking.NearbyFinish(s,q))).ToArray();
+            if(last.Length>0) shots=last;
+            var enemy=shots.OrderBy(s.Neighbors).ThenByDescending(u=>Agenda.Primary>0 && s.Wants(Agenda.Primary,u.Entry))
+                .ThenByDescending(u=>work.Count(q=>s.Wants(q,u.Entry)))
+                .ThenByDescending(u=>Atlas?.Tasks.Journey.Bonus("Work",IntentPlanner.For(u,s,work),u.Pos)??0).First();
+            var chosen=PreparedShot(s,shots,enemy,work)??Neural?.Target(s,enemy,shots,work,Agenda.Primary,Ground(s),Memory)??enemy;
+            reposition=null;
+            return Engage(s,chosen,work);
+        }
+        if(!allowApproach) return null;
+        // A blocked firing position need not rule out the target. Test one
+        // checked stride, then re-evaluate the real shot on a fresh frame.
+        targets=targets.Where(u=>approachRetry.GetValueOrDefault(u.Id)<=s.Time &&
+            (s.Neighbors(u)>0 || !s.CanEngage(u) || u.Pos.Distance(s.Pos)>s.OpeningRange)).ToArray();
+        if(targets.Length==0)
+            return s.CarefulHunt && !earn && !Agenda.Deliver && !Agenda.Checking &&
+                !s.Parking && !s.Returning && !s.Guarding && unfinished.Length>0 ? LocalPriority(s,unfinished) : null;
+        // Being eligible to fight says nothing about actual range. Hand a
+        // reserved hunt to the short casting approach as soon as it is visible.
+        if(travel.Focus?.Job==Job.Hunt && targets.Any(u=>u.Id==travel.Focus.Id && s.CanEngage(u) &&
+            s.Neighbors(u)==0 && u.Pos.Distance(s.Pos)>s.OpeningRange+6)) return null;
+        ActionPlan? declined=null;
+        // A failed approach belongs to one actor. Prefer an existing stride,
+        // then check the other short approaches before resuming the journey.
+        foreach(var next in targets.OrderByDescending(u=>u.Id==reposition?.target).ThenBy(s.Neighbors)
+            .ThenByDescending(u=>u.Hostile).ThenBy(u=>u.Pos.Distance(s.Pos)).Take(3))
+        {
+            var move=Reposition(s,next,IntentPlanner.For(next,s,work));
+            if(move.Op!=Op.Wait || move.Id==0) return move;
+            declined=move;
+        }
+        return declined;
+    }
+
+    private ActionPlan? AlongRoute(Snapshot s,int[] work)
+    {
+        if(work.Length==0 || s.Slots<2 || Agenda.Primary==0 || s.Casting ||
+            travel.Focus?.Job==Job.Loot || !Agenda.Deliver && work.Length==1) return null;
+        int primary=Agenda.Primary;
+        var secondary=work.Where(q=>q!=primary).OrderByDescending(q=>
+            Atlas?.Tasks.Journey.Along.FirstOrDefault(t=>t.Stop.Quest==q)?.Weight??0).ToArray();
+        if(secondary.Length==0) return null;
+        if(s.Resources?.Any(r=>s.Wants(primary,r.Entry,true) && QuestRanking.CanGather(s,r,travel,District))==true)
+            return null;
+        if(travel.Focus?.Job!=Job.Hunt && s.Resources is {Length:>0} && objects.Choose(s,secondary,travel,District,null,local:true) is { } resource)
+            return Gather(s,resource);
+        return null;
+    }
+
+    private ActionPlan Gather(Snapshot s,ActionPlan planned)
+    {
+        if(planned.Op!=Op.Gather) return planned;
+        var action=Once(s,planned,"resource"+planned.Id);
+        objects.Begin(s,action);
+        return action;
+    }
+
     private ActionPlan Hunt(Snapshot s,int[] unfinished)
     {
         var targets=strategy.Targets(s,unfinished,travel);
+        if(FieldQuests && pull==0 && approachRetry.Count>0)
+            targets=targets.Where(u=>approachRetry.GetValueOrDefault(u.Id)<=s.Time ||
+                u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange && s.CanPullGroup(u)).ToArray();
+        if(FieldQuests && targets.Length==0 && pull==0 && NeedPullMana(s,unfinished) is { } rest)
+            return rest;
         if(pull==0 && travel.Focus?.Job!=Job.Hunt &&
             objects.Choose(s,unfinished,travel,District,TrialIntent) is { } planned)
-        {
-            if(planned.Op!=Op.Gather) return planned;
-            var action=Once(s,planned,"resource"+planned.Id);
-            objects.Begin(s,action);
-            return action;
-        }
+            return Gather(s,planned);
         if(pull!=0 && s.Time>=pullExpires)
         {
             travel.Defer("hunt"+pull,s.Time+20);
             pull=0;
             return Hold(s,"контакт не подтверждён, прекращаю попытку");
         }
-        var locked=targets.FirstOrDefault(t=>travel.ActiveKey=="hunt"+t.Id);
+        // A reserved approach is the incumbent before contact. Once a spell
+        // has been sent, only its actual recipient owns the pending pull.
+        var locked=pull==0?targets.FirstOrDefault(t=>travel.ActiveKey=="hunt"+t.Id):null;
         var preferred=targets.FirstOrDefault();
         var near=targets.FirstOrDefault(u=>(s.Work==null || pull!=0 || preferred==null || u.Level<=s.Level || u.Level<=preferred.Level) &&(pull==0 || pull==u.Id) && (locked==null || u.Id==locked.Id) &&
             u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange);
         if(pull!=0 && near==null) return Hold(s,"жду уже выбранную цель после потери видимости");
+        if(FieldQuests && near==null && pull==0)
+        {
+            // A distant reservation cannot outrank an isolated shot from here.
+            near=targets.FirstOrDefault(u=>u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange &&
+                s.Neighbors(u)==0 && BattleForecast.Refuse(s,u,BattleForecast.Estimate(s,u,Memory))==null);
+            if(near==null && !s.LinkRecovering && s.CarefulHunt && s.Slots>=2 && !s.MissingBuff &&
+                !readiness.WantsMeal(s) && unfinished.Contains(Agenda.Primary))
+            {
+                // Walking to a cheaper, unseen spawn can take us out of range
+                // of a visible objective. Give a short, checked stride priority.
+                var close=targets.Where(u=>u.Sight && s.Wants(Agenda.Primary,u.Entry) &&
+                    u.Pos.Distance(s.Pos)>s.OpeningRange && u.Pos.Distance(s.Pos)<=s.OpeningRange+6 &&
+                    approachRetry.GetValueOrDefault(u.Id)<=s.Time && s.Neighbors(u)==0 && s.CanPosition(u))
+                    .OrderByDescending(u=>reposition?.target==u.Id).ThenBy(u=>s.Pos.Distance(u.Pos))
+                    .FirstOrDefault(u=>BattleForecast.Refuse(s,u,BattleForecast.Estimate(s,u,Memory))==null);
+                if(close!=null)
+                {
+                    var stride=Reposition(s,close,Agenda.Primary);
+                    if(stride.Op!=Op.Wait || stride.Id==0) return stride;
+                }
+            }
+        }
+        if(FieldQuests && near!=null && !s.CanPullGroup(near))
+        {
+            // Never open a second fight while awaiting the result of the first cast.
+            if(pull!=0) return Hold(s,"угроза рядом · жду подтверждения начала боя");
+            var alternative=targets.FirstOrDefault(u=>u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange &&
+                (u.Level<=s.Level || u.Level<=near.Level) && s.Neighbors(u)==0);
+            if(alternative==null) return Reposition(s,near,IntentPlanner.For(near,s,unfinished));
+            travel.Complete();
+            near=alternative;
+        }
+        reposition=null;
+        bool choosing=near!=null && pull==0 && !s.Moving && !s.MissingBuff && !s.SpareMeal && targets.Length>1;
+        if(choosing && near!=null && Neural!=null)
+            near=Neural.Target(s,near,targets,unfinished,Agenda.Primary,Ground(s),Memory);
+        if(choosing && near!=null && locked==null && Advisor?.Available(s,"hunt")==true &&
+            (druid.Loading || Advisor.Pending("hunt")))
+        {
+            var preferredTarget=near;
+            int coverage=unfinished.Count(q=>s.Wants(q,preferredTarget.Entry));
+            bool Safe(Actor u)=>u.Level<=preferredTarget.Level && u.Sight &&
+                u.Pos.Distance(s.Pos)<=s.OpeningRange && s.Neighbors(u)==0 &&
+                unfinished.Count(q=>s.Wants(q,u.Entry))>=coverage &&
+                BattleForecast.Refuse(s,u,BattleForecast.Estimate(s,u,Memory))==null;
+            if(Safe(near))
+            {
+                var pool=targets.Where(u=>u.Id!=preferredTarget.Id && Safe(u)).Take(3).Prepend(near).ToArray();
+                if(pool.Length>1)
+                {
+                    var pick=Advisor.Pick(s,"hunt",pool.Select(u=>new StrategyOption(u.Id.ToString(),"hunt",
+                        IntentPlanner.For(u,s,unfinished),(int)Math.Round(s.Pos.Distance(u.Pos)),u.Level,
+                        s.Work?.Count(w=>w.Current<w.Need && w.Creatures.Contains(u.Entry))??0,
+                        s.Neighbors(u),u.Health,At:u.Pos,Target:u.Id,Example:new DecisionContext(s,Agenda.Primary,Ground(s))
+                            .Describe(TaskChoice.Hunt,IntentPlanner.For(u,s,unfinished),u))).ToArray(),Agenda.Primary);
+                    if(pick.HasValue) near=pool[pick.Value];
+                    else if(!druid.Loading) Advisor.Discard("hunt");
+                }
+            }
+        }
         if(near!=null) return Engage(s,near,unfinished);
         if(targets.Length>0)
-            return travel.Go(s,targets.Take(4).Select(u=>new Goal(Job.Hunt,IntentPlanner.For(u,s,unfinished),u.Pos,u.Id,"hunt"+u.Id,3.5f,s.Work==null?0:AreaIndex.LevelCost(u.Level,s.Level)+(District?.Cost(s,u.Pos,u.Id)??0))));
+            return travel.Go(s,targets.Take(4).Select(u=>new Goal(Job.Hunt,IntentPlanner.For(u,s,unfinished),u.Pos,u.Id,"hunt"+u.Id,3.5f,s.Work==null?0:AreaIndex.LevelCost(u.Level,s.Level)+(District?.Cost(s,u.Pos,u.Id)??0))),neural:Neural,advisor:Advisor,memory:Memory);
         // This pilot's live movement boundary is separate from the multi-map area index.
         var sites=strategy.Areas(s,unfinished).Where(g=>s.Work==null || Pilot.Inside(s.Map,g.Target,30)).ToArray();
         if(s.Work!=null && travel.Focus is {Job:Job.Search} task && unfinished.Contains(task.Quest) &&
@@ -679,25 +1801,53 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         }
         foreach(var g in sites.Where(g=>QuestObjects.Arrived(s,g)))
             if(travel.Allowed(g.Key,s.Time)) travel.Defer(g.Key,s.Time+48);
-        if(autonomous && s.Work!=null && sites.Length==0) return NoApproach(s);
-        return travel.Go(s,sites);
+        // A remote object may be nearby in Euclidean distance yet isolated
+        // from this mesh. Let the agenda try other work instead of waiting
+        // for the same rejected routes to come off cooldown indefinitely.
+        if(FieldQuests && sites.Length>0 && sites.All(g=>!travel.Allowed(g.Key,s.Time)))
+            return new(Op.Stop,"все найденные подходы временно недоступны",Agenda.Primary);
+        if(TrackQuests && s.Work!=null && sites.Length==0) return NoApproach(s);
+        if(Atlas is {} atlas)
+            sites=sites.Select(g=>g with {Priority=g.Priority+atlas.Cost(g.Target)+atlas.Bias("Work",g.Quest,g.Target)}).ToArray();
+        return travel.Go(s,sites,advisor:Advisor);
     }
     private ActionPlan? Treasure(Snapshot s)
     {
         // Look all around, including behind the player. Never chase a vanished or occupied container.
         var current=travel.Focus?.Job==Job.Cache;
+        if(guardedCache is { } saved && (saved.until<=s.Time || s.Map!=saved.map ||
+            !s.Combat && s.Resources?.Any(x=>x.Id==saved.id && x.Cache)!=true))
+        {
+            travel.Defer("cache"+saved.id,s.Time+90);
+            guardedCache=null;
+        }
         if(pull!=0 || s.Slots<1 || s.Hp<85 || s.Mana<45 || s.Camp?.Kitchen?.Open==true ||
-            travel.Focus?.Job is Job.Hunt or Job.Loot or Job.Gather)
+            travel.Focus?.Job is Job.Loot or Job.Gather || travel.Focus?.Job==Job.Hunt && guardedCache==null)
         {
             if(current) travel.Complete();
             return null;
         }
-        var cache=travel.Prefer((s.Resources??[]).Where(r=>r.Cache && (TrialIntent?.Allows(IntentKind.Cache,r.Id)??true) && travel.Allowed("cache"+r.Id,s.Time) &&
-            r.Pos.Distance(s.Pos)<=45 && !Passage.Unsafe(s,r.Pos) && !s.Units.Any(u=>u.Hostile &&
-                !u.Dead && u.Pos.Flat(r.Pos)<Passage.Buffer(u))),r=>"cache"+r.Id,r=>r.Pos.Distance(s.Pos));
+        var options=(s.Resources??[]).Where(r=>r.Cache && (TrialIntent?.Allows(IntentKind.Cache,r.Id)??true) &&
+            travel.Allowed("cache"+r.Id,s.Time) && r.Pos.Distance(s.Pos)<=45).ToArray();
+        var cache=travel.Prefer(options.Where(r=>FieldSafety.CacheClear(s,r)),r=>"cache"+r.Id,r=>r.Pos.Distance(s.Pos));
         if(cache==null)
         {
             if(current) travel.Complete();
+            if(options.Length==0 || !FieldQuests || s.LinkRecovering || s.Parking || s.Returning || s.Guarding ||
+                Agenda.ReturningForReward || camp.Committed || s.Bag?.Water==0 ||
+                s.Units.Any(u=>OwnBody(s,u)) || s.Resources?.Any(o=>!o.Cache)==true ||
+                s.Units.Any(u=>s.Objective(u) && u.Free && !u.Dead && u.Sight)) return null;
+            foreach(var candidate in options.OrderByDescending(r=>r.Id==guardedCache?.id).ThenBy(r=>s.Pos.Distance(r.Pos)))
+            {
+                if(OuterGuard(s,0,candidate.Id) is not { } mob) continue;
+                if(guardedCache?.id!=candidate.Id) guardedCache=(candidate.Id,s.Map,s.Time+60);
+                var plan=ApproachGuard(s,0,candidate.Id,mob,"hunt"+mob.Id,why=>
+                {
+                    travel.Defer("hunt"+mob.Id,s.Time+20);
+                    return Hold(s,why+" · меняю подход к сундуку");
+                });
+                return plan with {Reason="расчищаю путь к сундуку · "+plan.Reason};
+            }
             return null;
         }
         var key="cache"+cache.Id;
@@ -707,11 +1857,89 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         return Once(s,new(Op.Gather,"открыть ящик или сундук",Id:cache.Id),key);
     }
 
+    // Spawn GUIDs recur. Keep retries for one corpse even across a fight,
+    // but never charge the next life for a previous successful interaction.
+    private readonly HashSet<ulong> trackedBodies=[];
+    private void ForgetRespawnedBodies(Snapshot s)
+    {
+        foreach(var u in s.Units)
+        {
+            if(u.Dead || !trackedBodies.Remove(u.Id)) continue;
+            string key="loot"+u.Id;
+            attempts.Remove(key+":"+Op.Interact);
+            attempts.Remove(key+":"+Op.TakeLoot);
+            travel.Forget(key);
+            if(openedLoot==u.Id) openedLoot=0;
+            if(discardedLoot==u.Id) discardedLoot=0;
+        }
+    }
+
+    private bool OwnBody(Snapshot s,Actor u)=>u.Dead && u.OwnLoot && s.Pos.Distance(u.Pos)<40 &&
+        s.LootCapacity(u) && travel.Allowed("loot"+u.Id,s.Time) &&
+        (TrialIntent?.Allows(IntentKind.Loot,u.Id)??true);
+
+    private static Point LootSpot(Snapshot s,Actor u)=>u.Pos.Distance(s.Pos)>3.75f && Passage.Unsafe(s,u.Pos)
+        ?u.Pos.Toward(s.Pos,2.85f):u.Pos;
+
+    private ActionPlan? ClearLootPath(Snapshot s)
+    {
+        if(s.LinkRecovering || !s.CarefulHunt || s.MissingBuff || s.Hp<90 ||
+            s.Slots<2 || s.Travel is {Swimming:true} or {Active:true}) return null;
+        var body=s.Units.Where(u=>OwnBody(s,u)).MinBy(u=>s.Pos.Distance(u.Pos));
+        if(body==null){lootMana=null;return null;}
+        var point=LootSpot(s,body);
+        // Two independent patrols may block different sections. Re-evaluate
+        // the remaining distance after each kill, never authorize a pack.
+        var ready=s.Mana<85 && s.Vitals is {Max:>0} v ? s with {Mana=100,Vitals=v with {Mana=v.Max}}:s;
+        foreach(var mob in s.Units.Where(u=>u.Hostile && !u.Dead && u.Free && u.Experience)
+            .OrderBy(u=>s.Pos.Flat(u.Pos)))
+        {
+            if(mob.Attacker || mob.Pos.Flat(point)>=mob.Pos.Flat(s.Pos) ||
+                Math.Min(Passage.Clearance(mob.Pos,s.Pos,point),Passage.Clearance(s.Ahead(mob),s.Pos,point))>=Passage.Buffer(mob) ||
+                !travel.Allowed("hunt"+mob.Id,s.Time) || approachRetry.GetValueOrDefault(mob.Id)>s.Time ||
+                !ready.ExperienceTarget(mob,approach:true) || !ready.CanPosition(mob) ||
+                s.Units.Any(u=>u.Hostile && !u.Dead && u.Id!=mob.Id && u.Pos.Distance(mob.Pos)<5 &&
+                    Passage.Clearance(u.Pos,s.Pos,point)<Passage.Buffer(u))) continue;
+            var cost=BattleForecast.Estimate(s,mob,Memory);
+            if(BattleForecast.Refuse(ready,mob,cost)!=null) continue;
+            if(s.Mana<85)
+            {
+                if(lootMana?.body!=body.Id) lootMana=(body.Id,s.Time+7);
+                return s.Time<lootMana.Value.until && !Passage.Unsafe(s,s.Pos)
+                    ? Hold(s,"восстанавливаю ману перед расчисткой пути к добыче"):null;
+            }
+            int q=IntentPlanner.For(mob,s);
+            if(s.Objective(mob) && (q<=0 || !s.Wants(q,mob.Entry))) continue;
+            var order=s.ExperienceTarget(mob) && s.CanEngage(mob)
+                ? Engage(s,mob,q>0?[q]:[],experiencePull:q==0)
+                : Reposition(s,mob,q);
+            if(order.Op==Op.Walk && !FieldSafety.Allowed(s,order)) return null;
+            return order with {Reason="освобождаю путь к добыче · "+order.Reason};
+        }
+        return null;
+    }
+
+    private Actor? NearbyLoot(Snapshot s,bool reserve)
+    {
+        // A patrol is a live constraint, not evidence of a failed route. Recheck
+        // every body after each fight and pickup before resuming the old walk.
+        var focus=travel.Focus is {Job:Job.Loot} goal ? goal : null;
+        var loot=s.Units.Where(u=>OwnBody(s,u) && (s.CanLoot(u) || !Passage.Unsafe(s,LootSpot(s,u))))
+            .MinBy(u=>(reserve && s.Objective(u)?0:1,s.CanLoot(u)?0:u.Id==focus?.Id?1:2,s.Pos.Distance(u.Pos)));
+        if(focus!=null && loot?.Id!=focus.Id) travel.Complete();
+        return loot;
+    }
+
     private ActionPlan Collect(Snapshot s,Actor loot)
     {
+        trackedBodies.Add(loot.Id);
         string key="loot"+loot.Id;
         int q=IntentPlanner.For(loot,s);
-        if(!loot.Reach) return travel.Go(s,[new(Job.Loot,q,loot.Pos,loot.Id,key,3)]);
+        if(!s.CanLoot(loot))
+        {
+            var spot=LootSpot(s,loot);
+            return travel.Go(s,[new(Job.Loot,q,spot,loot.Id,key,spot==loot.Pos?2.5f:.7f)]);
+        }
         return Once(s,new(Op.Interact,"открыть свою добычу",q,loot.Id),key);
     }
     private static string NpcKey(int q,bool turn)=>turn ? "return"+q : "get"+q;
@@ -735,6 +1963,20 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         }
         return travel.Go(s,options);
     }
+    internal void Replaced(long seq,ActionPlan proposal)
+    {
+        Services?.Replaced(seq);
+        if(proposal.Op==Op.Equip) pendingWear=null;
+        if(provisional is { } p && p.seq==seq) attempts[p.key]=p.previous;
+        if(proposal.Op==Op.Interact) {provider=null;dialogQuest=0;dialogUntil=0;}
+        if(proposal.Op==Op.Cast && proposal.Forecast!=null) {pull=0;nextContact=0;}
+        if(proposal.HuntApproach)
+        {
+            reposition=null;
+            travel.Defer("hunt"+proposal.Id,lastTime+2);
+        }
+    }
+
     private ActionPlan Once(Snapshot s,ActionPlan action,string goal)
     {
         travel.Interrupt();
@@ -746,22 +1988,52 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         {
             attempts.Remove(key);
             travel.Defer(goal,s.Time+20);
-            if(action.Op is Op.Close or Op.Claim) return new(Op.Stop,"нет подтверждения диалога");
+            if(action.Op is Op.Close or Op.Claim) return LeaveDialog(s,"нет подтверждения диалога",action.Op!=Op.Close);
             return new(s.Ui.Pane==Pane.None?Op.Wait:Op.Close,"нет эффекта, отложить повтор",action.Quest);
         }
         provisional=(s.Seq,key,(tries,next));
         attempts[key]=(tries+1,s.Time+(action.Op==Op.Interact?1.5:.9));
         return action;
     }
+    private ActionPlan TakeOwned(Snapshot s,ActionPlan take,string key)
+    {
+        if(s.Units.Any(u=>u.Id==take.Id && u.OwnLoot && u.Dead)) trackedBodies.Add(take.Id);
+        if(!FieldQuests) return Once(s,take,key);
+        int questItem=FieldSafety.QuestLoot(s);
+        // Try the actual quest drop first, even with no empty cells. It may
+        // stack. Only a still-visible drop after the attempt can justify disposal.
+        if(openedLoot==take.Id && s.Time-lootAttempt<.6)
+            return Hold(s,"проверяю получение добычи");
+        if(s.Slots==0 && openedLoot==take.Id && s.Time-lootAttempt<8)
+        {
+            if(s.Time<bagReadback || s.LinkRecovering) return Hold(s,"сверяю добычу и свободные места");
+            if(s.Camp?.Merge is {Fits:true} merge && s.Time>=mergeAfter)
+            {
+                var stack=new ActionPlan(Op.MergeWater,"объединить воду для добычи",Id:take.Id){Merge=merge};
+                if(FieldSafety.Allowed(s,stack)) return stack;
+            }
+            if(discardedLoot!=take.Id && questItem>0 && FieldSafety.CheapestTrash(s) is { } trash)
+            {
+                var room=new ActionPlan(Op.MakeRoom,"освободить место под квестовую добычу",Id:take.Id,
+                    Item:questItem,Sale:trash);
+                if(FieldSafety.Allowed(s,room)) return room;
+            }
+            return new(Op.LeaveLoot,"нет безопасного способа освободить место",Id:take.Id);
+        }
+        var next=Once(s,take with {Item=questItem},key);
+        return next.Op==Op.Close?new(Op.LeaveLoot,"добыча не изменилась",Id:take.Id):next;
+    }
+
     private ActionPlan HandleWindow(Snapshot s)
     {
         var ui=s.Ui;
         if(ui.Pane==Pane.Loot && gathered!=0 && ui.LootId==gathered && s.Time<=gatherUntil+3)
-            return Once(s,new(Op.TakeLoot,"забрать содержимое объекта",Id:gathered),"resource"+gathered);
+            return TakeOwned(s,new(Op.TakeLoot,"забрать содержимое объекта",Id:gathered),"resource"+gathered);
         if(ui.Pane==Pane.Loot && ui.LootId!=0 && s.Units.FirstOrDefault(u=>u.Id==ui.LootId && u.OwnLoot && u.Dead) is { } own)
-            return Once(s,new(Op.TakeLoot,"подобрать добычу",IntentPlanner.For(own,s),ui.LootId),"loot"+ui.LootId);
+            return TakeOwned(s,new(Op.TakeLoot,"подобрать добычу",IntentPlanner.For(own,s),ui.LootId),"loot"+ui.LootId);
         var id=dialogQuest;
         if(id==0 || provider==null && !Quests.Contains(id)) return Hold(s,"постороннее окно");
+        if(discovery.Unconfirmed(id)) return LeaveDialog(s,"ожидаю подтверждения операции с заданием");
         bool turn=Ready(s,id);
         string key=NpcKey(id,turn);
         Op op=ui.Pane switch
@@ -783,11 +2055,11 @@ internal sealed class Director(bool includeDelivery, bool offline=false,bool rit
         Choice? reward=null;
         if(op==Op.Claim && ui.Rewards!=0)
         {
-            if(s.Slots<1) return new(Op.Stop,"нет места для награды",id);
+            if(s.Slots<1) return LeaveDialog(s,"нет места для награды");
             reward=ui.Choices?.Where(c=>c.Usable && c.Item>0 && c.Index>=1 && c.Index<=ui.Rewards)
                 .OrderByDescending(c=>c.Score).ThenBy(c=>c.Index).FirstOrDefault();
             if(reward==null || ui.Choices?.Length!=ui.Rewards || ui.Choices.Any(c=>c.Item<=0))
-                return s.Time<dialogUntil+3?Hold(s,"сверяю предметы",id):new(Op.Stop,"не удалось подтвердить награду",id);
+                return s.Time<dialogUntil+3?Hold(s,"сверяю предметы",id):LeaveDialog(s,"не удалось подтвердить награду");
         }
         var result=Once(s,new(op,turn?"подтверждение сдачи":"приём задания",id,
             Reward:reward?.Index??0,Item:reward?.Item??0),key);

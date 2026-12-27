@@ -60,21 +60,29 @@ internal sealed class CampServices
         var best=Meals.Best(me.Level);
         var food=Styx.Logic.Inventory.Consumable.GetFood().Select(i=>i.Entry).ToHashSet();
         var water=Styx.Logic.Inventory.Consumable.GetDrinks().Select(i=>i.Entry).ToHashSet();
+        bool? enchanting=null;
         foreach(var item in me.BagItems)
         {
             if(!item.IsValid || upgrade?.Item==item.Entry || ids.Contains(item.Entry) || names.Contains(item.Name) ||
-                water.Contains(item.Entry) || item.Entry==best?.Entry || item.Entry==6948) continue;
+                water.Contains(item.Entry) || MedicalStock.Keep((int)item.Entry) ||
+                FieldKitchenSafety.Staple((int)item.Entry) || item.Entry==best?.Entry || item.Entry==6948) continue;
             if(item.ItemInfo is not {SellPrice:>0,BeginQuestId:0} info || info.Bond==WoWItemBondType.Quest ||
                 info.ItemClass is WoWItemClass.Quest or WoWItemClass.Key or WoWItemClass.Container ||
                 !Equipment.Locate(me,item.Guid,out int bag,out int slot) || item.StackCount<=0) continue;
             string kind;
             if(info.ItemClass is WoWItemClass.Armor or WoWItemClass.Weapon)
             {
-                if(me.Inventory?.Equipped==null || item.Quality>WoWItemQuality.Uncommon ||
+                bool coloredArmor=info.ItemClass==WoWItemClass.Armor &&
+                    item.Quality is WoWItemQuality.Uncommon or WoWItemQuality.Rare;
+                if(me.Inventory?.Equipped==null || (!coloredArmor && item.Quality>WoWItemQuality.Uncommon) ||
                    info.ItemSetId!=0 || item.IsUniqueEquipped || item.ItemSpells.Count!=0 ||
                    item.GetEnchantment(0) is {Id:>0} || info.SocketColor?.Any(x=>(uint)x!=0)!=false ||
-                   Equipment.Improve(me,item)!=null || Equipment.WouldImprove(me,item)) continue;
-                kind="spare";
+                   !coloredArmor && Equipment.WouldImprove(me,item)) continue;
+                if(coloredArmor && (item.GetEnchantment(1) is {Id:>0} ||
+                   !ArmorSale.Candidate(item.Entry,info.SubClassId,(int)item.Quality,(int)me.Class,(int)me.Race,
+                       info.AllowedClasses,info.AllowedRaces,enchanting??=me.GetSkill(SkillLine.Enchanting)!=null,
+                       ArmorIndex.Skill(info.SubClassId) is >0 and var skill && me.GetSkill(skill)!=null))) continue;
+                kind=coloredArmor?"incompatible-armor":"spare";
             }
             else if(info.ItemClass==WoWItemClass.Consumable)
             {
@@ -119,7 +127,7 @@ internal sealed class CampServices
         return 'ok|'..table.concat(rows,'|')
         """;
     // Quantities and discounted prices are those shown by this merchant.
-    private static readonly string WaterQuery="""
+    private static readonly string MerchantQuery="""
         if UnitAffectingCombat('player') or not MerchantFrame or not MerchantFrame:IsVisible() then return '' end
         local function offer(i)
             local id=tonumber(string.match(GetMerchantItemLink(i) or '','item:(%d+)'))
@@ -130,10 +138,10 @@ internal sealed class CampServices
             end
         end
 
-        """.Replace("#isDrink#",WaterPack.EligibleLua);
-    private static WaterPack[] ReadWater()
+        """.Replace("#isDrink#",WaterPack.EligibleLua+" or "+FieldKitchenSafety.StapleLua);
+    private static WaterPack[] ReadOffers()
     {
-        string result=Lua.GetReturnVal<string>(WaterQuery+"""
+        string result=Lua.GetReturnVal<string>(MerchantQuery+"""
             local options={}
             for i=1,GetMerchantNumItems() do
                 local id,price,qty=offer(i)
@@ -151,7 +159,7 @@ internal sealed class CampServices
     private static bool BuyWater(Snapshot s,WaterPack pack)
     {
         if(!pack.Fits(s) || s.Camp?.Water?.Contains(pack)!=true) return false;
-        string code=WaterQuery+$"""
+        string code=MerchantQuery+$"""
             local id,price,qty=offer({pack.Slot})
             local have={WaterPack.CountLua}
             if id~={pack.Item} or price~={pack.Price} or qty~={pack.Quantity} or have~={s.Bag!.Water} or
@@ -161,20 +169,133 @@ internal sealed class CampServices
             """;
         return Lua.GetReturnVal<int>(code,0)==1;
     }
+    private static bool BuyIngredient(Snapshot s,ActionPlan action,WaterPack pack)
+    {
+        if(!FieldKitchenSafety.Allowed(s,action)) return false;
+        var recipe=s.Camp!.Kitchen!.Dishes.First(d=>d.Item==action.Spell && FieldKitchenSafety.Offer(s,d,pack));
+        var have=string.Join(" or ",recipe.Needs!.Select(n=>$"GetItemCount({n.Item})~={n.Owned}"));
+        string code=MerchantQuery+$"""
+            local id,price,qty=offer({pack.Slot})
+            if id~={pack.Item} or price~={pack.Price} or qty~={pack.Quantity} or
+                GetMoney()~={s.Camp.Coins} or CursorHasItem() or GetItemCount({recipe.Item})~={recipe.Owned} or
+                {have} then return 0 end
+            BuyMerchantItem({pack.Slot},1)
+            return 1
+            """;
+        return Lua.GetReturnVal<int>(code,0)==1;
+    }
     public readonly Recipes Recipes=new();
     public int ClassReviewed {get;private set;}
     private Junk[] junk=[];
+    private WaterMove? merge;
+    private static WaterMove? WaterStacks(LocalPlayer me)
+    {
+        var drinks=new List<DrinkStack>();
+        foreach(var item in me.BagItems)
+            if(item.IsValid && WaterPack.Standard((int)item.Entry) && item.StackCount is >0 and <20 &&
+                Equipment.Locate(me,item.Guid,out int bag,out int slot))
+                drinks.Add(new(item.Guid,(int)item.Entry,bag,slot,(int)item.StackCount));
+        return WaterMove.Choose(drinks);
+    }
+
+    internal bool Pack(LocalPlayer me,Snapshot s,ActionPlan a)
+    {
+        if(me.Combat || me.IsActuallyInCombat || !FieldSafety.Allowed(s,a)) return false;
+        nextBags=0;
+        if(a.Op==Op.MergeWater && a.Merge is {Fits:true} pair && WaterStacks(me)==pair)
+        {
+            var from=pair.From;
+            var to=pair.To;
+            return Lua.GetReturnVal<int>($"""
+                local b,i,t,j={from.Bag},{from.Slot},{to.Bag},{to.Slot}
+                if UnitAffectingCombat('player') or GetCursorInfo() then return 0 end
+                local link=GetContainerItemLink(b,i)
+                if not link or tonumber(string.match(link,'item:(%d+)'))~={from.Item}
+                    or link~=GetContainerItemLink(t,j) then return 0 end
+                local _,n,locked=GetContainerItemInfo(b,i)
+                local _,m,busy=GetContainerItemInfo(t,j)
+                local limit=select(8,GetItemInfo(link))
+                if locked or busy or n~={from.Count} or m~={to.Count} or not limit or m>=limit then return 0 end
+                if n+m>limit then SplitContainerItem(b,i,limit-m) else PickupContainerItem(b,i) end
+                local kind,id=GetCursorInfo()
+                if kind~='item' or id~={from.Item} then ClearCursor() return 0 end
+                PickupContainerItem(t,j)
+                if CursorHasItem() then ClearCursor() return 0 end
+                return 1
+                """,0)==1;
+        }
+        if(a.Op!=Op.MakeRoom || a.Sale is not { } drop || me.FreeNormalBagSlots!=0 ||
+            s.Camp==null || WaterStacks(me)!=null) return false;
+        var fresh=s with {Camp=s.Camp with {Junk=Merchandise(me,s.Bag?.Wear).ToArray()}};
+        if(FieldSafety.CheapestTrash(fresh)!=drop || !Equipment.Locate(me,drop.Guid,out int found,out int cell) ||
+            found!=drop.Bag || cell!=drop.Slot) return false;
+        return Lua.GetReturnVal<int>($"""
+            if UnitAffectingCombat('player') or GetCursorInfo() or not GetContainerItemQuestInfo
+                or not LootFrame:IsVisible() or not GetLootSlotLink or not DeleteCursorItem then return 0 end
+            local wanted={a.Item}
+            local needed=false
+            for k=1,GetNumLootItems() do
+                local link=GetLootSlotLink(k)
+                if link and tonumber(string.match(link,'item:(%d+)'))==wanted then
+                    local _,_,n,_,locked=GetLootSlotInfo(k)
+                    local limit=select(8,GetItemInfo(link))
+                    if locked or not n or n<=0 or not limit then return 0 end
+                    needed=true
+                    for bag=0,4 do
+                        local free,family=GetContainerNumFreeSlots(bag)
+                        if free and free>0 and (family or 0)==0 then return 0 end
+                        for slot=1,GetContainerNumSlots(bag) do
+                            local other=GetContainerItemLink(bag,slot)
+                            if other and tonumber(string.match(other,'item:(%d+)'))==wanted then
+                                local _,have=GetContainerItemInfo(bag,slot)
+                                if not have or have<limit then return 0 end
+                            end
+                        end
+                    end
+                    break
+                end
+            end
+            if not needed then return 0 end
+            local b,i={drop.Bag},{drop.Slot}
+            local link=GetContainerItemLink(b,i)
+            if not link or tonumber(string.match(link,'item:(%d+)'))~={drop.Item} then return 0 end
+            local _,count,locked=GetContainerItemInfo(b,i)
+            local _,_,quality,_,_,_,_,_,_,_,price=GetItemInfo(link)
+            local quest,questId=GetContainerItemQuestInfo(b,i)
+            if locked or quest or questId or count~={drop.Count} or quality~=0 or price~={drop.Price}
+                or GetCursorInfo() or UnitAffectingCombat('player') then return 0 end
+            PickupContainerItem(b,i)
+            local kind,id,held=GetCursorInfo()
+            if kind~='item' or id~={drop.Item} or held~=link then ClearCursor() return 0 end
+            DeleteCursorItem()
+            if CursorHasItem() then ClearCursor() return 0 end
+            return 1
+            """,0)==1;
+    }
     private BagState? pouch;
     private double nextBags,nextSkills;
+    private ulong bagMerchant;
+    private int bagCoins,bagSlots;
     private int trade;
     private int[] skills=[];
     public CampFrame Observe(LocalPlayer me,Shop[] shops,int coins,Pane pane,Upgrade? upgrade,double now)
     {
-        if(!me.Combat && (now>=nextBags || pane==Pane.Merchant))
+        // One inventory scan per change, with a periodic reconciliation for
+        // external changes that leave free space and money unchanged.
+        ulong merchant=pane==Pane.Merchant?owner:0;
+        int slots=(int)me.FreeNormalBagSlots;
+        if(!me.Combat && (now>=nextBags || bagMerchant!=merchant || bagCoins!=coins || bagSlots!=slots))
         {
-            nextBags=now+1;
-            junk=Merchandise(me,upgrade).ToArray();
-            pouch=StarterBag.Read(pane==Pane.Merchant && owner!=0);
+            if(!StyxWoW.IsInWorld || !me.IsValid) throw new MissingHeartbeatException();
+            var inventory=Merchandise(me,upgrade).ToArray();
+            var bags=StarterBag.Read(me,pane==Pane.Merchant && owner!=0);
+            bagMerchant=merchant;
+            bagCoins=coins;
+            bagSlots=slots;
+            nextBags=now+(merchant!=0?1:4);
+            junk=inventory;
+            merge=WaterStacks(me);
+            pouch=bags;
         }
         if(!me.Combat && (now>=nextSkills || pane==Pane.Trainer))
         {
@@ -182,8 +303,13 @@ internal sealed class CampServices
             skills=me.GetAllSkills().Select(k=>k.SkillLineId).Where(Secondary.Trades.ContainsKey).ToArray();
         }
         var recipes=Recipes.Observe(me,shops,pane,owner,now);
-        if(pane!=Pane.Trainer) return new(shops,junk,coins,[],pane==Pane.Merchant,skills,recipes,Recipes.Ingredients,
-            pane==Pane.Merchant && owner!=0 && !me.Combat?ReadWater():null,Pouch:pouch);
+        if(pane!=Pane.Trainer)
+        {
+            var offers=pane==Pane.Merchant && owner!=0 && !me.Combat?ReadOffers():null;
+            return new(shops,junk,coins,[],pane==Pane.Merchant,skills,recipes,Recipes.Ingredients,
+                offers?.Where(p=>WaterPack.Standard(p.Item)).ToArray(),Pouch:pouch,
+                Reagents:offers?.Where(p=>FieldKitchenSafety.Staple(p.Item)).ToArray()){Stock=Recipes.Stock,Merge=merge};
+        }
         var text=Lua.GetReturnVal<string>(TrainerQuery(trade)+ReadLessons,0)??"";
         List<Lesson> lessons=[];
         foreach(var line in text.Split('|').Skip(1))
@@ -209,6 +335,7 @@ internal sealed class CampServices
             local _,_,quality,_,_,_,_,_,_,_,price=GetItemInfo(link)
             local quest,questId=GetContainerItemQuestInfo(b,i)
             if locked or quest or questId or count~={sale.Count} or quality~={sale.Quality} or price~={sale.Price} then return 0 end
+            if { (sale.Kind=="incompatible-armor"?"true":"false") } and (not IsSpellKnown or IsSpellKnown(13262)) then return 0 end
             UseContainerItem(b,i)
             return 1
             """;
@@ -296,6 +423,11 @@ internal sealed class CampServices
         {
             if(!StarterBag.Buy(s,a.Pouch)) return "bag-changed";
         }
+        else if(a.Op==Op.StockReagent && s.Ui.Pane==Pane.Merchant && !training && !inn && a.Pack!=null)
+        {
+            if(!BuyIngredient(s,a,a.Pack)) return "ingredient-changed";
+            observation.Kitchen.Refresh();
+        }
         else if(a.Op==Op.StockWater && s.Ui.Pane==Pane.Merchant && !training && !inn && a.Pack!=null)
         {
             if(!BuyWater(s,a.Pack)) return "water-changed";
@@ -307,7 +439,6 @@ internal sealed class CampServices
         else if(a.Op==Op.Sell && s.Ui.Pane==Pane.Merchant && !training && !inn && a.Sale!=null)
         {
             if(!Sell(me,s,a.Sale)) return "sale-changed";
-            nextBags=0;
         }
         else if(a.Op==Op.Learn && s.Ui.Pane==Pane.Trainer && training && a.Training!=null)
         {
@@ -315,6 +446,7 @@ internal sealed class CampServices
             observation.RefreshSkills();
         }
         else return "service-changed";
+        if(s.Ui.Pane==Pane.Merchant) nextBags=0;
         next=s.Time+.2;
         observation.Refresh(s.Time);
         return a.Op.ToString();

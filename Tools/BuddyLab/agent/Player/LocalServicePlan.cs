@@ -9,6 +9,8 @@ internal sealed class LocalServicePlan
     private Request? pending;
     private Request? dropped;
     private LocalSite? opened;
+    private LocalSite? destination;
+    private double? missingSince;
     private ulong owner;
     private double retryClose;
     internal int ConfirmedFlights {get;private set;}
@@ -16,7 +18,13 @@ internal sealed class LocalServicePlan
     internal int Rejected {get;private set;}
     internal int Dropped {get;private set;}
     internal int Unconfirmed {get;private set;}
-    internal bool Pending=>pending!=null || opened!=null;
+    internal bool Pending=>pending!=null || opened!=null || destination!=null;
+    internal void Replaced(long seq)
+    {
+        if(pending?.Seq!=seq) return;
+        if(pending.Action.Op is Op.DiscoverFlight or Op.VisitMaster) destination=pending.Site;
+        pending=null;
+    }
 
     internal LocalServicePlan():this(LocalServiceCatalog.Sites) {}
     internal LocalServicePlan(LocalSite[] sites)=>this.sites=sites;
@@ -25,6 +33,8 @@ internal sealed class LocalServicePlan
 
     private ActionPlan Send(Snapshot s,LocalSite site,ActionPlan action)
     {
+        destination=null;
+        missingSince=null;
         pending=new(site,action,s.Seq,s.Time,s.Local!.Coins);
         return action;
     }
@@ -40,7 +50,12 @@ internal sealed class LocalServicePlan
     {
         if(!double.IsFinite(s.Time)) return;
         var frame=s.Local is {Nodes:not null,Skills:not null,Npcs:not null} state?state:null;
-        if(frame==null) ReleaseRoute(travel);
+        if(frame==null || destination is {} towards && !towards.Near(s.Map,s.Zone,s.Pos,frame.City))
+        {
+            destination=null;
+            missingSince=null;
+            ReleaseRoute(travel);
+        }
         if(opened is { } site && (frame==null || frame.Menu!=owner || !site.Near(s.Map,s.Zone,s.Pos,frame.City)))
             opened=null;
         Resolve(s,travel,frame);
@@ -61,7 +76,12 @@ internal sealed class LocalServicePlan
                 var previous=dropped;
                 dropped=request;
                 if(previous?.Site!=request.Site || previous.Action.Op!=act.Op ||
-                    s.Time-previous.Sent>=3) return;
+                    s.Time-previous.Sent>=3)
+                {
+                    if(act.Op is Op.DiscoverFlight or Op.VisitMaster && frame!=null &&
+                        request.Site.Near(s.Map,s.Zone,s.Pos,frame.City)) destination=request.Site;
+                    return;
+                }
             }
             else Rejected++;
         }
@@ -137,15 +157,20 @@ internal sealed class LocalServicePlan
         site.Near(s.Map,s.Zone,s.Pos,frame.City) && (site.Node>0 ? !frame.Nodes.Contains(site.Node) :
             site.Lessons.Any(c=>Missing(s,frame,c) && Affordable(frame,c)));
 
-    private static ActionPlan Approach(Snapshot s,Travel travel,LocalSite site,LocalNpc? npc)
+    private ActionPlan Approach(Snapshot s,Travel travel,LocalSite site,LocalNpc? npc)
     {
         var target=npc?.Pos??site.Pos;
         // The catalog does not prove a currently present or reachable actor.
         if(s.Pos.Distance(target)<(npc==null?10:3))
         {
+            missingSince??=s.Time;
+            if(s.Time-missingSince<2) return Wait(s,"уточняю доступ к выбранной услуге");
+            destination=null;
+            missingSince=null;
             travel.Defer(site.Key,s.Time+30);
             return Wait(s,"нет подтверждённого доступа к услуге");
         }
+        missingSince=null;
         var plan=travel.Go(s,[new(Job.Trainer,0,target,npc?.Id??0,site.Key,3)],rehearse:true);
         return plan.Op==Op.Walk ? plan with {Reason=site.Node>0?"к распорядителю полётов":"к наставнику в столице"} : plan;
     }
@@ -155,12 +180,24 @@ internal sealed class LocalServicePlan
         Observe(s,travel);
         if(s.Local is not {Nodes:not null,Skills:not null,Npcs:not null} frame ||
             s.Dead || s.Hp<=0 || s.Blocked || s.Guarding || s.Returning || !s.Calm ||
-            s.Casting || s.Ui.Pane!=Pane.None || !double.IsFinite(s.Time)) return null;
+            s.Casting || !double.IsFinite(s.Time)) return null;
+        if(s.Ui.Pane==Pane.Gossip && pending is {Action.Op:Op.VisitMaster} request &&
+           s.Time-request.Sent<2 && s.Last is {Issued:true} last && last.Seq==request.Seq)
+            return new(Op.VisitMaster,"выбрать обучение оружию",Id:request.Action.Id);
+        if(s.Ui.Pane!=Pane.None && !(s.Ui.Pane==Pane.Trainer && frame.Menu!=0 && (Pending || owner==frame.Menu))) return null;
         if(pending!=null) return Wait(s,"жду подтверждения услуги");
         if(opened is { } provider && Menu(s,travel,frame,provider) is { } study) return study;
         if(frame.Menu!=0) return null;
-        var options=sites.Where(p=>Needed(s,frame,p) && travel.Allowed(p.Key,s.Time));
-        var site=travel.Prefer(options,p=>p.Key,p=>p.Pos.Distance(s.Pos));
+        bool Available(LocalSite p)=>Needed(s,frame,p) && travel.Allowed(p.Key,s.Time);
+        if(destination is {} selected && !Available(selected))
+        {
+            destination=null;
+            missingSince=null;
+            ReleaseRoute(travel);
+        }
+        // The travel corridor can be consumed by arrival or a dismount before
+        // an interaction was issued. Keep the service itself until hand-off.
+        var site=destination??=travel.Prefer(sites.Where(Available),p=>p.Key,p=>p.Pos.Distance(s.Pos));
         if(site==null)
         {
             ReleaseRoute(travel);
@@ -168,6 +205,7 @@ internal sealed class LocalServicePlan
         }
         var npc=site.Visible(frame);
         if(npc is not {Reach:true} || npc.Pos.Distance(s.Pos)>5) return Approach(s,travel,site,npc);
+        missingSince=null;
         travel.Complete();
         if(s.Moving) return Wait(s,"остановка у наставника или распорядителя");
         return Send(s,site,site.Node>0?

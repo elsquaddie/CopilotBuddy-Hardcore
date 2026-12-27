@@ -3,7 +3,7 @@ using Styx.WoWInternals;
 using Styx.WoWInternals.World;
 using Styx.WoWInternals.WoWObjects;
 
-internal sealed class Movement
+internal sealed class Movement(bool field=false)
 {
     private static WoWPoint ToGame(Point p)=>new(p.X,p.Y,p.Z);
     private Point start,goal;
@@ -12,6 +12,9 @@ internal sealed class Movement
     private bool airborne;
     private Point? approachEnd;
     private double approachUntil;
+    private Point strideFrom,latest;
+    private double strideAt=-1,latestAt=-1;
+    private bool forwardHeld;
     public MotionReport? Report {get;private set;}
 
     // A short forward sweep covers the shoulders, chest and the next two footholds.
@@ -19,7 +22,7 @@ internal sealed class Movement
     public static bool CanWithdraw(Point from,Point to,LocalPlayer me)=>
         !me.IsFalling && !me.IsSwimming && Check(from,to,me,out _).Length==0;
 
-    private static Point[] Check(Point at,Point to,LocalPlayer me,out bool low)
+    private static Point[] Check(Point at,Point to,LocalPlayer me,out bool low,float? water=null)
     {
         low=false;
         float d=at.Flat(to);
@@ -47,6 +50,12 @@ internal sealed class Movement
             lines.Add(new(p.Add(0,0,1.8f),p.Add(0,0,-2.5f)));
             masks.Add(floor);
         }
+        if(water is {} level)
+            foreach(var p in samples)
+            {
+                lines.Add(new(new(p.X,p.Y,level+1.5f),new(p.X,p.Y,level-1.5f)));
+                masks.Add(GameWorld.CGWorldFrameHitFlags.HitTestLiquid);
+            }
         GameWorld.MassTraceLine(lines.ToArray(),masks.ToArray(),out var hits,out var pts);
         if(hits.Length!=lines.Count || pts.Length!=lines.Count) return [to];
         var barriers=new List<Point>();
@@ -56,7 +65,11 @@ internal sealed class Movement
             barriers.Add(q.Flat(at)<d+1 ? q with {Z=q.Z-(i==3?1.75f:i==4?.44f:.85f)}:to);
         }
         for(int i=0;i<samples.Length;i++)
-            if(!Footing.Supports(samples[i].Z,hits[5+i],pts[5+i].Z)) return [to];
+        {
+            if(Footing.Supports(samples[i].Z,hits[5+i],pts[5+i].Z)) continue;
+            int w=5+samples.Length+i;
+            if(water is not {} surface || !Footing.Water(samples[i].Z,surface,hits[w],pts[w].Z)) return [to];
+        }
         low=!hits[3] && barriers.Count>0;
         return barriers.ToArray();
     }
@@ -73,7 +86,7 @@ internal sealed class Movement
         float x=(to.X-s.Pos.X)/distance,y=(to.Y-s.Pos.Y)/distance;
         var impacts=obstacles.Select(p=>(p.X-s.Pos.X)*x+(p.Y-s.Pos.Y)*y).ToArray();
         float near=impacts.Min(),far=impacts.Max();
-        bool aligned=s.Moving && x*MathF.Cos(s.Facing)+y*MathF.Sin(s.Facing)>=.96f;
+        bool aligned=strideAt>=0 && JumpWindow.Advancing(strideFrom,strideAt,s,to);
         float approach=JumpWindow.RunUp(near,far,distance,aligned);
         if(approach<0) return null;
         float offset=approach>0?Math.Max(0,far-2.65f):0;
@@ -121,9 +134,24 @@ internal sealed class Movement
         airborne=false;
         lastMotion=lastIssue=s.Time;
         Report=new(request,to,"jump-request",s.Time,null,obstacles,1);
-        WoWMovement.ClickToMove(ToGame(to));
-        WoWMovement.Jump();
+        // A replacement click can brake at a short approach endpoint. Keep
+        // the actual run through takeoff and release only our own forward bit.
+        var forward=WoWMovement.MovementDirection.Forward;
+        forwardHeld=!WoWMovement.ActiveInputControl.Flags.HasFlag(forward);
+        try
+        {
+            if(forwardHeld) WoWMovement.Move(forward|WoWMovement.MovementDirection.JumpAscend,true);
+            else WoWMovement.Jump();
+        }
+        catch {ReleaseForward();throw;}
         return "jump";
+    }
+
+    internal void ReleaseForward()
+    {
+        if(!forwardHeld) return;
+        WoWMovement.MoveStop(WoWMovement.MovementDirection.Forward);
+        forwardHeld=false;
     }
 
     private bool KeepHeading(Point at,Point to)
@@ -134,8 +162,17 @@ internal sealed class Movement
         return dot>left*desired*.995f;
     }
 
+    // Only cancel this lane's own pending click. Do not reset the user's keys.
+    public void CancelField()
+    {
+        if(field && Report is {Issued:not null,State:not "arrived"}) WoWMovement.ClickToMoveStop();
+        Release();
+    }
+
     public void Release()
     {
+        ReleaseForward();
+        strideAt=latestAt=-1;
         // We issue only bounded destinations. On release let the current short step expire.
         // No global key reset or synchronous Stop call while the game may be unresponsive.
         Report=null;
@@ -145,6 +182,18 @@ internal sealed class Movement
 
     public MotionReport? Observe(Snapshot s)
     {
+        if(forwardHeld && (s.Time-lastIssue>=.55 || s.Combat || s.Blocked || s.Dead || s.Casting ||
+            s.Units.Any(u=>u.Attacker && !u.Dead))) ReleaseForward();
+        if(latestAt<0 || s.Time-latestAt>.32 || !s.Moving)
+        {
+            strideAt=latestAt=s.Time;
+            strideFrom=latest=s.Pos;
+        }
+        else if(s.Time-latestAt>=.055)
+        {
+            strideAt=latestAt;strideFrom=latest;
+            latestAt=s.Time;latest=s.Pos;
+        }
         if(Report is not { } r || r.Issued==null) return Report;
         if(s.Pos.Flat(start)>.15f)
         {
@@ -159,7 +208,7 @@ internal sealed class Movement
         return Report;
     }
 
-    public string Request(Point p,Snapshot s,LocalPlayer me,Point? jumpExit=null)
+    public string Request(Point p,Snapshot s,LocalPlayer me,Point? jumpExit=null,float? water=null)
     {
         if(s.Vitals?.Rooted==true) return "immobile";
         if(me.IsFalling)
@@ -169,7 +218,8 @@ internal sealed class Movement
         }
         if(takeoff is { } origin)
         {
-            if(s.Time-lastIssue<.45) return "jump-pending";
+            if(s.Time-lastIssue<.55) return "jump-pending";
+            ReleaseForward();
             takeoff=null;
             if(airborne && s.Pos.Flat(origin)>3.2) return "jump-landed";
             if(s.Pos.Flat(origin)<1.2)
@@ -192,10 +242,12 @@ internal sealed class Movement
             if(s.Moving || s.Time-lastMotion<.36 || Report!.Tries>=2) return "following";
             tries=2;
         }
-        if(approachEnd==null && s.Moving && Report?.Issued!=null && KeepHeading(s.Pos,p) &&
-            (!s.Combat && !s.Units.Any(u=>u.Attacker) || s.SafeEscape(goal))) return "following";
-        var walls=Check(s.Pos,p,me,out bool low);
-        if(low)
+        if(approachEnd==null && s.Moving && Report?.Issued!=null && (jumpExit==null || jumpExit==p) &&
+            (s.Combat || s.Units.Any(u=>u.Attacker)
+                ? KeepHeading(s.Pos,p) && s.SafeEscape(goal)
+                : Passage.KeepStride(s,goal,p))) return "following";
+        var walls=Check(s.Pos,p,me,out bool low,water);
+        if(water==null && low && (!field || jumpExit!=null && s.Travel?.Active!=true))
         {
             var exit=p;
             var impacts=walls;

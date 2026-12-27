@@ -69,6 +69,7 @@ internal sealed class Recipes
     }
     private Recipe[]? current;
     public int[] Ingredients {get;private set;}=[];
+    public Dictionary<int,int> Stock {get;private set;}=[];
     public void Refresh()=>next=0;
 
     private static Listing[] Load()
@@ -132,11 +133,15 @@ internal sealed class Recipes
 
     public Recipe[]? Observe(LocalPlayer me,Shop[] shops,Pane pane,ulong owner,double time)
     {
-        if(me.Combat || !market.IsCompletedSuccessfully) return current;
+        if(me.Combat) return current;
         if(time<next && pane!=Pane.Merchant) return current;
         next=time+(opened==0?1.25:.2);
         var items=me.BagItems.Where(x=>x.IsValid).ToArray();
-        Ingredients=items.Where(i=>i.ItemInfo?.ItemClass==WoWItemClass.TradeGoods).Select(i=>(int)i.Entry).ToArray();
+        Stock=items.Where(i=>i.ItemInfo is {BeginQuestId:0} info && info.Bond!=WoWItemBondType.Quest &&
+            (info.ItemClass==WoWItemClass.TradeGoods || FieldKitchenSafety.Staple((int)i.Entry)))
+            .GroupBy(i=>(int)i.Entry).ToDictionary(g=>g.Key,g=>g.Sum(i=>(int)i.StackCount));
+        Ingredients=Stock.Keys.ToArray();
+        if(!market.IsCompletedSuccessfully) return current;
         var pos=Observation.At(me.Location);
         var available=market.Result.Where(l=>l.Position.Flat(pos)<245 && l.Pattern.Level<=me.Level).ToArray();
         if(available.Length==0) return current=[];

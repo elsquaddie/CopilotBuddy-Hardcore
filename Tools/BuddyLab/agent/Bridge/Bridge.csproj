@@ -11,7 +11,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="CopilotBuddy" HintPath="$(BuddyHome)/CopilotBuddy.dll" Private="false" />
+    <EmbeddedResource Include="FlightNames.json" LogicalName="BuddyLab.FlightNames" />
     <EmbeddedResource Include="../FieldWorld.json" LogicalName="BuddyLab.FieldWorld" />
-    <Compile Include="../Contract.cs;../DecisionV2.cs;../EffectLedger.cs;../PatrolModel.cs;../../experiments/TrailCoach/Point.cs" />
+    <Compile Include="../Assistance.cs" />
+    <Compile Include="../Contract.cs;../FieldSafety.cs;../TravelState.cs;../FieldKitchenSafety.cs;../DecisionV2.cs;../EffectLedger.cs;../PatrolModel.cs;../../experiments/TrailCoach/Point.cs" />
   </ItemGroup>
 </Project>

@@ -8,7 +8,8 @@ internal static partial class WorldCompiler
     private static readonly string Db=Path.Combine(Paths.Root,"repositories","game-cores","azerothcore--azerothcore-wotlk","data","sql","base","db_world");
     private static readonly string[] Tables=["creature_classlevelstats","creature_template","creature","gameobject","gameobject_template",
         "creature_questitem","gameobject_questitem","quest_template","quest_template_addon","creature_loot_template","gameobject_loot_template",
-        "item_template","npc_vendor","factiontemplate_dbc","game_event_creature","game_event_gameobject","pool_creature","pool_gameobject"];
+        "item_template","npc_vendor","factiontemplate_dbc","game_event_creature","game_event_gameobject","pool_creature","pool_gameobject",
+        "creature_formations","smart_scripts"];
     private static string Source(string name)=>Path.Combine(Db,name+".sql");
 
     private sealed record Row(Dictionary<string,int> Columns,string[] Fields)
@@ -174,14 +175,30 @@ internal static partial class WorldCompiler
         .OrderBy(b=>b.Price).ThenByDescending(b=>b.Capacity).ThenBy(b=>b.Item).FirstOrDefault()
         ??throw new InvalidDataException($"No eligible general bag for merchant {vendor}");
 
+    // This catalogue is independent of the single starter purchase profile.
+    // Ordinary dropped bags may have no vendor or gold price.
+    public static void BagIndex()
+    {
+        var packs=Rows("item_template").Where(r=>r.Int("class")==1 && r.Int("subclass")==0 &&
+            r.Int("InventoryType")==18 && r.Int("BagFamily")==0 && r.Int("ContainerSlots") is >=4 and <=36 &&
+            r.Int("RequiredLevel")<=1 && r.Int("RequiredSkill")==0 && r.Int("bonding") is 0 or 1 &&
+            r.Int("startquest")==0 && r.Int("AllowableClass")==-1 && r.Int("AllowableRace")==-1)
+            .ToDictionary(r=>r.Int("entry"),r=>r.Int("ContainerSlots"));
+        if(packs.Count==0) throw new InvalidDataException("No standard bags");
+        Write(Path.Combine(AreaIndex.Folder,"normal-bags.json"),packs);
+    }
+
     public static void Build()
     {
         Directory.CreateDirectory(AreaIndex.Folder);
         var sources=Tables.Select(t=>new FileInfo(Source(t))).Append(new FileInfo(typeof(WorldCompiler).Assembly.Location));
         string signature=string.Join("\n",sources.Select(f=>$"{f.Name} {f.Length} {f.LastWriteTimeUtc.Ticks}"));
         string stamp=Path.Combine(AreaIndex.Folder,"sources.txt");
-        if(File.Exists(stamp) && File.ReadAllText(stamp)==signature && File.Exists(AreaIndex.Objectives) && File.Exists(TrialFile))
+        if(File.Exists(stamp) && File.ReadAllText(stamp)==signature && File.Exists(AreaIndex.Objectives) && File.Exists(TrialFile)
+            && File.Exists(Path.Combine(AreaIndex.Folder,Assistance.FileName))
+            && File.Exists(Path.Combine(AreaIndex.Folder,"normal-bags.json")))
         {Console.WriteLine("World index is current.");return;}
+        BuildAssistance();
         Dictionary<int,HashSet<int>> drops=[],credit=[],loot=[],chests=[];
         var species=SpeciesIndex(loot,credit);
         Write(Path.Combine(AreaIndex.Folder,"factions.json"),species.ToDictionary(pair=>pair.Key,pair=>pair.Value.Enemies));
@@ -204,6 +221,7 @@ internal static partial class WorldCompiler
             species[id]=new(0,0,0,false);
         }
         var (food,bags)=Supplies();
+        BagIndex();
         Write(Path.Combine(AreaIndex.Folder,"starter-bag.json"),bags.OrderBy(b=>b.Price).ThenByDescending(b=>b.Capacity).First());
         Write(Path.Combine(AreaIndex.Folder,"fires.json"),fires);
         Write(Path.Combine(AreaIndex.Folder,"caches.json"),caches);

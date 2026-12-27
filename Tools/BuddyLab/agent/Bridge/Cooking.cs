@@ -19,6 +19,8 @@ internal sealed class Cooking
     private bool opened;
     private double next;
     private KitchenState? cached;
+    private Dish[] learned=[];
+    public void Refresh()=>next=0;
     private bool Bonus(int item)
     {
         if(!bonus.TryGetValue(item,out var value))
@@ -41,10 +43,18 @@ internal sealed class Cooking
         local function item(link)
             return tonumber(string.match(link or '','item:(%d+)')) or 0
         end
+        local function campfire()
+            if not IsSpellKnown or not IsSpellKnown(818) or IsMounted() or IsSwimming()
+                or IsFlying() or UnitOnTaxi('player') or GetShapeshiftForm()~=0 then return nil end
+            local name=GetSpellInfo(818)
+            if not name or not IsUsableSpell(name) then return nil end
+            local start,duration,enabled=GetSpellCooldown(name)
+            if enabled==1 and start and duration and (start==0 or start+duration<=GetTime()) then return name end
+        end
 
         """;
     private const string Query=Functions+"""
-        local info={fed() and 1 or 0,cooking() and 1 or 0}
+        local info={fed() and 1 or 0,cooking() and 1 or 0,campfire() and 1 or 0}
         if cooking() then
             local _,rank=GetTradeSkillLine()
             table.insert(info,rank or 0)
@@ -54,7 +64,11 @@ internal sealed class Cooking
                     local id=item(GetTradeSkillItemLink(i))
                     local row={i,id,count or 0,GetItemCount(id),kind=='trivial' and 0 or 1}
                     for j=1,GetTradeSkillNumReagents(i) do
-                        table.insert(row,item(GetTradeSkillReagentItemLink(i,j)))
+                        local _,_,required=GetTradeSkillReagentInfo(i,j)
+                        local reagent=item(GetTradeSkillReagentItemLink(i,j))
+                        table.insert(row,reagent)
+                        table.insert(row,required or 0)
+                        table.insert(row,reagent>0 and GetItemCount(reagent) or 0)
                     end
                     table.insert(info,table.concat(row,','))
                 end
@@ -68,12 +82,29 @@ internal sealed class Cooking
         if(now<next) return cached;
         next=now+(opened?.32:1.2);
         var raw=Lua.GetReturnVal<string>(Query,0)?.Split('|');
-        if(raw==null || raw.Length<2) return cached=null;
+        if(raw==null || raw.Length<3) return cached=null;
         var recipes=new List<Dish>();
-        foreach(var row in raw.Skip(3))
+        foreach(var row in raw.Skip(4))
         {
             int[] v=row.Split(',').Select(x=>int.TryParse(x,out int n)?n:0).ToArray();
-            if(v.Length>=6 && foods.Value.ContainsKey(v[1])) recipes.Add(new(v[0],v[1],v[2],v[3],Bonus(v[1]),v[4]>0,v[5..]));
+            if(v.Length<8 || (v.Length-5)%3!=0 || !foods.Value.ContainsKey(v[1])) continue;
+            var needs=v[5..].Chunk(3).Select(n=>new Material(n[0],n[1],n[2])).ToArray();
+            if(needs.Any(n=>n.Item<=0 || n.Required<=0)) continue;
+            recipes.Add(new(v[0],v[1],v[2],v[3],Bonus(v[1]),v[4]>0,needs.Select(m=>m.Item).ToArray(),needs));
+        }
+        // Store only recipes seen in a book that we opened. While shopping,
+        // recompute counts from bags, never from the now closed skill panel.
+        if(raw[1]=="1" && opened && recipes.Count!=0) learned=recipes.ToArray();
+        if(raw[1]!="1" && learned.Length>0)
+        {
+            var counts=me.BagItems.Where(i=>i.IsValid).GroupBy(i=>(int)i.Entry)
+                .ToDictionary(g=>g.Key,g=>g.Sum(i=>(int)i.StackCount));
+            foreach(var d in learned)
+            {
+                var needs=d.Needs!.Select(m=>m with {Owned=counts.GetValueOrDefault(m.Item)}).ToArray();
+                if(!needs.Any(m=>m.Owned>0 && !FieldKitchenSafety.Staple(m.Item))) continue;
+                recipes.Add(d with {Owned=counts.GetValueOrDefault(d.Item),Available=0,Needs=needs});
+            }
         }
         var food=me.BagItems.Where(i=>i.IsValid && i.ItemInfo.RequiredLevel<=me.Level &&
                 i.ItemInfo.BeginQuestId==0 && i.ItemInfo.Bond!=WoWItemBondType.Quest && Bonus((int)i.Entry))
@@ -82,13 +113,15 @@ internal sealed class Cooking
         var heat=ObjectManager.GetObjectsOfType<WoWGameObject>(true,false)
             .Where(o=>o.IsValid && o.Distance<=70 && fires.Value.Contains((int)o.Entry))
             .Select(o=>Observation.At(o.Location)).OrderBy(p=>p.Distance(Observation.At(me.Location))).ToArray();
-        return cached=new(raw[1]=="1",opened,raw[0]=="1",raw.Length>2 && int.TryParse(raw[2],out int skill)?skill:0,
-            food?.Item??0,food?.Count??0,heat,recipes.ToArray());
+        if(raw[1]!="1" && cached is {Open:true,Owned:true}) opened=false;
+        return cached=new(raw[1]=="1",opened,raw[0]=="1",raw.Length>3 && int.TryParse(raw[3],out int skill)?skill:0,
+            food?.Item??0,food?.Count??0,heat,recipes.ToArray(),raw[2]=="1");
     }
 
     private static bool SafeIngredient(LocalPlayer me,Snapshot s,int entry)=>entry>0 &&
         !s.Work!.Any(t=>t.Item==entry) && me.BagItems.Any(i=>i.IsValid && i.Entry==entry &&
-            i.ItemInfo is {ItemClass:WoWItemClass.TradeGoods,BeginQuestId:0} item &&
+            i.ItemInfo is {BeginQuestId:0} item && (item.ItemClass==WoWItemClass.TradeGoods ||
+                item.ItemClass==WoWItemClass.Consumable && FieldKitchenSafety.Staple(entry)) &&
             item.Bond!=WoWItemBondType.Quest && i.Quality<=WoWItemQuality.Common);
 
     public bool Execute(ActionPlan a,Snapshot s,LocalPlayer me)
@@ -107,11 +140,18 @@ internal sealed class Cooking
                 CastSpellByName(name)
                 return 1
                 """;
+        else if(a.Op==Op.LightCampfire && opened && FieldKitchenSafety.CanLight(s,k))
+            code=prelude+"""
+                local name=campfire()
+                if not name or not cooking() or UnitCastingInfo('player') or UnitChannelInfo('player') then return 0 end
+                CastSpellByName(name)
+                return 1
+                """;
         else if(a.Op==Op.CloseKitchen && opened && k.Open)
             code=prelude+"if not cooking() then return 0 end CloseTradeSkill() return 1";
         else if(a.Op==Op.Cook && opened && k.Open && k.Fires.Any(p=>p.Distance(s.Pos)<=8) &&
             k.Dishes.FirstOrDefault(d=>d.Item==a.Item && d.Available>0 && (d.Bonus || d.Trains)) is { } dish &&
-            dish.Materials.Length>0 && dish.Materials.All(id=>SafeIngredient(me,s,id)) && (s.Slots>=1 || dish.Owned>0))
+            FieldKitchenSafety.Cookable(s,dish) && dish.Materials.All(id=>SafeIngredient(me,s,id)))
         {
             code=prelude+$$"""
                 if not cooking() then return 0 end
@@ -121,8 +161,10 @@ internal sealed class Cooking
                     or GetItemCount({{a.Item}})~={{dish.Owned}} then return 0 end
                 local ingredients={ {{string.Join(",",dish.Materials)}} }
                 if GetTradeSkillNumReagents(i)~=#ingredients then return 0 end
+                local needed={ {{string.Join(",",dish.Needs!.Select(m=>m.Required))}} }
                 for j,id in ipairs(ingredients) do
-                    if item(GetTradeSkillReagentItemLink(i,j))~=id then return 0 end
+                    local _,_,qty=GetTradeSkillReagentInfo(i,j)
+                    if item(GetTradeSkillReagentItemLink(i,j))~=id or qty~=needed[j] or GetItemCount(id)<qty then return 0 end
                 end
                 DoTradeSkill(i,1)
                 return 1
@@ -130,7 +172,7 @@ internal sealed class Cooking
         }
         else if(a.Op==Op.EatBuff && s.SpareMeal && k.Food==a.Item && a.Item>0 && Bonus(a.Item) &&
             s.Bag is {Eating:false,Drinking:false})
-            code=prelude+$"if fed() or GetItemCount({a.Item})<2 then return 0 end UseItemByName({a.Item}) return 1";
+            code=prelude+$"if fed() or GetItemCount({a.Item})<{Math.Min(2,k.Count)} then return 0 end UseItemByName({a.Item}) return 1";
         else return false;
         if(Lua.GetReturnVal<int>(code,0)!=1) return false;
         if(a.Op==Op.OpenKitchen) opened=true;

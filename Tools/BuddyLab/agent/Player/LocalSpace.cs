@@ -1,12 +1,14 @@
 internal sealed class LocalSpace(bool offline=false)
 {
     private readonly List<(Point p,double end)> walls=[];
+    internal const string Reroute="новый коридор после обхода";
     private Point? side;
-    private double sideUntil,lastIssue=-1;
+    private bool shorter;
+    private double sideUntil,lastIssue=-1,observedAt;
     private Terrain map=null!;
     private int changes;
     public void Start(Terrain terrain){map=terrain;Cancel();}
-    public void Cancel(){ side=null;changes=0; }
+    public void Cancel(){ side=null;shorter=false;changes=0; }
     public IEnumerable<Point> Walls(double now)
     {
         walls.RemoveAll(w=>w.end<now);
@@ -48,8 +50,17 @@ internal sealed class LocalSpace(bool offline=false)
     }
     public (Point? step,string? issue) Follow(Snapshot s,Corridor path)
     {
-        if(side.HasValue && (s.Pos.Flat(side.Value)<1.1f || s.Time>=sideUntil))
-        {side=null;return (null,"новый коридор после обхода");}
+        bool paused=FieldProgress.Paused(s);
+        if(side!=null && paused) sideUntil+=Math.Max(0,s.Time-observedAt);
+        observedAt=s.Time;
+        if(side is { } interim && (s.Pos.Flat(interim)<1.1f || s.Time>=sideUntil))
+        {
+            side=null;
+            // A point on the original segment has not changed the corridor.
+            bool resume=shorter && s.Pos.Flat(interim)<1.1f;
+            shorter=false;
+            if(!resume) return (null,Reroute);
+        }
         Point? next=side;
         if(next==null)
         {
@@ -59,7 +70,7 @@ internal sealed class LocalSpace(bool offline=false)
         }
         Point target=next.Value;
         var r=s.Motion;
-        bool rejected=r!=null && r.Start!=lastIssue && r.State is "blocked" or "stalled" &&
+        bool rejected=!paused && r!=null && r.Start!=lastIssue && r.State is "blocked" or "stalled" &&
             r.Requested.Flat(target)<1.5f;
         var enemies=s.Units.Where(u=>!u.Dead && u.Hostile && u.Id!=path.Goal.Id).Select(u=>s.Ahead(u));
         bool avoidGroup=offline && side==null && !s.Combat && path.RiskAhead(s);
@@ -69,10 +80,32 @@ internal sealed class LocalSpace(bool offline=false)
         if(rejected)
         {
             lastIssue=r!.Start;
+            // A long chord can clip the crest of a ramp. Try one shorter
+            // segment before marking the far end as a wall. The adapter
+            // still probes both shoulders and all footholds on this step.
+            if(side==null && !danger && r.State=="blocked" && r.Obstacles.Length>0 &&
+                r.Obstacles.Min(p=>p.Flat(s.Pos)) is >2f and var hit && target.Flat(s.Pos)>4)
+            {
+                var near=s.Pos.Toward(target,Math.Min(3,hit-.75f));
+                try
+                {
+                    var foot=map.Ground(near);
+                    if(foot.Flat(s.Pos)>1.1f && foot.Flat(near)<.2f && Math.Abs(foot.Z-near.Z)<1 && map.Straight(s.Pos,foot) &&
+                        !Passage.Unsafe(s,foot,path.Goal.Id))
+                    {
+                        side=foot;
+                        shorter=true;
+                        sideUntil=s.Time+1.65;
+                        return (foot,null);
+                    }
+                }
+                catch(InvalidDataException) { /* unsupported approach, use normal avoidance */ }
+            }
             foreach(var p in r.Obstacles.Append(target))
                 if(!walls.Any(w=>w.p.Flat(p)<.45f)) {walls.Add((p,s.Time+17));obstacles.Add(p);}
         }
         if(++changes>3) return (null,"нет свободного сектора");
+        shorter=false;
         side=Alternative(s,target,obstacles.Concat(enemies).ToArray(),path.Goal.Id,avoidGroup);
         sideUntil=s.Time+1.65;
         return side==null?(null,"проход занят"):(side,null);

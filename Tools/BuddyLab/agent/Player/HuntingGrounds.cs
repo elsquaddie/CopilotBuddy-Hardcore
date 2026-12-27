@@ -3,8 +3,9 @@
 internal sealed class HuntingGrounds
 {
     private readonly Dictionary<ulong,(Actor view,double time)> seen=[];
-    private readonly List<(Point pos,double until)> hazards=[];
+    private readonly List<(Point pos,double until,bool routeOnly)> hazards=[];
     private readonly Dictionary<(int entry,Point point),double> searched=[];
+    private readonly Dictionary<(int entry,Point point),double> guarded=[];
     // Negative observations are evidence of exploration, even if a long search
     // has not yet produced another quest item.
     public long Scans {get;private set;}
@@ -15,7 +16,7 @@ internal sealed class HuntingGrounds
     private (Goal goal,int entry)[] cached=[];
     private Task<(Goal goal,int entry)[]>? pending;
     private int revision,scheduled;
-    private int? journal;
+    private (int level,int groups,int work)? journal;
     private Point center;
     private double requested;
     private bool inline;
@@ -25,7 +26,11 @@ internal sealed class HuntingGrounds
         index=Task.FromResult(data);
         inline=true;
     }
-    public bool Loading=>pending!=null || index is {IsCompleted:false};
+    // A completed area load is not yet a completed search. Between observation
+    // ticks the planner must not leave the district on an empty initial cache.
+    private bool awaitingIndex;
+    public bool Loading=>pending!=null || index is {IsCompleted:false} ||
+        awaitingIndex && index is {IsCompletedSuccessfully:true};
 
     public void Observe(Snapshot s)
     {
@@ -37,6 +42,7 @@ internal sealed class HuntingGrounds
             seen.Clear();
             hazards.Clear();
             searched.Clear();
+            guarded.Clear();
             tooStrong.Clear();
             cached=[];
             pending=null;
@@ -47,6 +53,18 @@ internal sealed class HuntingGrounds
             index=Task.Run(()=>AreaIndex.Load(current));
         }
         hazards.RemoveAll(h=>h.until<s.Time);
+        foreach(var key in guarded.Where(p=>p.Value<=s.Time).Select(p=>p.Key).ToArray()) guarded.Remove(key);
+        // Remember the observed resource, not the player's location when
+        // turning away. Losing sight of the guards is not evidence of safety.
+        foreach(var node in s.Resources??[])
+        {
+            if(node.Cache || !s.Work.Any(w=>w.Current<w.Need && w.Objects.Contains(node.Entry))) continue;
+            var key=(node.Entry,node.Pos);
+            if(s.Units.Any(u=>u.Hostile && !u.Dead &&
+                Math.Min(u.Pos.Flat(node.Pos),s.Ahead(u).Flat(node.Pos))<Passage.Buffer(u)))
+                guarded[key]=s.Time+180;
+            else if(node.Pos.Distance(s.Pos)<=40) guarded.Remove(key);
+        }
         if(searched.Count>0)
             foreach(var key in searched.Where(e=>e.Value<=s.Time).Select(e=>e.Key).ToArray())
                 searched.Remove(key);
@@ -59,10 +77,9 @@ internal sealed class HuntingGrounds
             {
                 seen[u.Id]=(u,s.Time);
                 if(!s.Work.Any(w=>w.Creatures.Contains(u.Entry))) continue;
-                if(u.Free && !u.Elite && u.Level<=s.Level)
+                if(u.Free && !s.TooStrong(u) && u.Health>0)
                     tooStrong.RemoveAll(p=>p.entry==u.Entry && p.point.Flat(u.Pos)<20);
-                else if(u.Elite || u.Level>s.Level+1 ||
-                    u.Level>s.Level && s.Vitals is {MaxHealth:>0} v && u.Health>v.MaxHealth*1.10)
+                else if(s.TooStrong(u))
                 {
                     // This observation remains useful after leaving sight. A safe
                     // replacement, a level-up, or expiry makes the site eligible.
@@ -76,36 +93,42 @@ internal sealed class HuntingGrounds
         }
         if(!s.Combat && !s.Units.Any(u=>u.Attacker && !u.Dead)) Schedule(s);
     }
-    public void Avoid(Point point,double until)
+    public void Avoid(Point point,double until,bool routeOnly=false)
     {
-        hazards.Add((point,until));
+        hazards.Add((point,until,routeOnly));
         revision++;
         cached=[];
         next=0;
     }
-    public bool Unsafe(Point point,double time)=>hazards.Any(h=>time<h.until && h.pos.Flat(point)<68);
+    public bool Unsafe(Point point,double time,bool contact=false)=>hazards.Any(h=>
+        (!contact || !h.routeOnly) && time<h.until && h.pos.Flat(point)<68);
     // One in-flight spatial query. The worker only sees immutable observations
     // and never accesses the live controls, mutable memory or the navigation mesh.
     private void Schedule(Snapshot s)
     {
         var hash=new HashCode();
-        hash.Add(s.Level);hash.Add(s.Map);hash.Add(s.GroupMask);
         foreach(var p in s.Work!)
         {
             hash.Add(p.Quest);hash.Add(p.Item);hash.Add(p.Need);hash.Add(p.Current);
             foreach(int entry in p.Creatures) hash.Add(entry);
             foreach(int entry in p.Objects) hash.Add(entry);
         }
-        int state=hash.ToHashCode();
-        if(state!=journal || center.Distance(s.Pos)>85)
+        var state=(s.Level,s.GroupMask,hash.ToHashCode());
+        bool moved=center.Distance(s.Pos)>85;
+        if(state!=journal || moved)
         {
+            // Visibility can add/remove unrelated work. During the asynchronous
+            // refresh keep only leads whose source is still needed on this map.
+            cached=!moved && journal is { } old && old.level==s.Level && old.groups==s.GroupMask
+                ? cached.Where(x=>x.entry!=0 && s.Wants(x.goal.Quest,Math.Abs(x.entry),x.entry<0)).ToArray()
+                : [];
             center=s.Pos;
             journal=state;
-            cached=[];
             revision++;
             next=0;
         }
         Consume(s);
+        awaitingIndex=s.Work.Length>0 && index is {IsCompleted:false};
         if(s.Time<next || pending!=null || s.Work.Length==0 || index is not {IsCompletedSuccessfully:true}) return;
         var data=index.Result;
         var memory=seen.Values.Select(x=>x.view).ToArray();
@@ -143,7 +166,8 @@ internal sealed class HuntingGrounds
             var selected=index.Rank(part,s.Pos,s.Level,s.GroupMask,1800,seen,
                 p=>!avoid.Any(q=>q.Flat(p)<68) && !excluded.Any(x=>part.Creatures.Contains(x.entry) && x.point.Flat(p)<22)).OrderBy(x=>x.Score).Take(20).ToArray();
             foreach(var a in selected)
-                options.Add((new(Job.Search,part.Quest,a.Point,0,key+a.Key,a.Entry<0?3:5,a.Bias,Math.Max(0,-a.Entry)),a.Entry));
+                options.Add((new(Job.Search,part.Quest,a.Point,0,key+a.Key,a.Entry<0?3:5,a.Bias,Math.Max(0,-a.Entry))
+                    {High=a.High,Strong=a.Strong},a.Entry));
             if(selected.Length==0 && !index.HasSources(part))
                 for(int i=0;i<part.Sites.Length;i++)
                     options.Add((new(Job.Search,part.Quest,part.Sites[i],0,key+"profile"+i,5,35),0));
@@ -158,6 +182,7 @@ internal sealed class HuntingGrounds
         foreach(var (g,entry) in cached)
         {
             if(!unfinished.Contains(g.Quest) || Unsafe(g.Target,s.Time) ||
+                entry<0 && guarded.Keys.Any(k=>k.entry==-entry && k.point.Distance(g.Target)<3) ||
                 s.Units.Any(u=>u.Hostile && !u.Dead && Math.Min(u.Pos.Flat(g.Target),s.Ahead(u).Flat(g.Target))<Passage.Buffer(u))) continue;
             // A database spawn is only a lead. Once within observation range, an
             // empty site stays out of the rotation. An actual respawn wins immediately.

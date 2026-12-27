@@ -4,13 +4,14 @@ using System.Globalization;
 // Snapshot.Time and Receipt.At retain the v1 monotonic seconds on the wire.
 internal sealed record ControlTicket(string Name,int Seconds)
 {
-    public static ControlTicket? Parse(string text,string session,int pid,long now)
+    public static ControlTicket? Parse(string text,string session,int pid,long now,bool allowDelayedStop=false)
     {
         var parts=text.Trim().Split(' ');
         if(parts.Length!=5 || parts[0]!=session || parts[1]!=pid.ToString(CultureInfo.InvariantCulture) ||
-            !long.TryParse(parts[2],out var expires) || expires<now || expires>now+15 ||
+            !long.TryParse(parts[2],out var expires) || expires>now+15 ||
+            expires<now && !(allowDelayedStop && parts[3]=="stop") ||
             !int.TryParse(parts[4],out var seconds)) return null;
-        if(parts[3]!="stop" && (seconds<1 || seconds>(parts[3]=="level"?900:180))) return null;
+        if(parts[3]!="stop" && !(parts[3] is "f31" or "field-external" && seconds==0) && (seconds<1 || seconds>(parts[3]=="level"?900:180))) return null;
         return new(parts[3],seconds);
     }
 }
@@ -88,6 +89,11 @@ internal static class DecisionV2
             schema_version=Schema,source="bridge",run,hero_id=hero,seq=s.Seq,snapshot_id=Id(s.Seq),@event="decision",
             decision_id=id,command_id=id,ms=r.At*1000,snapshot_ms=s.Time*1000,
             age_ms=double.IsFinite(ageMs)?(double?)ageMs:null,action=a.Op.ToString(),reason=a.Reason,
+            combat=s.Combat,hp_pct=s.Hp,mana_pct=s.Mana,damage_events=s.CombatTotals?.DamageEvents,
+            damage_total=s.CombatTotals?.Damage,self_healing=s.CombatTotals?.SelfHealing,
+            direct_source_id=s.RecentEnemyHit?s.HitBy.ToString(CultureInfo.InvariantCulture):null,hit_ms=s.RecentEnemyHit?s.MobHitAt*1000:(double?)null,
+            casting_id=s.Vitals?.CastingId,stunned=s.Vitals?.Stunned,rooted=s.Vitals?.Rooted,
+            gcd=s.Vitals?.Gcd,auto_attack=s.AutoAttacking,
             alternatives,confidence=(double?)null,reconsider="next_snapshot_or_stop",target_id=Target(a,hero),
             quest_id=a.Quest>0?(int?)a.Quest:null,destination_yd=a.Point,
             spell_id=k?.Base,rank_spell_id=a.Spell>0?(int?)a.Spell:null,rank=k?.RankLabel,
@@ -98,11 +104,42 @@ internal static class DecisionV2
     }
 }
 
+// The GCD can appear before CastingId. During that gap a move cancels a
+// stationary heal. Dispatch is evidence of an attempt, never of HP restored.
+internal sealed class HealStartup
+{
+    internal const double StartWindow=.48;
+    private int rank,map;
+    private double until;
+
+    internal void Sent(Snapshot s,Receipt receipt)
+    {
+        if(!receipt.Issued || receipt.Command.Op!=Op.Heal ||
+            s.Vitals?.Skills.FirstOrDefault(k=>k.Rank==receipt.Command.Spell) is not
+                {Base:5185 or 8936,CastMs:>0} skill) return;
+        rank=skill.Rank;
+        map=s.Map;
+        until=receipt.At+StartWindow;
+    }
+
+    internal bool Pending(Snapshot s)
+    {
+        if(rank==0) return false;
+        if(s.Map==map && s.Time<until && !s.Casting && !s.Dead &&
+            s.Vitals is {Stunned:false,Silenced:false} &&
+            s.Signals?.Any(e=>e.Rank==rank && (e is {Target:0,Kind:"heal"} or {Kind:"interrupted"}))!=true)
+            return true;
+        rank=0;
+        return false;
+    }
+}
+
 // A named handle enforces one adapter per character even across processes. Unlike
 // ownership of a thread mutex, the lifetime of this handle can end on the Stop thread.
 internal sealed class ExecutionLane : IDisposable
 {
     private readonly Mutex lease;
+    private readonly HealStartup healing=new();
     private readonly object sync=new();
     private volatile bool stopped;
     public ExecutionLane(string key)
@@ -117,6 +154,14 @@ internal sealed class ExecutionLane : IDisposable
         stopped=true;
         lock(sync) lease.Dispose();
     }
+    // Restoring the second game tick must not discard a freshly validated
+    // self-heal. A lost tick or a change of window mode still invalidates it.
+    internal static bool SameWindow(Snapshot s,Snapshot f,ActionPlan action)=>s.Window==f.Window ||
+        action is {TelemetryDefense:true,Op:Op.Heal,Id:0} &&
+        (s.Window,f.Window) is (FieldWindow.TelemetryPending,FieldWindow.TelemetryReady) or
+            (FieldWindow.MinimizedPending,FieldWindow.MinimizedReady) &&
+        FieldSafety.Background(f) && FieldSafety.DefenseAllowed(s,action) && FieldSafety.DefenseAllowed(f,action);
+
     internal static bool Current(Snapshot s,Snapshot f,Answer answer)
     {
         if(answer.Seq!=s.Seq || f.Seq<=s.Seq || !double.IsFinite(f.Time) || f.Time<s.Time || f.Dead || f.Blocked ||
@@ -126,16 +171,33 @@ internal sealed class ExecutionLane : IDisposable
             s.Ui.Pane!=f.Ui.Pane || s.Ui.Quest!=f.Ui.Quest || s.Form!=f.Form ||
             !(s.Journal??[]).SequenceEqual(f.Journal??[])) return false;
         var a=answer.Action;
+        if(a.Op==Op.Kite && s.Units.Any(u=>u.Id==a.Id && u.Rooted) &&
+            (!f.Units.Any(u=>u.Id==a.Id && u.Attacker && !u.Dead && u.Rooted) ||
+             !f.Units.Any(u=>u.Id!=a.Id && u.Attacker && !u.Dead))) return false;
+        if(a.Op is Op.MakeRoom or Op.MergeWater or Op.Potion or Op.Bandage or Op.OpenAid or Op.MakeBandage or Op.CloseAid &&
+            (!FieldSafety.Allowed(s,a) || !FieldSafety.Allowed(f,a))) return false;
+        if(!SameWindow(s,f,a) || s.Window is FieldWindow.MinimizedReady or FieldWindow.TelemetryReady &&
+            (!FieldSafety.Background(s) || !FieldSafety.Background(f))) return false;
+        if((a.HuntApproach || a.Op==Op.Walk && a.GuardedSource!=0) &&
+            (a.Op!=Op.Walk || !FieldSafety.Allowed(f,a))) return false;
+        if(a.Op==Op.CloseRange && (!FieldSafety.Allowed(s,a) || !FieldSafety.Allowed(f,a))) return false;
+        if(a.Op==Op.Cast && a.Forecast!=null && (s.CarefulHunt || f.CarefulHunt) &&
+            (!f.CarefulHunt || s.Level!=f.Level ||
+             s.Units.FirstOrDefault(u=>u.Id==a.Id)?.Level!=f.Units.FirstOrDefault(u=>u.Id==a.Id)?.Level ||
+             !FieldSafety.Opening(f,a))) return false;
+        if(a.TrailOrigin!=null && (s.HitBy!=f.HitBy || !FieldSafety.Allowed(f,a))) return false;
+        if(a.TelemetryDefense && (!FieldSafety.DefenseAllowed(s,a) || !FieldSafety.DefenseAllowed(f,a))) return false;
         if(a.Op is Op.Cast or Op.Focus or Op.Melee && !f.Units.Any(u=>u.Id==a.Id && !u.Dead)) return false;
         if(a.Op is not (Op.Heal or Op.Cast or Op.Stomp)) return true;
         var skill=f.Vitals?.Skills.FirstOrDefault(k=>k.Rank==a.Spell);
+        if(a.Op==Op.Heal && skill?.Base==774 && !FieldSafety.SelfHeal(f,774)) return false;
         return skill!=null && skill.Ready && skill.Cost<=f.Vitals!.Mana &&
             s.Vitals?.Skills.Any(k=>k.Rank==a.Spell && k.Base==skill.Base)==true;
     }
     // No adapter or clock reads. Offline replay uses this same final guard.
     internal static string Check(Snapshot f,ActionPlan a,double now,double ageMs,bool valid,bool stopped)
     {
-        var gate=DecisionV2.Gate(ageMs,valid,stopped:stopped);
+        var gate=DecisionV2.Gate(ageMs,valid && (!a.TelemetryDefense || ageMs<250),stopped:stopped);
         if(gate=="ready" && a.Op is Op.Cast or Op.Heal or Op.Stomp &&
             f.Vitals?.Skills.FirstOrDefault(k=>k.Rank==a.Spell) is { } spell)
         {
@@ -157,8 +219,13 @@ internal sealed class ExecutionLane : IDisposable
             if(clock!=null) ageMs=(now-s.Time)*1000;
             var a=answer.Action;
             var gate=Check(f,a,now,ageMs,valid,stopped || cancelledNow);
+            bool starting=healing.Pending(f);
+            if(gate=="ready" && a.Op is Op.Walk or Op.Kite or Op.Escape or Op.CloseRange && (starting || f.Casting))
+                gate="busy";
             string effect=gate!="ready"?gate:preview?"preview":send(a);
-            return new(s.Seq,answer.Action,effect,clock?.Invoke()??now,ageMs);
+            var receipt=new Receipt(s.Seq,answer.Action,effect,clock?.Invoke()??now,ageMs);
+            healing.Sent(f,receipt);
+            return receipt;
         }
     }
 }

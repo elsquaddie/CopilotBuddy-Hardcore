@@ -44,30 +44,45 @@ internal sealed class Equipment
     // from sale even when the automatic swap deliberately leaves it in the bag.
     public static bool WouldImprove(LocalPlayer me,WoWItem item)
     {
-        if(me.Inventory?.Equipped is not { } worn || item.ItemInfo is not { } info) return true;
-        if(!me.CanEquipItem(item)) return false;
+        if(!item.IsValid || me.Inventory?.Equipped is not { } worn || item.ItemInfo is not { } info) return true;
         var slots=InventoryManager.GetInventorySlotsByEquipSlot(info.InventoryType);
         if(slots.Count==0) return true;
-        return slots.Any(slot=>Suitable(slot,info.InventoryType,worn) &&
-            druid.EvaluateItem(info)>druid.EvaluateItem(worn.GetItemBySlot((uint)slot-1)?.ItemInfo)+.25f);
+        float score=druid.EvaluateItem(info);
+        if(!float.IsFinite(score)) return true;
+        foreach(var slot in slots)
+        {
+            if(!Suitable(slot,info.InventoryType,worn)) continue;
+            var old=worn.GetItemBySlot((uint)slot-1);
+            if(old!=null && (!old.IsValid || old.ItemInfo==null)) return true;
+            float gain=score-druid.EvaluateItem(old?.ItemInfo);
+            if(!float.IsFinite(gain) || gain>.25f) return true;
+        }
+        return false;
     }
 
     public static Upgrade? Improve(LocalPlayer me,WoWItem item)
     {
-        if(me.Inventory?.Equipped is not { } worn || !item.IsValid ||
+        if(!item.IsValid || me.Inventory?.Equipped is not { } worn ||
            item.ItemInfo is not { ItemClass:WoWItemClass.Armor or WoWItemClass.Weapon,BeginQuestId:0 } info ||
            info.Bond==WoWItemBondType.Quest || item.IsUniqueEquipped ||
            !item.IsSoulbound && info.Bond is not (WoWItemBondType.None or WoWItemBondType.OnPickup)) return null;
+        // The SDK's native equip probe can fault while a bag is changing.
+        // Read only metadata and known skills here. The game checks the swap.
+        if(!WearRules.Matches((int)me.Class,(int)me.Race,me.Level,(int)info.RequiredLevel,
+            info.AllowedClasses,info.AllowedRaces)) return null;
+        bool weapon=info.ItemClass==WoWItemClass.Weapon;
+        int skill=weapon?WearRules.WeaponSkill(info.SubClassId):ArmorIndex.Skill(info.SubClassId);
+        if(skill>0 ? me.GetSkill(skill)==null : weapon || info.SubClassId!=0) return null;
         float score=druid.EvaluateItem(info);
         Upgrade? best=null;
         foreach(var slot in InventoryManager.GetInventorySlotsByEquipSlot(info.InventoryType))
         {
             if(!Suitable(slot,info.InventoryType,worn)) continue;
             var old=worn.GetItemBySlot((uint)slot-1);
-            if(old?.Entry==item.Entry || old!=null && old.ItemInfo==null) continue;
+            if(old!=null && (!old.IsValid || old.Entry==item.Entry || old.ItemInfo==null)) continue;
             float gain=score-druid.EvaluateItem(old?.ItemInfo);
             if(!float.IsFinite(gain) || gain<=(best?.Gain??.25f)) continue;
-            if(!Locate(me,item.Guid,out _,out _) || !me.CanEquipItem(item)) return null;
+            if(!Locate(me,item.Guid,out _,out _)) return null;
             best=new((int)item.Entry,(int)slot,(int)(old?.Entry??0),item.Guid,gain);
         }
         return best;
@@ -77,7 +92,7 @@ internal sealed class Equipment
     {
         if(me.Combat || me.IsCasting || me.IsFalling) return null;
         if(time<nextScan) return best;
-        nextScan=time+2;
+        nextScan=time+4;
         var items=me.BagItems.Where(i=>i.IsValid).ToArray();
         Weapon=(int)(me.Inventory?.Equipped?.MainHand?.Entry??0);
         Weapons=items.Where(i=>i.ItemInfo?.ItemClass==WoWItemClass.Weapon).Select(i=>(int)i.Entry).ToArray();
@@ -91,12 +106,12 @@ internal sealed class Equipment
         if(item==null || Improve(me,item)!=upgrade || me.IsFalling) return false;
         if(!Locate(me,item.Guid,out int bag,out int slot)) return false;
         string command=$"""
-            if CursorHasItem() or UnitAffectingCombat('player') then return 0 end
+            if not UnitExists('player') or CursorHasItem() or UnitAffectingCombat('player') then return 0 end
             local bag,slot={bag},{slot}
             local link=GetContainerItemLink(bag,slot) or ''
             local old=GetInventoryItemLink('player',{upgrade.Slot}) or ''
             local _,_,locked=GetContainerItemInfo(bag,slot)
-            if locked or tonumber(link:match('item:(%d+)'))~={upgrade.Item}
+            if locked or not IsEquippableItem(link) or tonumber(link:match('item:(%d+)'))~={upgrade.Item}
                 or (tonumber(old:match('item:(%d+)')) or 0)~={upgrade.Old} then return 0 end
             PickupContainerItem(bag,slot)
             if not CursorHasItem() then return 0 end

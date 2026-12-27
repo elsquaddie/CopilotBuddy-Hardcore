@@ -1,14 +1,50 @@
 using System.Globalization;
 
+internal sealed record CombatTotals(long Damage=0,long Overkill=0,long SelfHealing=0,long Overheal=0,
+    long DamageEvents=0,long HealEvents=0)
+{
+    // Wrath CLEU has eight common fields. The spell prefix adds three,
+    // environmental damage one and melee swings none.
+    internal CombatTotals Include(object[] args,ulong owner)
+    {
+        if(owner==0 || args.Length<10 || args[1] is not string kind ||
+            !SpellSignal.GuidValue(args[5],out var target) || target!=owner) return this;
+        bool heal=kind is "SPELL_HEAL" or "SPELL_PERIODIC_HEAL";
+        int offset=kind switch {
+            "SWING_DAMAGE"=>8, "ENVIRONMENTAL_DAMAGE"=>9,
+            "SPELL_DAMAGE" or "RANGE_DAMAGE" or "SPELL_PERIODIC_DAMAGE" or
+                "DAMAGE_SHIELD" or "SPELL_HEAL" or "SPELL_PERIODIC_HEAL"=>11,
+            _=>-1
+        };
+        if(offset<0 || args.Length<=offset+1 ||
+            args[offset] is not double amount || !(amount>=0 && amount<=int.MaxValue) || amount!=(int)amount ||
+            args[offset+1] is not double excess || !(excess>=(heal?0:-1) && excess<=amount) || excess!=(int)excess)
+            return this;
+        if(!heal) return this with {Damage=Damage+(int)amount,Overkill=Overkill+Math.Max(0,(int)excess),
+            DamageEvents=DamageEvents+1};
+        return SpellSignal.GuidValue(args[2],out var caster) && caster==owner?
+            this with {SelfHealing=SelfHealing+(int)amount,Overheal=Overheal+(int)excess,HealEvents=HealEvents+1}:this;
+    }
+}
+
 // Small, non-identifying subset of Wrath combat events. Ignore unknown formats.
 // Destination 0 is self. Null is reserved for an interrupted own cast with no target in the event.
 internal sealed record SpellSignal(int Rank,ulong? Target,string Kind)
 {
-    private static bool GuidValue(object value,out ulong guid)
+    internal static bool GuidValue(object value,out ulong guid)
     {
         guid=0;
         return value is string id && id.StartsWith("0x",StringComparison.OrdinalIgnoreCase) &&
             ulong.TryParse(id.AsSpan(2),NumberStyles.HexNumber,CultureInfo.InvariantCulture,out guid);
+    }
+    // Only new direct NPC hits authorize recovery onto a known trail.
+    // A bleed, reflected spell, fall or old combat flag cannot identify a pursuer.
+    internal static ulong DirectAttacker(object[] args,ulong owner)
+    {
+        if(owner==0 || args.Length<10 || !GuidValue(args[5],out var victim) || victim!=owner ||
+            !GuidValue(args[2],out var unit) || unit>>48!=0xF130) return 0;
+        int amount=args[1] switch {"SWING_DAMAGE"=>8,"SPELL_DAMAGE" or "RANGE_DAMAGE"=>11,_=>-1};
+        return amount>=0 && args.Length>amount && args[amount] is double hit && hit is >0 and <=int.MaxValue ? unit:0;
     }
     public static SpellSignal? Decode(object[] args,ulong owner)
     {
@@ -30,6 +66,80 @@ internal sealed record SpellSignal(int Rank,ulong? Target,string Kind)
 }
 
 internal sealed record Resolution(long Seq,string Result,string Evidence);
+
+// The adapter sees the live snapshot just before dispatch. Player must keep
+// the original quote instead of treating the first readback as its baseline.
+internal static class ServiceEvidence
+{
+    internal const double CraftSeconds=8,MealSeconds=17;
+
+    internal static int Count(Snapshot s,ActionPlan a)=>a.Op==Op.StockWater ? s.Bag?.Water??-1 :
+        s.Camp?.Kitchen?.Dishes.FirstOrDefault(d=>d.Item==a.Spell)?.Needs?
+            .FirstOrDefault(n=>n.Item==a.Item)?.Owned??-1;
+
+    internal static string? Read(Snapshot before,Snapshot now,ActionPlan a)
+    {
+        if(now.Dead || before.Map!=now.Map || before.Camp is not {} old || now.Camp is not {} town)
+            return null;
+        long cost=(long)old.Coins-town.Coins;
+        return a.Op switch
+        {
+            Op.MakeRoom when a.Sale is { } discarded && before.Slots==0 && now.Slots>0 &&
+                old.Junk.Contains(discarded) && !town.Junk.Any(j=>j.Guid==discarded.Guid) && cost==0=>"space_freed",
+            Op.MergeWater when a.Merge is { } merge && old.Merge==merge && town.Merge!=merge &&
+                before.Bag is {Water:>=0} first && first.Water==now.Bag?.Water &&
+                now.Slots>before.Slots && cost==0=>"water_stacked",
+            Op.Sell when a.Sale is {Count:>0,Price:>0} sale && old.Junk.Contains(sale) &&
+                !town.Junk.Any(j=>j.Guid==sale.Guid) && -cost==(long)sale.Price*sale.Count=>"sale_paid",
+            Op.StockWater or Op.StockReagent when a.Pack is {Quantity:>0,Price:>0} pack &&
+                cost==pack.Price && Stocked(before,now,a,pack)=>"stock_paid",
+            Op.BuyBag when a.Pouch is {Owned:0} buy && old.Pouch==buy && cost==buy.Price &&
+                town.Pouch is {Owned:1} bought && bought.Item==buy.Item=>"bag_paid",
+            Op.EquipBag when a.Pouch is { } fit && old.Pouch==fit && cost==0 &&
+                town.Pouch?.EquippedFrom(fit)==true=>"bag_equipped",
+            Op.Equip when before.Bag?.Wear is {Slot:>0} u && a.Item==u.Item && u.Old!=u.Item &&
+                before.Bag.Equipped?.ElementAtOrDefault(u.Slot-1)==u.Old &&
+                now.Bag?.Equipped?.ElementAtOrDefault(u.Slot-1)==u.Item=>"gear_equipped",
+            Op.BuyRecipe when a.Book is {Owned:false} buy && cost==buy.Price &&
+                old.Recipes?.Contains(buy)==true && town.Recipes?.Any(b=>b.Item==buy.Item &&
+                    b.Spell==buy.Spell && b.Owned)==true=>"recipe_paid",
+            Op.StudyRecipe when a.Book is {Owned:true,Known:false} used &&
+                old.Recipes?.Contains(used)==true && town.Recipes?.Any(b=>b.Item==used.Item &&
+                    b.Spell==used.Spell && b.Known && !b.Owned)==true=>"recipe_known",
+            Op.Learn when a.Training is {} lesson && old.Lessons.Contains(lesson) &&
+                cost==lesson.Price=>LessonReadback(old,town,now.Ui.Pane,a.Id,lesson),
+            Op.ConfirmHome when before.Bag is {BindPrompt:true} prior &&
+                now.Bag is {BindPrompt:false,Bind.Length:>1} bag && bag.Bind!=prior.Bind &&
+                bag.Bind==bag.Area && town.Shops.Any(x=>x.Id==a.Id && x.Inn && x.Reach)=>"home_changed",
+            Op.Cook when town.Kitchen?.Dishes.FirstOrDefault(d=>d.Item==a.Item)?.Owned >
+                old.Kitchen?.Dishes.FirstOrDefault(d=>d.Item==a.Item)?.Owned=>"product_increased",
+            Op.EatBuff when old.Kitchen is {Fed:false,Count:>0} meal && meal.Food==a.Item &&
+                town.Kitchen is {Fed:true} fed && (fed.Food==meal.Food ? fed.Count==meal.Count-1 :
+                    meal.Count==1 && fed.Food==0 && fed.Count==0)=>"fed_after_portion",
+            _=>null
+        };
+    }
+
+    private static bool Stocked(Snapshot before,Snapshot now,ActionPlan a,WaterPack pack)
+    {
+        int count=Count(before,a);
+        return count>=0 && pack.Item==a.Item && Count(now,a)==count+pack.Quantity &&
+            (a.Op!=Op.StockWater || count+pack.Quantity<=WaterPack.Target);
+    }
+
+    private static string? LessonReadback(CampFrame old,CampFrame town,Pane pane,ulong owner,Lesson lesson)
+    {
+        if(lesson.Trade!=0)
+            return old.Skills?.Contains(lesson.Trade)==false && town.Skills?.Contains(lesson.Trade)==true
+                ?"profession_learned":null;
+        // Class token is a localized menu hash, not a spell ID. This proves
+        // that the offer and payment changed, not that a given spell is ready.
+        return pane==Pane.Trainer && town.Loaded &&
+            town.Shops.Any(x=>x.Id==owner && x.Reach && x.Trainer && x.Trade==0) &&
+            !town.Lessons.Any(x=>x.Token==lesson.Token)?"trainer_offer_removed":null;
+    }
+}
+
 internal sealed class EffectLedger
 {
     private sealed record Pending(Receipt Receipt,Snapshot Before,double Until);
@@ -37,8 +147,17 @@ internal sealed class EffectLedger
     public void Start(Receipt r,Snapshot before)
     {
         if(DecisionV2.Outcome(r)!="pending") return;
-        double cast=(before.Vitals?.Skills.FirstOrDefault(k=>k.Rank==r.Command.Spell)?.CastMs??0)/1000d;
-        pending.Add(new(r,before,r.At+cast+3));
+        // Passive readback horizon follows the existing action windows. This
+        // never delays dispatch or makes a command eligible for a retry.
+        double window=r.Command.Op switch
+        {
+            Op.Cook or Op.MakeBandage=>ServiceEvidence.CraftSeconds,
+            Op.EatBuff=>ServiceEvidence.MealSeconds,
+            Op.Cast or Op.Heal or Op.Stomp=>3+
+                (before.Vitals?.Skills.FirstOrDefault(k=>k.Rank==r.Command.Spell)?.CastMs??0)/1000d,
+            _=>3
+        };
+        pending.Add(new(r,before,r.At+window));
     }
     public IEnumerable<Resolution> End(string reason)
     {
@@ -51,22 +170,26 @@ internal sealed class EffectLedger
         if(pending.Count==0) yield break;
         // Each combat signal can settle at most one command.
         var signals=s.Signals?.ToList()??[];
+        // A single observed payment or inventory transition also has only
+        // one owner. Resolve overlaps now so the next identical snapshot
+        // cannot confirm a second copy of the same operation.
+        bool serviceUsed=false;
         foreach(var item in pending.ToArray())
         {
             var r=item.Receipt;
             if(s.Seq<=item.Before.Seq || s.Time<=r.At) continue;
-            var outcome=s.Time>item.Until?new Resolution(r.Seq,"unknown","expired"):Read(item,s,signals);
+            var outcome=s.Time>item.Until?new Resolution(r.Seq,"unknown","expired"):Read(item,s,signals,ref serviceUsed);
             if(outcome==null) continue;
             pending.Remove(item);
             yield return outcome;
         }
     }
-    private static Resolution? Read(Pending p,Snapshot s,List<SpellSignal> signals)
+    private static Resolution? Read(Pending p,Snapshot s,List<SpellSignal> signals,ref bool serviceUsed)
     {
         var r=p.Receipt;
         var a=r.Command;
         var before=p.Before;
-        if(a.Spell>0)
+        if(a.Spell>0 && a.Op is Op.Heal or Op.Cast or Op.Stomp)
         {
             ulong target=a.Op is Op.Heal or Op.Stomp?0:a.Id;
             var signal=signals.FirstOrDefault(e=>e.Rank==a.Spell &&
@@ -86,14 +209,25 @@ internal sealed class EffectLedger
             Op.Focus when before.Target!=a.Id && s.Target==a.Id=>"target_changed",
             Op.Accept when before.Status(a.Quest)==Stage.Absent && s.Status(a.Quest) is Stage.Active or Stage.Ready=>"journal_added",
             Op.Claim when before.Status(a.Quest) is Stage.Active or Stage.Ready && s.Status(a.Quest)==Stage.Rewarded=>"rewarded",
-            Op.Walk or Op.Kite or Op.Escape when a.Point is Point goal && before.Map==s.Map &&
+            Op.Walk or Op.Kite or Op.Escape or Op.CloseRange when a.Point is Point goal && before.Map==s.Map &&
                 before.Pos.Distance(goal)-s.Pos.Distance(goal)>.5f=>"progress_yd",
+            Op.Potion when before.Medicine is { } stock && s.Medicine is { } now &&
+                stock.Potion==a.Item && now.Potion==a.Item && now.Potions<stock.Potions=>"potion_used",
+            Op.Bandage when before.Medicine is {RecentlyTreated:false} && s.Medicine is {RecentlyTreated:true}=>"bandage_applied",
+            Op.OpenAid when before.Medicine is {Open:false} && s.Medicine is {Open:true}=>"first_aid_open",
+            Op.CloseAid when before.Medicine is {Open:true} && s.Medicine is {Open:false}=>"first_aid_closed",
+            Op.MakeBandage when before.Medicine is { } source && s.Medicine is { } product &&
+                source.Recipe==a.Item && product.Recipe==a.Item && product.Owned>source.Owned=>"bandage_made",
             Op.Drink when before.Bag?.Drinking==false && s.Bag?.Drinking==true=>"drinking",
             Op.Eat when before.Bag?.Eating==false && s.Bag?.Eating==true=>"eating",
             Op.Halt when before.Moving && !s.Moving=>"halted",
             _=>null
         };
-        return proof==null?null:new(r.Seq,"confirmed",proof);
+        if(proof!=null) return new(r.Seq,"confirmed",proof);
+        if(ServiceEvidence.Read(before,s,a) is not {} service) return null;
+        if(serviceUsed) return new(r.Seq,"unknown","ambiguous_service_readback");
+        serviceUsed=true;
+        return new(r.Seq,"confirmed",service);
     }
     private static string? Aura(ActionPlan a,Snapshot before,Snapshot now)
     {

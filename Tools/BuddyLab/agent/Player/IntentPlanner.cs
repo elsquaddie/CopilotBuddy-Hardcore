@@ -1,18 +1,14 @@
 internal sealed class IntentPlanner(bool rite,bool pair,CombatExperience? experience=null)
 {
     public QuestDistrict? District {get;set;}
+    internal FieldAtlas? Atlas {get;set;}
     public CombatExperience Memory {get;}=experience??CombatExperience.Load();
     private readonly Dictionary<ulong,double> risk=[];
+    private Snapshot? assessed;
     private double next;
     private readonly HuntingGrounds grounds=new();
-    private readonly Dictionary<(int entry,int level),double> hardFights=[];
-    public void Avoid(Snapshot s,double until)
-    {
-        grounds.Avoid(s.Pos,until);
-        foreach(var u in s.Units.Where(u=>u.Attacker && !u.Dead && u.Level>s.Level))
-            hardFights[(u.Entry,u.Level)]=s.Time+900;
-    }
-    private bool initialized;
+    public void Avoid(Snapshot s,double until)=>grounds.Avoid(s.Pos,until);
+    private bool initialized,underAttack;
     private double? chiefUnavailable;
     public void Prime(int map,AreaIndex index)=>grounds.Prime(map,index);
     public bool Loading=>grounds.Loading;
@@ -29,64 +25,81 @@ internal sealed class IntentPlanner(bool rite,bool pair,CombatExperience? experi
             if(rite && s.Chief is Stage.Active or Stage.Ready or Stage.Rewarded) Quests=[757,3376];
             initialized=true;
         }
-        if(s.Time<next) return;
+        // Throttle the spatial index independently of current combat risk.
+        bool fighting=s.Combat || s.Units.Any(u=>u.Attacker && !u.Dead);
+        if(s.Time<next && fighting==underAttack) return;
+        underAttack=fighting;
         next=s.Time+.25;
         grounds.Observe(s);
         Count++;
-        risk.Clear();
-        foreach(var a in s.Units.Where(a=>For(a,s)!=0 && !a.Dead))
-            risk[a.Id]=Risk(s,a);
         if(s.Work!=null) return;
         if(s.Chief==Stage.Active && s.Pos.Flat(World.Sharptusk.Sites[0])<55 &&
-            !s.Units.Any(u=>u.Entry==8554 && !u.Dead && u.Free && risk.GetValueOrDefault(u.Id)<1))
+            !s.Units.Any(u=>u.Entry==8554 && !u.Dead && u.Free && Risk(s,u)<1))
             chiefUnavailable??=s.Time;
         else if(s.Units.Any(u=>u.Entry==8554 && !u.Dead && u.Free)) chiefUnavailable=null;
     }
-    public bool ClearPatrol(Snapshot s,Actor mob,Point[] exit)
+    public bool ClearPatrol(Snapshot s,Actor mob,Point[] exit,bool resource=false)
     {
         foreach(var u in s.Units)
         {
             if(!u.Hostile || u.Dead || u.Id==mob.Id || s.ForecastPositions?.TryGetValue(u.Id,out var future)!=true) continue;
-            if(future.Flat(s.Pos)<Passage.Buffer(u)+5 || future.Flat(mob.Pos)<15) return false;
+            if(!resource && (future.Flat(s.Pos)<Passage.Buffer(u)+5 || Assistance.Risk(s,mob,u,15)) && !s.CanPullGroup(mob)) return false;
             var prev=s.Pos;
             foreach(var end in exit)
             {
-                if(Passage.Clearance(future,prev,end)<Passage.Buffer(u)+2) return false;
+                if(!s.ExitClearance(mob,u,future,prev,end)) return false;
                 prev=end;
             }
         }
         return true;
     }
-    public void SkipArea(Snapshot s,double seconds)=>grounds.Avoid(s.Pos,s.Time+seconds);
+    public void SkipArea(Snapshot s,double seconds,Point? site=null)=>grounds.Avoid(site??s.Pos,s.Time+seconds,routeOnly:true);
     private double Risk(Snapshot s,Actor a)
+    {
+        // Only shortlisted actors need a scan. A new actor, a moving patrol
+        // or different projected vitals must be evaluated on this snapshot.
+        if(!ReferenceEquals(assessed,s))
+        {
+            assessed=s;
+            risk.Clear();
+        }
+        if(!risk.TryGetValue(a.Id,out double cost)) risk[a.Id]=cost=Proximity(s,a);
+        return cost;
+    }
+    private static double Proximity(Snapshot s,Actor a)
     {
         double cost=0;
         foreach(var other in s.Units)
         {
-            if(!other.Hostile || other.Dead || other.Id==a.Id) continue;
+            if(other.Dead || other.Id==a.Id) continue;
             var pos=s.Ahead(other);
             float dist=Math.Min(pos.Flat(a.Pos),other.Pos.Flat(a.Pos));
             float social=Math.Clamp(10+(other.Level-s.Level)*1.25f,8,16);
-            if(dist<(s.Work==null?social:Math.Max(14,social)) || other.Pos.Flat(s.Pos)<(s.Work==null?Math.Clamp(other.Aggro,8,24):Passage.Buffer(other))) cost+=1;
-            else if(dist<social+6) cost+=.22;
+            if(Assistance.Risk(s,a,other,s.Work==null?social:Math.Max(14,social)) && !s.CanPullGroup(a) ||
+                other.Hostile && other.Pos.Flat(s.Pos)<(s.Work==null?Math.Clamp(other.Aggro,8,24):Passage.Buffer(other))) return 1;
+            // Distant observers affect order. They cannot add up to a veto.
+            if(other.Hostile && dist<social+6) cost=Math.Min(.9,cost+.22);
         }
         return cost;
     }
     public bool Combine(Snapshot s,int[] unfinished)=>s.Work!=null ? unfinished.Length>0 : rite && unfinished.Length>0 &&
         !(chiefUnavailable.HasValue && s.Time-chiefUnavailable>16 && s.Rite==Stage.Ready);
 
-    public double Cost(Snapshot s,Actor u)=>u.Pos.Distance(s.Pos)+risk.GetValueOrDefault(u.Id,1)*40+
+    public double Cost(Snapshot s,Actor u)=>u.Pos.Distance(s.Pos)+Risk(s,u)*40+
         (District?.Cost(s,u.Pos,u.Id)??0)+
         (s.Work==null?0:AreaIndex.LevelCost(u.Level,s.Level)+Memory.Caution(s,u.Pos,u.Entry))-
         (s.Work==null && u.Entry==8554?10:0);
-    public Actor[] Targets(Snapshot s,int[] unfinished,Travel travel)
+    internal bool SafeContact(Snapshot s,Actor u,Travel travel,bool contact=true)=>
+        !grounds.Unsafe(u.Pos,s.Time,contact) && travel.Allowed("hunt"+u.Id,s.Time) &&
+        (District?.Safe(s,u.Pos,u.Id)??true) && Risk(s,u)<1;
+    public Actor[] Targets(Snapshot s,int[] unfinished,Travel travel,bool contact=false)
     {
-        return s.Units.Where(u=>unfinished.Contains(For(u,s,unfinished)) && s.CanEngage(u) &&
-            !grounds.Unsafe(u.Pos,s.Time) && u.Pos.Distance(s.Pos)<(s.Work==null?65:90) &&
-            (u.Level<=s.Level || hardFights.GetValueOrDefault((u.Entry,u.Level))<=s.Time) &&
-            travel.Allowed("hunt"+u.Id,s.Time) && (District?.Safe(s,u.Pos,u.Id)??true) &&
-            risk.GetValueOrDefault(u.Id,1)<1 && !s.Units.Any(t=>t.Id!=u.Id && t.Hostile && !t.Dead &&
-            t.Pos.Flat(u.Pos)<8 && Math.Abs(t.Pos.Z-u.Pos.Z)<6))
+        return s.Units.Where(u=>unfinished.Contains(For(u,s,unfinished)) && (contact?s.CanPosition(u):s.CanEngage(u)) &&
+            u.Pos.Distance(s.Pos)<(contact?s.OpeningRange+8:s.Work==null?65:90) &&
+            SafeContact(s,u,travel,contact) &&
+            (s.Work==null || u.Level<=s.Level || s.Vitals==null ||
+                Memory.SoloDeficit(Encounter.Start(s,u))<=s.Hp-Forecast.SafetyReserve) &&
+            (s.CanPullGroup(u) || !s.Units.Any(t=>Assistance.Risk(s,u,t,8))))
             .OrderByDescending(u=>travel.ActiveKey=="hunt"+u.Id)
             .ThenBy(u=>Cost(s,u)).ToArray();
     }

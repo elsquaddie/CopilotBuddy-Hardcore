@@ -4,13 +4,16 @@ using System.Text.Json.Serialization;
 internal enum Stage { Unknown, Absent, Active, Ready, Rewarded, Failed }
 [JsonConverter(typeof(JsonStringEnumConverter<Pane>))]
 internal enum Pane { None, Gossip, Offer, Progress, Reward, Loot, Other, Merchant, Trainer }
+[JsonConverter(typeof(JsonStringEnumConverter<FieldWindow>))]
+internal enum FieldWindow { Normal, MinimizedPending, MinimizedReady, TelemetryPending, TelemetryReady }
 [JsonConverter(typeof(JsonStringEnumConverter<Op>))]
 internal enum Op
 {
     Wait, Stop, Walk, Halt, Interact, SelectOffer, SelectTurnIn, Accept, Continue, Claim,
     Close, Cast, Melee, Heal, TakeLoot, Done, CancelCast, Focus, Equip, Drink, Eat, Hearth,
     VisitVendor, VisitTrainer, ChooseService, Sell, Learn, LeaveService, Gather, VisitInn, ConfirmHome, BuyRecipe, StudyRecipe, InspectBook, Stomp, Escape, StockWater, OpenKitchen, Cook, CloseKitchen, EatBuff, BuyBag, EquipBag, Kite,
-    DiscoverFlight, VisitMaster, StudySkill, LeaveMaster
+    DiscoverFlight, VisitMaster, StudySkill, LeaveMaster, Mount, TravelForm, Dismount, StockReagent, OpenFlight, TakeFlight, CloseFlight, LightCampfire, UseQuestItem, Fish, Reel, CloseRange,
+    MergeWater, MakeRoom, LeaveLoot, Potion, Bandage, MakeBandage, OpenAid, CloseAid
 }
 
 internal sealed record Ability(int Base,int Rank,int Cost,int CastMs,float Range,bool Ready=true,
@@ -23,7 +26,11 @@ internal sealed record Ability(int Base,int Rank,int Cost,int CastMs,float Range
 }
 internal sealed record Choice(int Index,int Item,int Score,bool Usable);
 internal sealed record Vision(long Frames,double Fps,double AgeMs,double Motion,double Left,double Center,
-    double Right,int NameBands,int Markers,bool Repeated,Pin[]? Pins=null);
+    double Right,int NameBands,int Markers,bool Repeated,Pin[]? Pins=null)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public long CapturedAt {get;init;}
+}
 internal sealed record Pin(float East,float North);
 internal sealed record Minimap(float Left,float Top,float Radius,float Aspect,int Zoom,bool Rotates,bool Indoors);
 internal sealed record Source(ulong Id,int Entry,Point Pos,bool Object=false,bool Reach=false,
@@ -34,8 +41,15 @@ internal sealed record Supplies(bool CanHearth,string Bind,int Drink,bool Drinki
     int Weapon=0,int[]? Weapons=null,int[]? Equipped=null,string Area="",bool BindPrompt=false,int Water=-1);
 internal sealed record BagModel(int Item,int Capacity,int Price,int[] Vendors);
 internal sealed record BagState(int Item,int Capacity,int ListPrice,int EmptySlot,int Equipped,int Owned,int Storage,
-    int MerchantSlot=0,int Price=0)
+    int MerchantSlot=0,int Price=0,string? WornSlots=null)
 {
+    [JsonIgnore] public bool CanEquip=>Owned>0 && Capacity is >=4 and <=36 && Item>0 && EmptySlot is >=20 and <=23 &&
+        (WornSlots==null || At(EmptySlot)==0);
+    private int At(int slot)=>WornSlots?.Split('/') is {Length:4} ids && slot is >=20 and <=23 &&
+        int.TryParse(ids[slot-20],out int n)?n:-1;
+    public bool EquippedFrom(BagState before)=>before.CanEquip && Storage==before.Storage+before.Capacity &&
+        (WornSlots!=null ? At(before.EmptySlot)==before.Item :
+            before.WornSlots==null && Item==before.Item && Equipped==before.Equipped+1 && Owned==before.Owned-1);
     public bool CanBuy(Snapshot s)=>s.Calm && !s.Returning && !s.Guarding && Owned==0 && Equipped==0 &&
         EmptySlot is >=20 and <=23 && MerchantSlot>0 && Item>0 && Capacity>=6 && s.Slots>0 &&
         Price>0 && Price<=ListPrice && Price<=s.Camp?.Coins;
@@ -66,12 +80,31 @@ internal sealed record WaterPack(int Slot,int Item,int Price,int Quantity)
 }
 internal sealed record Shop(ulong Id,int Entry,Point Pos,bool Reach,bool Vendor,bool Trainer,bool Inn=false,int Trade=0);
 internal sealed record Junk(ulong Guid,int Item,int Bag,int Slot,int Count,int Price,int Quality=0,string Kind="junk");
+internal sealed record DrinkStack(ulong Guid,int Item,int Bag,int Slot,int Count);
+internal sealed record WaterMove(DrinkStack From,DrinkStack To)
+{
+    private static bool Valid(DrinkStack x)=>x is {Guid:>0,Bag:>=0 and <=4,Slot:>0,Count:>0 and <20} &&
+        WaterPack.Standard(x.Item);
+    [JsonIgnore] public bool Fits=>Valid(From) && Valid(To) && From.Item==To.Item && From.Guid!=To.Guid &&
+        (From.Bag,From.Slot)!=(To.Bag,To.Slot) && From.Count<=To.Count;
+    internal static WaterMove? Choose(IEnumerable<DrinkStack> items)=>items.Where(Valid).GroupBy(x=>x.Item)
+        .Where(g=>g.Count()>1).Select(g=>g.OrderBy(x=>x.Count).ThenBy(x=>x.Guid).ToArray())
+        .Select(g=>new WaterMove(g[0],g[^1])).Where(m=>m.Fits)
+        .OrderByDescending(m=>m.From.Count+m.To.Count<=20).FirstOrDefault();
+}
 internal sealed record Lesson(int Index,int Token,string Name,int Price,int Trade=0);
 internal sealed record Recipe(int Vendor,Point Position,int Item,int Spell,int Skill,int Required,int Rank,
     int Price,int Slot,bool Owned,bool Known,bool Checked=false);
-internal sealed record Dish(int Index,int Item,int Available,int Owned,bool Bonus,bool Trains,int[] Materials);
-internal sealed record KitchenState(bool Open,bool Owned,bool Fed,int Skill,int Food,int Count,Point[] Fires,Dish[] Dishes);
-internal sealed record CampFrame(Shop[] Shops,Junk[] Junk,int Coins,Lesson[] Lessons,bool Loaded=false,int[]? Skills=null,Recipe[]? Recipes=null,int[]? Ingredients=null,WaterPack[]? Water=null,KitchenState? Kitchen=null,int ClassReviewed=0,BagState? Pouch=null);
+internal sealed record Material(int Item,int Required,int Owned);
+internal sealed record Dish(int Index,int Item,int Available,int Owned,bool Bonus,bool Trains,int[] Materials,Material[]? Needs=null);
+internal sealed record KitchenState(bool Open,bool Owned,bool Fed,int Skill,int Food,int Count,Point[] Fires,Dish[] Dishes,
+    bool CampfireReady=false);
+internal sealed record CampFrame(Shop[] Shops,Junk[] Junk,int Coins,Lesson[] Lessons,bool Loaded=false,int[]? Skills=null,Recipe[]? Recipes=null,int[]? Ingredients=null,WaterPack[]? Water=null,KitchenState? Kitchen=null,int ClassReviewed=0,BagState? Pouch=null,WaterPack[]? Reagents=null)
+{
+    public Dictionary<int,int>? Stock {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public WaterMove? Merge {get;init;}
+}
 // Only the first rank of secondary professions is eligible in Village mode.
 internal static class Secondary
 {
@@ -96,6 +129,13 @@ internal static class Secondary
 
 internal sealed record MotionReport(Point Requested,Point? Issued,string State,double Start,double? FirstMoveMs,
     Point[] Obstacles,int Tries);
+internal static class HearthState
+{
+    // A click may have been dispatched before the movement flag turns on.
+    internal static bool Moving(Snapshot s)=>s.Moving || s.Motion is {Issued:not null,State:not "arrived"};
+    internal static bool Interrupted(Snapshot s,double elapsed)=>elapsed is >=1.6 and <8 &&
+        !s.Casting && s.Vitals is {CastingId:not 8690} && s.Bag?.CanHearth==true;
+}
 internal sealed record Objective(int Id,int Current,int Need,bool Monster=false);
 internal sealed record QuestPart(int Quest,int Item,int Current,int Need,int[] Creatures,int[] Objects,Point[] Sites,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool BasicKill=false)
@@ -113,11 +153,16 @@ internal sealed record Actor(ulong Id, int Entry, Point Pos, int Level=1,
     bool Attacker=false, bool Hostile=false, bool Free=true, bool Sight=true,
     bool Reach=false, bool Dead=false, bool OwnLoot=false, int Hp=100, bool Dotted=false,
     bool Rooted=false, float Aggro=0, bool Melee=false,
-    int Health=0,bool Elite=false,bool Stunned=false);
+    int Health=0,bool Elite=false,bool Stunned=false,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Experience=false,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Beast=false);
+internal sealed record FishingState(int Spell,ulong Bobber,bool Bite,int BagCount);
+internal sealed record ItemTask(int Quest,int Item,int Target,int Spell,int[] Sources,float Range);
 internal static class Pilot
 {
     private sealed record Start(int Map,int Zone,float Radius,Point Center,string[] Homes,string[] Zones,int LastDefaultLevel);
-    private sealed record Settings(string[] Profiles,string Catalog,float HubRadius,Start[] Starts);
+    private sealed record Settings(string[] Profiles,string Catalog,float HubRadius,Start[] Starts,ItemTask[] ItemUses);
+    public static ItemTask[] ItemUses=>settings.ItemUses;
     private sealed record Region(int Map,int Zone,int Quest,Point Hub);
     private static readonly Settings settings=ReadSettings();
     private static Settings ReadSettings()
@@ -152,11 +197,32 @@ internal static class Pilot
         routes.Value.Select(r=>(r.Map,r.Zone)).Concat(settings.Starts.Select(a=>(a.Map,a.Zone))).ToHashSet());
     private static readonly Lazy<HashSet<(int,int,int)>> quests=new(()=>
         routes.Value.Select(r=>(r.Map,r.Zone,r.Quest)).ToHashSet());
-    public static bool Supported(int map,int zone)=>zones.Value.Contains((map,zone));
-    public static bool Catalog(int map,int zone,int quest)=>settings.Starts.Any(a=>a.Map==map && a.Zone==zone) ||
+    // Opt in only in the local observer and its dedicated worker. The index
+    // grants map coverage. Reachability is still checked on the navigation mesh.
+    private static volatile HashSet<int>? localMaps;
+    internal static void UseLocalIndex(string? lab=null)
+    {
+        lab??=Environment.GetEnvironmentVariable("BUDDYLAB_ROOT")??
+            throw new InvalidOperationException("Missing local laboratory");
+        var folder=System.IO.Path.Combine(lab,"datasets","world-index");
+        var maps=new HashSet<int>();
+        foreach(var file in new System.IO.DirectoryInfo(folder).EnumerateFiles("map-*.json"))
+        {
+            var name=System.IO.Path.GetFileNameWithoutExtension(file.Name);
+            if(file.Length>2 && int.TryParse(name.AsSpan(4),out var id) && id>=0) maps.Add(id);
+        }
+        if(maps.Count==0) throw new System.IO.InvalidDataException("Empty world index");
+        Assistance.Load(folder);
+        localMaps=maps;
+    }
+    internal static bool LocalMap(int map)=>localMaps?.Contains(map)==true;
+    internal static bool LocalPoint(int map,Point p)=>LocalMap(map) && float.IsFinite(p.X+p.Y+p.Z);
+    public static bool Supported(int map,int zone)=>localMaps!=null?LocalMap(map):zones.Value.Contains((map,zone));
+    public static bool Catalog(int map,int zone,int quest)=>localMaps!=null?quest>0 && LocalMap(map):settings.Starts.Any(a=>a.Map==map && a.Zone==zone) ||
         quests.Value.Contains((map,zone,quest));
     public static bool Inside(int map,Point p,float margin=0)
     {
+        if(localMaps!=null) return LocalPoint(map,p);
         if(!float.IsFinite(p.X+p.Y+p.Z)) return false;
         foreach(var a in settings.Starts) if(map==a.Map && p.Flat(a.Center)<=a.Radius-margin) return true;
         foreach(var hub in hubs.Value[map]) if(p.Flat(hub)<=settings.HubRadius-margin) return true;
@@ -172,8 +238,59 @@ internal static class Pilot
         return area.Center;
     }
 }
+// Only an offensive cast issued by this adapter may keep turning. Roots
+// can have a secondary target without changing the player's selection.
+internal sealed class CastHeading
+{
+    private ActionPlan? issued;
+    private bool secondary,observed;
+    private double start,expires,next;
+
+    internal static bool Aligned(Snapshot s,Point target)
+    {
+        float range=target.Flat(s.Pos);
+        if(range<.1f) return true;
+        float forward=(target.X-s.Pos.X)*MathF.Cos(s.Facing)+(target.Y-s.Pos.Y)*MathF.Sin(s.Facing);
+        return forward>=range*.985f;
+    }
+    internal void Clear()=>issued=null;
+    internal void Start(Snapshot s,ActionPlan action,bool other)
+    {
+        Clear();
+        if(action is not {Op:Op.Cast,Id:>0} ||
+            s.Vitals?.Skills.FirstOrDefault(x=>x.Rank==action.Spell) is not {CastMs:>0,Base:5176 or 339} spell) return;
+        issued=action;
+        secondary=other;
+        observed=false;
+        next=start=s.Time;
+        expires=start+spell.CastMs/1000d+2.5;
+    }
+    internal ulong Turn(Snapshot s)
+    {
+        if(issued is not {} a) return 0;
+        if(s.Time>expires || s.Time<start || s.Moving || s.Dead || s.Blocked || s.Vitals is not {Stunned:false} v ||
+            !secondary && s.Target!=a.Id || !FieldSafety.CombatPane(s,a) ||
+            s.Units.FirstOrDefault(u=>u.Id==a.Id) is not {Dead:false} target ||
+            s.Casting && v.CastingId!=a.Spell || !s.Casting && (observed || s.Time-start>.75))
+        {Clear();return 0;}
+        if(!s.Casting) return 0;
+        observed=true;
+        if(s.Time<next || Aligned(s,target.Pos)) return 0;
+        next=s.Time+.09;
+        return a.Id;
+    }
+}
+
 internal static class JumpWindow
 {
+    internal static bool Advancing(Point before,double time,Snapshot s,Point exit)
+    {
+        double elapsed=s.Time-time;
+        float length=exit.Flat(s.Pos),step=before.Flat(s.Pos);
+        if(!s.Moving || elapsed is <=0 or >.32 || step<Math.Max(.08,elapsed*2.5) ||
+            step>elapsed*13+.25 || length<1 || !CastHeading.Aligned(s,exit)) return false;
+        return (s.Pos.X-before.X)*(exit.X-s.Pos.X)+(s.Pos.Y-before.Y)*(exit.Y-s.Pos.Y)>=.96f*length*step;
+    }
     // Project impacts along the intended heading, independent of shoulder offset.
     public static float RunUp(float near,float far,float runway,bool aligned)
     {
@@ -185,7 +302,51 @@ internal static class JumpWindow
 }
 internal static class Passage
 {
-    public static float Buffer(Actor u)=>Math.Clamp(u.Aggro+8,23,38);
+    // The entire interaction radius is inside this hostile's exclusion zone.
+    public static bool Covers(Actor u,Point source)=>u.Hostile && !u.Dead && Covers(u.Pos,u.Aggro,source);
+    public static bool Covers(Point unit,float aggro,Point source)=>aggro>0 &&
+        unit.Distance(source)+3.5f<Buffer(aggro);
+    // A front sentry can prevent reaching the guards of the object itself.
+    // Measure the obstruction from the firing side, never behind the objective.
+    internal static bool Screens(Point unit,float aggro,Point from,Point source)=>
+        aggro>0 && unit.Flat(from)+4<source.Flat(from) && unit.Distance(source)<=Buffer(aggro)+26 &&
+        Clearance(unit,from,source)<aggro+3 && Math.Abs(unit.Z-from.Z)<16;
+    internal static bool Screens(Snapshot s,Actor mob,Point source)=>Covers(mob,source) ||
+        s.CarefulHunt && mob is {Hostile:true,Dead:false} && Screens(mob.Pos,mob.Aggro,s.Pos,source);
+    // A patrolling sentry can leave the interaction circle while still
+    // blocking the last stretch between the caster and the quest object.
+    public static bool GuardsPath(Snapshot s,Actor mob,Point source)
+    {
+        if(Covers(mob,source)) return true;
+        if(!mob.Hostile || mob.Dead || mob.Aggro<=0 || !mob.Sight ||
+            mob.Pos.Distance(source)>Buffer(mob)+5 || mob.Pos.Distance(s.Pos)>s.OpeningRange+5 ||
+            mob.Pos.Flat(s.Pos)>=source.Flat(s.Pos)) return false;
+        return Clearance(mob.Pos,s.Pos,source)<mob.Aggro+3;
+    }
+    internal static bool BlocksRoad(Snapshot s,Actor mob,Point end)=>
+        s.CarefulHunt && !s.Returning && !s.Guarding && !s.Parking && !s.LinkRecovering &&
+        !s.Combat && !s.Casting && !s.Blocked && s.Ui.Pane==Pane.None && s.Hp>=90 && s.Mana>=85 &&
+        s.Slots>=0 && s.Bag is not ({Drinking:true} or {Eating:true}) &&
+        s.Travel is not ({Active:true} or {Swimming:true}) &&
+        Pilot.Inside(s.Map,end) && mob is {Hostile:true,Free:true,Dead:false,Elite:false,Attacker:false,Sight:true} &&
+        mob.Level>0 && mob.Level<=s.Level+1 && mob.Aggro>0 && s.Neighbors(mob)==0 &&
+        mob.Pos.Distance(s.Pos)<=s.OpeningRange+6 && mob.Pos.Flat(end)+5<s.Pos.Flat(end) &&
+        Clearance(mob.Pos,s.Pos,end)<Buffer(mob);
+    // A small change in the lookahead point is not a new turn. Keep the already
+    // checked destination only while its segment is still clear and aligned.
+    internal static bool KeepStride(Snapshot s,Point issued,Point desired)
+    {
+        if(!s.Moving || s.Motion?.State is "blocked" or "stalled" or "arrived" ||
+            Math.Abs(desired.Z-issued.Z)>1.5f) return false;
+        float left=s.Pos.Flat(issued),next=s.Pos.Flat(desired);
+        if(left<1.8f || next<left-1 || next<1.5f) return false;
+        float dot=(issued.X-s.Pos.X)*(desired.X-s.Pos.X)+(issued.Y-s.Pos.Y)*(desired.Y-s.Pos.Y);
+        return dot>left*next*.98f && Clearance(issued,s.Pos,desired)<1.1f &&
+            !Unsafe(s,issued) && !s.Combat && !s.Units.Any(u=>u.Attacker && !u.Dead);
+    }
+
+    public static float Buffer(Actor u)=>Buffer(u.Aggro);
+    private static float Buffer(float aggro)=>Math.Clamp(aggro+8,23,38);
     public static float Clearance(Point p,Point a,Point b)
     {
         float dx=b.X-a.X,dy=b.Y-a.Y;
@@ -202,7 +363,7 @@ internal static class Passage
     }
 
     // An uphill enemy can still aggro. Inside its buffer only allow movement out.
-    public static bool Unsafe(Snapshot s,Point p,ulong allowed=0,bool escaping=false)
+    public static bool Unsafe(Snapshot s,Point p,ulong allowed=0,bool escaping=false,float margin=0)
     {
         bool Crosses(Point pos,float buffer)
         {
@@ -212,8 +373,9 @@ internal static class Passage
         foreach(var u in s.Units)
         {
             if(!u.Hostile || u.Dead || u.Id==allowed || escaping && u.Attacker) continue;
-            if(Crosses(u.Pos,Buffer(u)) ||
-                s.ForecastPositions?.TryGetValue(u.Id,out var future)==true && Crosses(future,Buffer(u))) return true;
+            float buffer=Buffer(u)+margin;
+            if(Crosses(u.Pos,buffer) ||
+                s.ForecastPositions?.TryGetValue(u.Id,out var future)==true && Crosses(future,buffer)) return true;
         }
         return false;
     }
@@ -239,12 +401,19 @@ internal static class Footing
         yield return to with {X=to.X+dx,Y=to.Y+dy};
     }
 
+    internal static bool Water(float expected,float surface,bool hit,float measured)=>
+        hit && float.IsFinite(surface) && Math.Abs(expected-surface)<=2.6f && Math.Abs(measured-surface)<=.65f;
+
     public static bool Supports(float expected,bool hit,float height)=>
         hit && float.IsFinite(expected) && float.IsFinite(height) && Math.Abs(height-expected)<=1.55f;
 }
 
 internal sealed record Dialog(Pane Pane=Pane.None,int Quest=0,int[]? Offers=null,int[]? TurnIns=null,
-    ulong LootId=0,int Rewards=0,Choice[]? Choices=null,bool Greeting=false);
+    ulong LootId=0,int Rewards=0,Choice[]? Choices=null,bool Greeting=false,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool DirectReward=false)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int[]? LootItems {get;init;}
+}
 internal sealed record LocalCourse(int Spell,int Skill,int Level,int Cost);
 internal sealed record LocalNpc(ulong Id,int Entry,Point Pos,bool Reach,int Node,LocalCourse[] Lessons);
 internal sealed record LocalFrame(int City,int Coins,int Reserve,int[] Nodes,int[] Skills,LocalNpc[] Npcs,ulong Menu=0);
@@ -260,10 +429,55 @@ internal sealed record Snapshot(
     JournalEntry[]? Journal=null,int[]? Completed=null,Minimap? Radar=null,
     Supplies? Bag=null,ulong Target=0,Receipt? Last=null,CampFrame? Camp=null,
     QuestPart[]? Work=null,Resource[]? Resources=null,bool Returning=false,bool Guarding=false,int GroupMask=5,
-    int? Form=null,SpellSignal[]? Signals=null,LocalFrame? Local=null)
+    int? Form=null,SpellSignal[]? Signals=null,LocalFrame? Local=null,TravelState? Travel=null,bool Parking=false)
 {
-    [JsonIgnore] public IReadOnlyDictionary<ulong,Point>? ForecastPositions {get;init;}
+    // The worker and bridge must evaluate the same predicted patrol positions
+    // for this specific observation, including jump and interaction eligibility.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<ulong,Point>? ForecastPositions {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public MedicalStock? Medicine {get;init;}
+    internal bool WorkItem(int item)=>Work?.Any(w=>w.Item==item)==true;
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public FishingState? Fishing {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public uint? Xp {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public uint? NextXp {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public FieldWindow Window {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LinkRecovering {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int? HealthPoints {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public CombatTotals? CombatTotals {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutoAttacking {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ulong HitBy {get;init;}
+    public double MobHitAt {get;init;}=-1;
+    [JsonIgnore] public bool RecentEnemyHit=>Combat && HitBy!=0 && MobHitAt>=0 && Time-MobHitAt is >=0 and <=2;
+    [JsonIgnore] public bool CarefulHunt=>Level>=SoloHuntStart && Work!=null && Journal!=null;
+    public bool SafeTrailEscape(Point step,Point origin)
+    {
+        if(!RecentEnemyHit || Units.Any(u=>u.Attacker && !u.Dead) ||
+            Vitals is not {Rooted:false,Stunned:false} || Casting || !Pilot.Inside(Map,origin) ||
+            !Pilot.Inside(Map,step) || Pos.Distance(step) is not (>=1 and <=13.5f)) return false;
+        return Pos.Flat(origin)-step.Flat(origin)>=.75f && !Passage.Unsafe(this,step,escaping:true);
+    }
     public Point Ahead(Actor u)=>ForecastPositions?.GetValueOrDefault(u.Id,u.Pos)??u.Pos;
+    public bool ItemReady(ItemTask task)=>Status(task.Quest)==Stage.Active && !CanTurnIn(task.Quest) &&
+        Objectives?.Any(o=>o.Id==task.Quest && o.Current<o.Need)==true &&
+        Work?.Any(w=>w.Quest==task.Quest && w.Item==task.Item && w.Current>=w.Need)==true;
+    internal const int SoloHuntStart=5;
+    internal static int ExperienceCeiling(int level)=>level>=SoloHuntStart?level+QuestLevelGap:level;
+    public static int GrayLevel(int level)=>level<=5?0:level<=39?level-5-level/10:level<=59?level-1-level/5:level-9;
+    public bool ExperienceTarget(Actor u,bool approach=false)=>(u.Experience || CarefulHunt && Objective(u)) && u.Free && !u.Dead && !u.Elite && !u.Attacker &&
+        u.Level>GrayLevel(Level) && u.Level<=ExperienceCeiling(Level) &&
+        (approach && CarefulHunt ? u.Pos.Distance(Pos)<=OpeningRange+10 : u.Sight && u.Pos.Distance(Pos)<=OpeningRange) &&
+        Work!=null && !Returning && !Guarding && !Combat && !Casting &&
+        Travel is not ({Swimming:true} or {Active:true}) && Hp>=90 && Mana>=85 && Neighbors(u)==0;
     [JsonIgnore] public bool Calm=>!Combat && !Dead && !Blocked && !Units.Any(u=>!u.Dead &&
         (u.Attacker || u.Hostile && Math.Min(u.Pos.Flat(Pos),Ahead(u).Flat(Pos))<Math.Max(48,Passage.Buffer(u)+14)));
     [JsonIgnore] public bool CanStomp=>Vitals is {StompReady:true,Gcd:false,Stunned:false,Silenced:false} v &&
@@ -272,7 +486,10 @@ internal sealed record Snapshot(
         !Units.Any(u=>!u.Attacker && !u.Dead && u.Pos.Distance(Pos)<9);
     public bool SafeEscape(Point step,bool allowSideStep=true)
     {
-        if(Vitals?.Rooted==true || !Pilot.Inside(Map,step) || Passage.Unsafe(this,step,escaping:true)) return false;
+        // Every candidate, including the last successful heading, starts at the
+        // current feet. A missed command can move its endpoint out of reach.
+        if(Pos.Distance(step) is not (>=1 and <=13.5f) || Vitals?.Rooted==true ||
+            !Pilot.Inside(Map,step) || Passage.Unsafe(this,step,escaping:true)) return false;
         int count=0;
         bool melee=false,strict=true;
         foreach(var u in Units)
@@ -297,14 +514,19 @@ internal sealed record Snapshot(
 
     // The decision and the live adapter use the same 3D reach. Aggro clearance
     // on the ground is a separate constraint and is never waived to get in range.
+    // A guarded interaction can put the aggro buffer within half a yard of
+    // maximum range. Stop first, then check the actual spell range on both ends.
+    public bool GuardInRange(Actor mob)=>Vitals?.Skills.FirstOrDefault(k=>k.Base==5176)
+        ?.InRange(Pos.Distance(mob.Pos))==true;
     [JsonIgnore] public float OpeningRange=>Work!=null &&
         Vitals?.Skills.FirstOrDefault(k=>k.Base==5176) is {Range:>0} spell
         ? spell.Reach(true) : 27.5f;
 
     [JsonIgnore] public bool MissingBuff=>Vitals is { } v && v.Skills.Any(k=>
         k.Ready && (k.Base==1126 && !v.Mark || k.Base==467 && !v.Thorns));
-    [JsonIgnore] public bool SpareMeal=>Camp?.Kitchen is {Fed:false,Open:false,Food:>0,Count:>1} k &&
-        Work!=null && !Work.Any(w=>w.Item==k.Food);
+    [JsonIgnore] public bool SpareMeal=>Camp?.Kitchen is {Fed:false,Open:false,Food:>0,Count:>0} k &&
+        Work!=null && !Work.Any(w=>w.Item==k.Food) && (k.Count>1 ||
+            Calm && Slots>=2 && Work.Any(w=>w.Current<w.Need && w.Creatures.Length>0 && Status(w.Quest)==Stage.Active));
     public bool ClearExit(Actor enemy,Point[]? route)
     {
         if(route is not {Length:3} || Vitals?.Rooted==true) return false;
@@ -316,32 +538,112 @@ internal sealed record Snapshot(
                 end.Flat(enemy.Pos)<start.Flat(enemy.Pos)+1 ||
                 Passage.Clearance(enemy.Pos,start,end)<start.Flat(enemy.Pos)-.5f ||
                 Units.Any(u=>u.Id!=enemy.Id && !u.Dead && u.Hostile &&
-                    Math.Min(Passage.Clearance(u.Pos,start,end),Passage.Clearance(Ahead(u),start,end))<Passage.Buffer(u)+2))
+                    (!ExitClearance(enemy,u,u.Pos,start,end) || !ExitClearance(enemy,u,Ahead(u),start,end))))
                 return false;
             start=end;
         }
         return Pos.Flat(start)>=22;
     }
 
-    // Re-evaluate a voluntary pull before execution. Defense is independent.
-    public int Neighbors(Actor enemy)=>Units.Count(u=>!u.Dead && u.Id!=enemy.Id && (u.Hostile || u.Attacker) &&
-        (u.Pos.Flat(Pos)<Passage.Buffer(u)+12 || u.Pos.Flat(enemy.Pos)<23));
-    public bool CanEngage(Actor mob)
+    public bool ExitClearance(Actor target,Actor other,Point pos,Point start,Point end)
     {
-        if(!mob.Free || mob.Dead || mob.Elite || mob.Level<=0 || mob.Level>Level+1) return false;
+        float gap=Passage.Clearance(pos,start,end);
+        if(gap>=Passage.Buffer(other)+2) return true;
+        return Joining(target,other,true) && CanPullGroup(target) && gap>=Math.Max(12,other.Aggro)+2 &&
+            end.Flat(pos)>start.Flat(pos) && gap>=start.Flat(pos)-.5f;
+    }
+
+    // Re-evaluate a voluntary pull before execution. Defense is independent.
+    internal bool Objective(Actor enemy)=>Work?.Any(w=>w.Current<w.Need && w.Creatures.Contains(enemy.Entry)
+        && Status(w.Quest)==Stage.Active)==true;
+    // WithinInteractRange also reports corpses over five yards away.
+    // Use the position of the specific corpse before attempting auto-loot.
+    internal bool LootCapacity(Actor body)=>Slots>0 || Slots==0 && Objective(body) &&
+        (Camp?.Merge is {Fits:true} || FieldSafety.CheapestTrash(this)!=null);
+    internal bool CanLoot(Actor body)=>body is {Dead:true,OwnLoot:true,Reach:true} &&
+        body.Pos.Distance(Pos)<=3.75f && LootCapacity(body);
+    private bool Joining(Actor enemy,Actor u,bool objective)=>!u.Dead && u.Id!=enemy.Id &&
+        (Assistance.Risk(this,enemy,u,23) || u.Hostile &&
+            Math.Min(u.Pos.Flat(Pos),Ahead(u).Flat(Pos))<
+                ((objective || u.Beast && enemy.Beast) && !u.Elite && u.Level<=Level+2?Math.Max(12,u.Aggro)+3:
+                SeparatePatrol(enemy,u)?Passage.Buffer(u):Passage.Buffer(u)+12));
+    // Known, non-linked factions outside assistance range are not a pack.
+    // Keep the entire personal aggro buffer, including a projected patrol.
+    private bool SeparatePatrol(Actor mob,Actor other)=>CarefulHunt && Hp>=90 && Mana>=85 &&
+        !mob.Elite && !other.Elite && mob.Level<=Level+1 && other.Level<=Level+1 &&
+        Math.Min(mob.Pos.Flat(other.Pos),Ahead(mob).Flat(Ahead(other)))>12 &&
+        Assistance.Radius(mob,other) is 0 or 10 && !Assistance.Risk(this,mob,other,23);
+    public int Neighbors(Actor enemy)
+    {
+        bool objective=Objective(enemy);
+        return Units.Count(u=>Joining(enemy,u,objective));
+    }
+    public bool CanPullGroup(Actor enemy)
+    {
+        int adds=Neighbors(enemy);
+        if(adds==0) return true;
+        if(CarefulHunt) return false;
+        if(adds!=1 || !Objective(enemy) || Level<2 || enemy.Level>Level+1 || Hp<90 || Mana<85 ||
+            Vitals is not {MaxHealth:>0,Mark:true} v) return false;
+        var helper=Units.First(u=>Joining(enemy,u,true));
+        int heal=v.Skills.FirstOrDefault(k=>k.Base==5185)?.Cost??0;
+        int hit=v.Skills.FirstOrDefault(k=>k.Base==5176)?.Cost??0;
+        return !helper.Elite && !helper.Attacker && helper.Health>0 && helper.Level<=Level+1 &&
+            helper.Health+enemy.Health<=v.MaxHealth*2 && heal>0 && hit>0 && v.Mana>=2*heal+8*hit;
+    }
+    internal const int QuestLevelGap=2;
+    public bool TooStrong(Actor mob,bool blockedSource=false)=>mob.Elite ||
+        mob.Level>Level+(blockedSource && !CarefulHunt?3:Work==null?1:QuestLevelGap) ||
+        Work!=null && mob.Level>Level && Vitals is {MaxHealth:>0} v && mob.Health>v.MaxHealth*1.10;
+    public bool CanEngage(Actor mob,bool blockedSource=false,bool resourceGuard=false,Point? road=null)=>
+        ReadyToPull(mob,blockedSource,false,resourceGuard,road);
+    // A neutral target can be given casting room without entering combat.
+    // The final cast must still pass CanEngage at the observed position.
+    public bool CanPosition(Actor mob,Point? road=null)=>ReadyToPull(mob,false,true,road:road);
+    private bool ReadyToPull(Actor mob,bool blockedSource,bool positioning,bool resourceGuard=false,Point? road=null)
+    {
+        if(!mob.Free || mob.Dead || mob.Level<=0 || TooStrong(mob,blockedSource)) return false;
         if(Work==null) return true;
-        if(Hp<85 || Mana<75 || Slots<=1 || mob.Health<=0 || Vitals is not
+        if(CarefulHunt && !resourceGuard && Neighbors(mob)!=0) return false;
+        if(Hp<85 || Mana<75 || Slots<=1 && (road is not Point end || !Passage.BlocksRoad(this,mob,end)) ||
+            mob.Health<=0 || Vitals is not
             {Stunned:false,Silenced:false,Rooted:false,MaxHealth:>0,Max:>0} v) return false;
         int heal=v.Skills.FirstOrDefault(k=>k.Base==5185)?.Cost??0;
         int attack=v.Skills.FirstOrDefault(k=>k.Base==5176)?.Cost??0;
         if(attack==0 || v.Mana<attack*3+heal) return false;
-        if(mob.Level>Level && (Hp<95 || Mana<90 || heal==0 || !v.Mark ||
-            mob.Health<=0 || mob.Health>v.MaxHealth*1.10 || v.Mana<attack*6+heal*2)) return false;
+        if(mob.Level>Level && (Hp<95 || Mana<90 || heal==0 || !v.Mark && v.Skills.Any(k=>k.Base==1126) ||
+            v.Mana<attack*6+heal*2)) return false;
+        // A voluntary uphill pull needs enough room for the first cast and
+        // an actual control cooldown in reserve. Never apply this to defense.
+        if((!blockedSource || CarefulHunt) && mob.Level>Level+1)
+        {
+            var opener=v.Skills.First(k=>k.Base==5176);
+            // A passive creature does not charge during the wind-up of
+            // the first hit. Keep room for reaction and reject melee pulls.
+            double lead=7+8*((mob.Hostile?opener.CastMs/1000.0:0)+.35);
+            bool control=v.Skills.Any(k=>k.Ready && k.CooldownMs is null or <=0 &&
+                (k.Base==20549 && v.StompReady || k.Base==339 && k.Cost+attack*6+heal*2<=v.Mana));
+            var setupDistance=positioning && !mob.Hostile && !mob.Attacker?12:0;
+            if(!control || Math.Min(mob.Pos.Flat(Pos),Ahead(mob).Flat(Pos))+setupDistance<lead) return false;
+        }
+        // A nearby sentry may help, but proximity isn't evidence of aggro.
+        // Keep linked packs, dangerous helpers and the shooter's own space
+        // protected even for a single ranged shot at a resource guard.
+        if(resourceGuard)
+            return blockedSource && CarefulHunt && !Combat && !mob.Attacker && heal>0 &&
+                !Units.Any(u=>u.Id!=mob.Id && !u.Dead && (u.Attacker ||
+                    u.Hostile && Math.Min(u.Pos.Flat(Pos),Ahead(u).Flat(Pos))<Passage.Buffer(u) ||
+                    Assistance.Radius(mob,u)==float.PositiveInfinity ||
+                    (u.Elite || u.Level>Level+QuestLevelGap) && Assistance.Risk(this,mob,u,23)));
         bool close=mob.Pos.Flat(Pos)<=OpeningRange+3;
-        bool Crowded(Actor u,Point p)=>p.Flat(Pos)<Passage.Buffer(u)+(close?5:0) || p.Flat(mob.Pos)<14 ||
-            close && Passage.Clearance(p,Pos,mob.Pos)<15;
-        return !Units.Any(u=>u.Id!=mob.Id && u.Hostile && !u.Dead &&
-            (Crowded(u,u.Pos) || ForecastPositions?.TryGetValue(u.Id,out var next)==true && Crowded(u,next)));
+        bool Crowded(Actor u,Point p)=>p.Flat(Pos)<(mob.Beast && u.Beast && !u.Elite && u.Level<=Level+2
+                ? Math.Max(12,u.Aggro)+3 : Passage.Buffer(u)+(close && !positioning && !SeparatePatrol(mob,u)?5:0)) ||
+            close && Assistance.Radius(mob,u)==null && Passage.Clearance(p,Pos,mob.Pos)<15;
+        bool pair=Objective(mob) && Neighbors(mob)==1 && CanPullGroup(mob);
+        return !Units.Any(u=>u.Id!=mob.Id && !u.Dead && (pair && Joining(mob,u,true)
+            ? Math.Min(u.Pos.Flat(Pos),Ahead(u).Flat(Pos))<Math.Max(12,u.Aggro)+2
+            : Assistance.Risk(this,mob,u,14) || u.Hostile && (Crowded(u,u.Pos) ||
+                ForecastPositions?.TryGetValue(u.Id,out var next)==true && Crowded(u,next))));
     }
     public bool Wants(int quest,int entry,bool resource=false)=>Status(quest)==Stage.Active &&
         Work?.Any(t=>t.Quest==quest && t.Current<t.Need &&
@@ -355,38 +657,112 @@ internal sealed record Snapshot(
             _=>Journal!=null && quest>0 ? Stage.Absent : Stage.Unknown};
     }
     public bool CanAccept(int quest)=>quest>0 && Status(quest)==Stage.Absent && Journal?.Length is null or <25;
-    public bool CanTurnIn(int quest)=>Status(quest)==Stage.Ready || Status(quest)==Stage.Active &&
+    public bool CanTurnIn(int quest)=>Status(quest)==Stage.Ready ||
+        Ui is {Pane:Pane.Reward,DirectReward:true} && Ui.Quest==quest && quest>0 && Status(quest)==Stage.Absent ||
+        Status(quest)==Stage.Active &&
         (Journal?.Any(j=>j.Id==quest && j.Delivery)==true || Journal==null && quest==752);
+}
+
+internal static class WearRules
+{
+    internal static bool Matches(int hero,int race,int level,int required,int classes,int races)=>
+        hero is >0 and <=11 && race is >0 and <=11 && required>=0 && required<=level &&
+        (classes & (1<<(hero-1)))!=0 && (races & (1<<(race-1)))!=0;
+
+    internal static int WeaponSkill(int subclass)=>subclass switch
+    {
+        4=>54,5=>160,6=>229,10=>136,13=>473,15=>173,_=>0
+    };
 }
 
 internal sealed record Forecast(double Seconds,int DamagePct,int Mana,int Reserve,double Risk,int Neighbors,
     int Similar,int Health,Point[]? Exit=null)
 {
-    public bool Fits(Snapshot s,Actor u)=>s.Vitals is { } v && v.Mana>=Mana+Reserve && s.Hp-DamagePct>=35 &&
-        u.Health<=Health && s.Neighbors(u)<=Neighbors && !s.MissingBuff && !s.SpareMeal && s.ClearExit(u,Exit);
+    public const int SafetyReserve=35;
+    public bool Excessive(int hp)=>DamagePct>hp-SafetyReserve || !double.IsFinite(Risk) || Risk>=.6;
+    public bool Fits(Snapshot s,Actor u)=>s.Vitals is { } v && v.Mana>=Mana+Reserve && !Excessive(s.Hp) &&
+        u.Health<=Health && s.Neighbors(u)<=Neighbors && !s.MissingBuff &&
+        s.Bag is not ({Eating:true} or {Drinking:true}) && s.ClearExit(u,Exit);
 }
 internal sealed record ActionPlan(Op Op, string Reason, int Quest=0, ulong Id=0, Point? Point=null,
-    int Spell=0,int Reward=0,int Item=0,Junk? Sale=null,Lesson? Training=null,Recipe? Book=null,WaterPack? Pack=null,BagState? Pouch=null,Point? JumpExit=null,Forecast? Forecast=null,int Node=0,LocalCourse? Course=null);
+    int Spell=0,int Reward=0,int Item=0,Junk? Sale=null,Lesson? Training=null,Recipe? Book=null,WaterPack? Pack=null,BagState? Pouch=null,Point? JumpExit=null,Forecast? Forecast=null,int Node=0,LocalCourse? Course=null)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ulong GuardedSource {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ExperiencePull {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HuntApproach {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public Point? RoadEnd {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TelemetryDefense {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public float? WaterLevel {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public Point? TrailOrigin {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public WaterMove? Merge {get;init;}
+}
 // Dispatch and world effects are separate. A receipt reports only what the adapter did.
 internal sealed record Receipt(long Seq,ActionPlan Command,string Effect,double At,double? AgeMs=null)
 {
     [JsonIgnore] public bool Issued=>Command.Op switch
     {
         Op.Halt=>Effect=="halt",Op.CancelCast=>Effect=="cancel",
+        Op.UseQuestItem=>Effect=="quest-item",
+        Op.Fish=>Effect=="fish",Op.Reel=>Effect=="reel",
         Op.Interact=>Effect is "provider" or "interact",
         Op.SelectOffer=>Effect=="offer",Op.SelectTurnIn=>Effect=="turn-in",
         Op.Accept=>Effect=="accept",Op.Continue=>Effect=="continue",Op.Claim=>Effect=="claim",
         Op.Gather=>Effect=="gather",Op.TakeLoot=>Effect=="loot",Op.Close=>Effect=="close",Op.Cast=>Effect=="cast",
         Op.Stomp=>Effect=="stomp",Op.Heal=>Effect is "heal" or "buff",Op.Melee=>Effect=="melee",Op.Focus=>Effect=="focus",
-        Op.Drink or Op.Eat or Op.Hearth or Op.Equip or Op.VisitVendor or Op.VisitTrainer or Op.ChooseService
-            or Op.OpenKitchen or Op.Cook or Op.CloseKitchen or Op.EatBuff
-            or Op.BuyBag or Op.EquipBag or Op.StockWater or Op.Sell or Op.Learn or Op.LeaveService or Op.VisitInn or Op.ConfirmHome or Op.BuyRecipe or Op.StudyRecipe or Op.InspectBook or
-        Op.DiscoverFlight or Op.VisitMaster or Op.StudySkill or Op.LeaveMaster=>Effect==Command.Op.ToString(),
-        Op.Walk or Op.Escape or Op.Kite=>Effect is "walk" or "following" or "retry" or "arrived" or "jump-approach" or "jump-pending" or "jump" or "jump-airborne" or "jump-landed",
+        Op.Potion or Op.Bandage or Op.MakeBandage or Op.OpenAid or Op.CloseAid or
+        Op.MergeWater or Op.MakeRoom or Op.LeaveLoot or Op.Drink or Op.Eat or Op.Hearth or Op.Equip or Op.VisitVendor or Op.VisitTrainer or Op.ChooseService
+            or Op.OpenKitchen or Op.Cook or Op.CloseKitchen or Op.EatBuff or Op.LightCampfire
+            or Op.BuyBag or Op.EquipBag or Op.StockWater or Op.StockReagent or Op.Sell or Op.Learn or Op.LeaveService or Op.VisitInn or Op.ConfirmHome or Op.BuyRecipe or Op.StudyRecipe or Op.InspectBook or
+        Op.DiscoverFlight or Op.VisitMaster or Op.StudySkill or Op.LeaveMaster or Op.Mount or Op.TravelForm or Op.Dismount or Op.OpenFlight or Op.TakeFlight or Op.CloseFlight=>Effect==Command.Op.ToString(),
+        Op.Walk or Op.Escape or Op.Kite or Op.CloseRange=>Effect is "walk" or "following" or "retry" or "arrived" or "jump-approach" or "jump-pending" or "jump" or "jump-airborne" or "jump-landed",
         _=>false
     };
 }
-internal sealed record QuestDelay(int Quest,string Reason,double RetryIn);
-internal sealed record QuestDecision(int Quest,Stage Phase,int Remaining,string Reason,QuestDelay[] Deferred);
+internal sealed record MedicalStock(int Potion=0,int Potions=0,int Bandage=0,int Bandages=0,int Cloth=0,int Material=0,
+    int Recipe=0,bool CanTrain=false,int Owned=0,int Skill=0,bool Applying=false,
+    bool PotionReady=false,bool RecentlyTreated=false,bool Open=false,int Required=0,int Row=0)
+{
+    internal static readonly int[] PotionsByGrade=[33447,22829,13446,3928,1710,929,858,118];
+    internal static readonly (int Light,int Heavy,int Cloth)[] Grades=[
+        (34721,34722,33470),(21990,21991,21877),(14529,14530,14047),(8544,8545,4338),
+        (6450,6451,4306),(3530,3531,2592),(1251,2581,2589)];
+    internal static int ClothFor(int item)=>Grades.FirstOrDefault(t=>t.Light==item || t.Heavy==item).Cloth;
+    internal static bool Keep(int item)=>ClothFor(item)>0 || PotionsByGrade.Contains(item) || Grades.Any(t=>t.Cloth==item);
+}
+internal sealed record QuestDelay(int Quest,string Reason,double RetryIn)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public int UntilLevel {get;init;}
+}
+internal sealed record RecoveryDecision(long Seq,int Quest,string Option,string Reason,double Idle,int Attempts,
+    int Remaining,int Ready,int Visible,float? Distance,string? LastEffect,int ContextQuest=0);
+internal sealed record QuestDecision(int Quest,Stage Phase,int Remaining,string Reason,QuestDelay[] Deferred,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] RecoveryDecision? Recovery=null);
+internal sealed record CaptureStatus(int Attempt,string State,string? Error);
 internal sealed record Answer(long Seq,ActionPlan Action,double ComputeMs,Vision? View=null,long Plans=0,
-    QuestDecision? Agenda=null);
+    QuestDecision? Agenda=null,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FieldAdvice? Advice=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CaptureStatus? Capture=null);
+internal sealed record FieldAdvice(int PaceSamples,int Tactics,int Encounters,string Choice,int Changes,int[] Withdrawn,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] NeuralTrace? Neural=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] StrategyTrace? OpenAI=null);
+internal sealed record StrategyTrace(string State="ready",int Requests=0,int Answers=0,int Accepted=0,int Changes=0,
+    int RelatedProgress=0,int Tokens=0,long Seq=0,string Domain="",string Local="",string Pick="",int Quest=0,
+    double Confidence=0,int LatencyMs=0,int AgreedProgress=0,int Unconfirmed=0,int Followed=0,
+    int WindowSeconds=0,int Interval=0,int NextQuest=0,string Outcome="",
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] StrategyLesson? Lesson=null,
+    string StaleReason="",int Invalidated=0,int Dispatched=0,long KnownInputNanoUsd=0,int PricedReplies=0);
+internal sealed record StrategyLesson(long Seq,string Domain,string Action,bool Changed,double[] X);
+internal sealed record FieldScores(string Tag,int QuestChoices=0,int QuestChanges=0,int TargetChoices=0,
+    int TargetChanges=0,int Constrained=0,long Seq=0,string Domain="",int Options=0,int Eligible=0,
+    string Rule="",string Selected="");
+internal sealed record NeuralTrace(string Tag,int Evaluations,int Comparisons,int Legacy,int Differences,int Changes,
+    long Seq,string Domain,string Rule,string Selected,double Baseline,double Best,bool Enabled,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FieldScores? Field=null,
+    int ShadowComparisons=0,int ActiveComparisons=0,string Gate="");

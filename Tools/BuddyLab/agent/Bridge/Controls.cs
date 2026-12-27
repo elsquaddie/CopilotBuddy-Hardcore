@@ -7,9 +7,11 @@ using Styx.Logic.Pathing;
 using Styx.WoWInternals;
 using Styx.WoWInternals.WoWObjects;
 
-internal sealed class Controls
+internal sealed class Controls(bool field=false)
 {
-    public readonly Movement Motion=new();
+    public readonly Movement Motion=new(field);
+    private readonly CastHeading heading=new();
+    private bool attacking;
     private double nextCast, nextUse;
     private ulong ownLoot, npc;
     public double ReturningUntil {get; private set;}
@@ -46,7 +48,8 @@ internal sealed class Controls
                 if(food?.Entry!=a.Item) return "food-changed";
                 food.UseContainerItem();
                 break;
-            case Op.Hearth when bag.CanHearth && a.Item==6948 && s.Time>=ReturningUntil &&
+            case Op.Hearth when bag.CanHearth && a.Item==6948 && !HearthState.Moving(s) && !s.Casting &&
+                (s.Time>=ReturningUntil || HearthState.Interrupted(s,s.Time-(ReturningUntil-16))) &&
                 !s.Units.Any(u=>u.Hostile && !u.Dead && Math.Min(u.Pos.Flat(s.Pos),s.Ahead(u).Flat(s.Pos))<Passage.Buffer(u)+(a.Point==null?0:6)):
                 ReturningUntil=s.Time+16;
                 Lua.DoString("UseItemByName(6948)");
@@ -57,31 +60,56 @@ internal sealed class Controls
         obs.Refresh(s.Time,a.Op==Op.Equip);
         return a.Op.ToString();
     }
-    public void Release()=>Motion.Release();
+    public void Release(){heading.Clear();Motion.Release();}
+    public void CancelField()
+    {
+        heading.Clear();
+        Motion.CancelField();
+        if(attacking) Lua.DoString("StopAttack()");
+        attacking=false;
+    }
 
     public string Execute(ActionPlan a,Snapshot s,LocalPlayer me,Observation obs,bool onlyWalk)
     {
+        if(field && a.Op==Op.Halt) {Motion.CancelField();return "halt";}
         if(s.Blocked || a.Op==Op.Halt) { Release(); return "halt"; }
+        if(a.Op==Op.Wait && !onlyWalk && heading.Turn(s) is >0 and var id &&
+            me.IsCasting && me.CastingSpellId==s.Vitals?.CastingId && !me.IsMoving &&
+            ObjectManager.GetObjectByGuid<WoWUnit>(id) is {IsValid:true,Dead:false,Attackable:true,IsFriendly:false} aim &&
+            Observation.Creature(aim))
+        {
+            aim.Face();
+            return "cast-face";
+        }
         if(a.Op is Op.Wait or Op.Stop or Op.Done) return "idle";
+        if(!s.Casting || a.Op==Op.CancelCast) heading.Clear();
         bool danger=s.Combat || s.Units.Any(u=>u.Attacker);
-        if(s.Casting && a.Op==Op.CancelCast && !onlyWalk && danger &&
-           (s.Hp<80 || s.Units.Count(x=>x.Attacker && !x.Dead)>1) &&
-           s.Vitals?.CastingId==a.Spell && s.Vitals.Skills.Any(k=>k.Rank==a.Spell && k.Base==5176))
+        if(field && a.Op is Op.OpenFlight or Op.TakeFlight or Op.CloseFlight)
+        {
+            var answer=obs.Transport.Flights.Execute(a,s,me);
+            obs.Refresh(s.Time);
+            return answer;
+        }
+        if(field && a.Op is Op.Mount or Op.TravelForm or Op.Dismount)
+        {
+            if(a.Op==Op.Dismount) Motion.CancelField();
+            string result=obs.Transport.Execute(a,s,me);
+            obs.Refresh(s.Time);
+            return result;
+        }
+        if(a.Op==Op.CancelCast && !onlyWalk && FieldSafety.CanCancel(s,a.Spell) &&
+           me.IsCasting && me.CastingSpellId==a.Spell)
         { Lua.DoString("SpellStopCasting()");return "cancel"; }
         if(s.Casting || s.Dead || s.Hp<1 || !Pilot.Supported(s.Map,s.Zone)) return "changed";
-        if(!onlyWalk && danger && a.Op==Op.Close && npc!=0 && a.Id==npc && a.Quest==s.Ui.Quest &&
-            Provider(s,npc)!=null && s.Ui.Pane is Pane.Gossip or Pane.Offer or Pane.Progress or Pane.Reward)
+        if(a.Op==Op.CloseRange && field && !onlyWalk && a.Point is Point closer)
         {
-            if(s.Ui.Pane==Pane.Gossip && !s.Ui.Greeting) GossipFrame.Instance.Close();
-            else QuestFrame.Instance.Close();
-            obs.Refresh(s.Time);
-            npc=0;
-            return "close";
+            if(!FieldSafety.Allowed(s,a)) {Release();return "range-changed";}
+            return Motion.Request(closer,s,me);
         }
         if(a.Op is Op.Escape or Op.Kite && !onlyWalk && danger && a.Point is Point exit)
         {
             float d=exit.Distance(s.Pos);
-            if(!float.IsFinite(d) || d is <1 or >13.5f || s.Ui.Pane!=Pane.None || !Pilot.Inside(s.Map,exit) || !s.SafeEscape(exit) ||
+            if(!float.IsFinite(d) || d is <1 or >13.5f || !FieldSafety.CombatPane(s,a) || !Pilot.Inside(s.Map,exit) || !FieldSafety.EscapeStep(s,a,exit) ||
                 a.Op==Op.Kite && (s.Hp<60 || !s.Units.Any(u=>u.Attacker && !u.Dead && u.Id==a.Id)))
             {Release();return "exit-changed";}
             return Motion.Request(exit,s,me);
@@ -91,8 +119,8 @@ internal sealed class Controls
             float step=p.Distance(s.Pos);
             if(!float.IsFinite(step) || step>13.5f || !Pilot.Inside(s.Map,p) || danger || s.Ui.Pane!=Pane.None || s.Hp<60)
             { Release(); return "invalid-step"; }
-            if(Passage.Unsafe(s,p)) { Release(); return "threat-changed"; }
-            return Motion.Request(p,s,me,a.JumpExit);
+            if(!FieldSafety.ClearWalk(s,a,p)) { Release(); return "threat-changed"; }
+            return Motion.Request(p,s,me,a.JumpExit,a.WaterLevel);
         }
         if(!onlyWalk && a.Op==Op.Stomp && a.Spell==20549 && s.CanStomp && s.Time>=nextCast &&
             obs.Spell(a.Spell) is { } stomp)
@@ -100,9 +128,21 @@ internal sealed class Controls
             nextCast=s.Time+.45;
             return SpellManager.Cast(stomp,me)?"stomp":"cast-rejected";
         }
+        if(field && !onlyWalk && a.Op is Op.Potion or Op.Bandage or Op.MakeBandage or Op.OpenAid or Op.CloseAid)
+        {
+            var result=obs.Medicine.Execute(s,a);
+            obs.Refresh(s.Time);
+            return result;
+        }
         if(onlyWalk || s.Moving && !(danger && a.Op==Op.Heal && s.Vitals?.Skills.Any(k=>k.Base==774 && k.Rank==a.Spell)==true)) return "held";
         if(s.Bag?.BindPrompt==true && a.Op!=Op.ConfirmHome) return "held";
-        if(a.Op is Op.OpenKitchen or Op.Cook or Op.CloseKitchen or Op.EatBuff)
+        if(field && !danger && a.Op is Op.VisitMaster or Op.StudySkill or Op.LeaveMaster)
+        {
+            var result=obs.Weapons.Execute(a,s,me);
+            obs.Refresh(s.Time);
+            return result;
+        }
+        if(a.Op is Op.OpenKitchen or Op.Cook or Op.CloseKitchen or Op.EatBuff or Op.LightCampfire)
         {
             if(!s.Calm || s.Ui.Pane!=Pane.None || s.Time<nextUse || s.Vitals?.Gcd!=false || !obs.Kitchen.Execute(a,s,me))
                 return "kitchen-held";
@@ -131,11 +171,11 @@ internal sealed class Controls
             nextUse=s.Time+.65;
             return "EquipBag";
         }
-        if(a.Op is Op.BuyBag or Op.StockWater or Op.BuyRecipe or Op.VisitVendor or Op.VisitTrainer or Op.VisitInn or Op.ConfirmHome or Op.ChooseService or Op.Sell or Op.Learn or Op.LeaveService)
+        if(a.Op is Op.BuyBag or Op.StockWater or Op.StockReagent or Op.BuyRecipe or Op.VisitVendor or Op.VisitTrainer or Op.VisitInn or Op.ConfirmHome or Op.ChooseService or Op.Sell or Op.Learn or Op.LeaveService)
             return danger || s.Time<nextUse?"held":obs.Services.Execute(a,s,me,obs);
         var skill=s.Vitals?.Skills.FirstOrDefault(k=>k.Rank==a.Spell);
         if(a.Op==Op.Heal && skill!=null && s.Time>=nextCast && s.Vitals?.Gcd==false &&
-            (skill.Base is 5185 or 774 or 8936 && s.Hp<85 || skill.Base is 467 or 1126 && !danger && s.Ui.Pane==Pane.None &&
+            (FieldSafety.SelfHeal(s,skill.Base) || skill.Base is 467 or 1126 && !danger && s.Ui.Pane==Pane.None &&
                 (skill.Base==467 ? !s.Vitals.Thorns : !s.Vitals.Mark)) &&
             obs.Spell(a.Spell) is { } restoration)
         {
@@ -144,6 +184,34 @@ internal sealed class Controls
         }
         if(!danger && s.Time>=nextUse)
         {
+            if(field && a.Op is Op.Fish or Op.Reel && FieldSafety.Allowed(s,a) && Observation.Rod(me))
+            {
+                if(a.Op==Op.Fish)
+                {
+                    nextUse=s.Time+1;
+                    Lua.DoString($"local name=GetSpellInfo({a.Spell}) if name then CastSpellByName(name) end");
+                    return "fish";
+                }
+                if(ObjectManager.GetObjectByGuid<WoWGameObject>(a.Id) is {IsValid:true,CanFish:true,Distance:<35} bobber &&
+                    bobber.CreatedByGuid==me.Guid && bobber.SubObj is WoWFishingBobber {IsBobbing:true})
+                {
+                    ownLoot=bobber.Guid;
+                    bobber.Interact();
+                    obs.Refresh(s.Time);
+                    nextUse=s.Time+.45;
+                    return "reel";
+                }
+                return "held";
+            }
+            if(field && a.Op==Op.UseQuestItem && FieldSafety.Allowed(s,a) &&
+                ObjectManager.GetObjectByGuid<WoWUnit>(a.Id) is {IsValid:true,Dead:false,IsHostile:false,InLineOfSpellSight:true} recipient &&
+                Pilot.ItemUses.Any(t=>t.Quest==a.Quest && t.Target==recipient.Entry && recipient.Distance<=t.Range) &&
+                me.BagItems.FirstOrDefault(i=>i.IsValid && i.Entry==a.Item) is { } item)
+            {
+                item.UseContainerItem();
+                nextUse=s.Time+1.5;
+                return "quest-item";
+            }
             if(a.Op is Op.Equip or Op.Drink or Op.Eat or Op.Hearth) return UseSupplies(a,s,obs,me);
             if(a.Op==Op.Gather && s.Ui.Pane==Pane.None && s.Slots>0 && a.Id!=0 &&
                 s.Resources?.FirstOrDefault(r=>r.Id==a.Id && r.Reach) is { } site &&
@@ -174,7 +242,7 @@ internal sealed class Controls
         if(a.Op==Op.Heal) return "held";
         var u=a.Id==0 || a.Op is not (Op.Interact or Op.Cast or Op.Melee or Op.Focus)?null:ObjectManager.GetObjectByGuid<WoWUnit>(a.Id);
         if(u!=null && !Observation.Creature(u)) return "excluded";
-        if(a.Op==Op.Focus && u!=null && Observation.Attacking(u,me) && s.Ui.Pane==Pane.None)
+        if(a.Op==Op.Focus && u!=null && Observation.Attacking(u,me) && FieldSafety.CombatPane(s,a))
         {
             if(me.CurrentTargetGuid!=u.Guid) u.Target();
             else if(!me.IsSafelyFacing(u)) u.Face();
@@ -183,31 +251,40 @@ internal sealed class Controls
         if(a.Op is Op.Cast or Op.Melee && u!=null && !u.Dead && u.Attackable && !u.IsFriendly)
         {
             bool allowed=Observation.Attacking(u,me) ||
-                (!danger && !s.Guarding && !s.Returning && s.Wants(a.Quest,(int)u.Entry) && !u.Combat && !u.TaggedByOther &&
-                 !u.Elite && s.Units.Any(x=>x.Id==a.Id && s.CanEngage(x) &&
-                    a.Forecast?.Fits(s,x)==true));
-            if(!allowed || s.Time<nextCast || s.Ui.Pane!=Pane.None) return "held";
-            if(a.Op==Op.Cast && skill?.InRange(u.Distance,!danger)!=true) return "out-of-range";
+                (!danger && s.Ui.Pane==Pane.None && !s.Guarding && !s.Returning && !u.Combat && !u.TaggedByOther && !u.Elite &&
+                 (field ? FieldSafety.Opening(s,a) :
+                    s.Wants(a.Quest,(int)u.Entry) && s.Units.Any(x=>x.Id==a.Id && s.CanEngage(x) &&
+                        a.Forecast?.Fits(s,x)==true)));
+            if(!allowed || s.Time<nextCast || !FieldSafety.CombatPane(s,a)) return "held";
+            if(a.Op==Op.Cast && skill?.InRange(u.Distance,!danger && a.GuardedSource==0)!=true) return "out-of-range";
             if(a.Op==Op.Cast && !u.InLineOfSpellSight) return "no_los";
             if(a.Op==Op.Melee && !u.IsWithinMeleeRange) return "range";
             nextCast=s.Time+.1;
             // Control the second attacker without changing the primary target.
             if(a.Op==Op.Cast && skill?.Base==339 && danger && Observation.Attacking(u,me))
             {
-                if(u.Rooted || u.Stunned || u.IsWithinMeleeRange ||
+                if(u.HasAura(skill.Rank) || u.Stunned || !FieldSafety.Allowed(s,a) ||
                     s.Vitals?.Gcd!=false || obs.Spell(a.Spell) is not { } roots) return "held";
-                if(!me.IsSafelyFacing(u)) {u.Face();return "face";}
-                return SpellManager.Cast(roots,u)?"cast":"cast-rejected";
+                if(!CastHeading.Aligned(s,Observation.At(u.Location)) || !me.IsSafelyFacing(u)) {u.Face();return "face";}
+                if(!SpellManager.Cast(roots,u)) return "cast-rejected";
+                heading.Start(s,a,true);
+                return "cast";
             }
             if(me.CurrentTargetGuid!=u.Guid) { u.Target(); return "target"; }
-            if(!me.IsSafelyFacing(u)) { u.Face(); return "face"; }
+            if(!me.IsSafelyFacing(u) || a.Op==Op.Cast && !CastHeading.Aligned(s,Observation.At(u.Location)))
+            {u.Face();return "face";}
             if(!danger && a.Forecast?.Exit is {Length:3} path && !Movement.CanWithdraw(s.Pos,path[0],me))
                 return "exit-blocked";
             if(a.Op==Op.Cast && skill?.Base is 5176 or 8921 &&
                 s.Vitals?.Gcd==false && obs.Spell(a.Spell) is { } offense)
-                return SpellManager.Cast(offense,u)?"cast":"cast-rejected";
+            {
+                if(!SpellManager.Cast(offense,u)) return "cast-rejected";
+                heading.Start(s,a,false);
+                return "cast";
+            }
             if(a.Op==Op.Melee && u.IsWithinMeleeRange && me.CurrentTargetGuid==u.Guid)
             {
+                attacking=true;
                 Lua.DoString("StartAttack()");
                 nextCast=s.Time+1.2;
                 return "melee";
@@ -216,10 +293,18 @@ internal sealed class Controls
         }
         if(danger || s.Time<nextUse) return "held";
         var ui=s.Ui;
+        if(field && a.Op is Op.MergeWater or Op.MakeRoom)
+        {
+            if(a.Id!=0 && (a.Id!=ownLoot || LootFrame.Instance.LootingObjectGuid!=ownLoot)) return "bag-changed";
+            bool done=obs.Services.Pack(me,s,a);
+            obs.Refresh(s.Time);
+            nextUse=s.Time+.35;
+            return done?a.Op.ToString():"bag-changed";
+        }
         if(a.Op==Op.Interact && (u==null || !u.WithinInteractRange || ui.Pane!=Pane.None)) return "out-of-range";
         if(a.Op==Op.Interact && u!=null)
         {
-            if(!u.Dead || !u.CanLoot || !u.KilledByMe) return "excluded";
+            if(!u.Dead || !u.CanLoot || !u.KilledByMe || !s.Units.Any(body=>body.Id==a.Id && s.CanLoot(body))) return "excluded";
             ownLoot=a.Id;
             npc=0;
             u.Interact();
@@ -227,12 +312,20 @@ internal sealed class Controls
             nextUse=s.Time+.2;
             return "interact";
         }
-        if(a.Op==Op.TakeLoot && ownLoot!=0 && ownLoot==a.Id && ui.Pane==Pane.Loot && ui.LootId==ownLoot)
+        if(a.Op is Op.TakeLoot or Op.LeaveLoot && ownLoot!=0 && ownLoot==a.Id && ui.Pane==Pane.Loot &&
+            ui.LootId==ownLoot && LootFrame.Instance.LootingObjectGuid==ownLoot)
         {
-            LootFrame.Instance.LootAll();
+            if(a.Op==Op.LeaveLoot) Lua.DoString("CloseLoot()");
+            else if(a.Item>0)
+                Lua.DoString($"""
+                    for i=1,GetNumLootItems() do
+                        if tonumber(string.match(GetLootSlotLink(i) or '','item:(%d+)'))=={a.Item} then LootSlot(i) break end
+                    end
+                    """);
+            else LootFrame.Instance.LootAll();
             obs.Refresh(s.Time);
             nextUse=s.Time+.5;
-            return "loot";
+            return a.Op==Op.LeaveLoot?nameof(Op.LeaveLoot):"loot";
         }
         if(npc==0 || Provider(s,npc)==null) return "no-dialog";
         int dialog=a.Quest;

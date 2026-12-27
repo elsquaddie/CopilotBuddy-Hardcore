@@ -8,6 +8,12 @@ Console.OutputEncoding=new UTF8Encoding(false);
 Console.InputEncoding=new UTF8Encoding(false);
 try
 {
+    if(args is ["field-review",var log])
+    {
+        Pilot.UseLocalIndex();
+        Console.WriteLine(JsonSerializer.Serialize(FieldReview.Replay(log)));
+        return 0;
+    }
     if(args is ["tactics",..]) return Campaign.Tactics(args[1..]);
     if(args is ["advisor",..]) return AdvisorTrial.Run(args[1..]);
     if(args is ["campaign",..]) return Campaign.Run(args[1..]);
@@ -15,6 +21,7 @@ try
     if(args is ["recheck",var report]) return Expedition.Recheck(report);
     if(args is ["lifts",var file]) return LiftTrials.Run(file);
     if(args is ["index"]) {WorldCompiler.Build();return 0;}
+    if(args is ["index","bags"]) {WorldCompiler.BagIndex();return 0;}
     if(args.Length is 7 or 8 && args[0]=="areas") return AreaIndex.Show(args);
     if(args is ["vision",var pid])
     {
@@ -24,9 +31,9 @@ try
             Thread.Sleep(1000);
             Console.WriteLine(JsonSerializer.Serialize(new {Frame=view.Latest(),view.Failure}));
         }
-        return view.Latest() is {AgeMs:<500}?0:1;
+        return FieldSafety.Fresh(view.Latest())?0:1;
     }
-    if(args is ["serve"] or ["serve","pair" or "preview" or "scout" or "rite" or "camp" or "village" or "home" or "guard" or "auto" or "level"])
+    if(args is ["serve"] or ["serve","pair" or "preview" or "scout" or "rite" or "camp" or "village" or "home" or "guard" or "auto" or "level" or "f31"])
     {
         Director? director=null;
         Point? origin=null;
@@ -35,10 +42,16 @@ try
         double zoningUntil=0;
         bool needsWindow=Environment.GetEnvironmentVariable("BUDDYLAB_GAME")!=null;
         var mode=args.Last();
+        if(mode=="f31" && (!int.TryParse(Environment.GetEnvironmentVariable("BUDDYLAB_GAME"),out int game) || game<=0))
+            throw new InvalidOperationException("F3.1 requires a bound game window");
         using var camera=new CameraFeed();
+        if(mode=="f31") Pilot.UseLocalIndex();
+        using var advisor=mode=="f31"?OpenAiStrategy.Live():null;
+        var field=mode=="f31"?FieldPlayer.Live(Environment.GetEnvironmentVariable("BUDDYLAB_OWNER"),advisor):null;
+        bool initializing=field!=null,reviewRecovery=false,reviewNeural=false;
         var experience=CombatExperience.Load(needsWindow && mode=="auto");
         var agenda=new QuestAgenda(needsWindow && mode=="auto"?Environment.GetEnvironmentVariable("BUDDYLAB_OWNER"):null);
-        if(mode is "level" or "auto" or "village" or "camp") Vendors.Preload();
+        if(mode is "level" or "auto" or "village" or "camp" or "f31") Vendors.Preload();
         while(Console.ReadLine() is { } line)
         {
             if(line.Length>128000) throw new InvalidDataException("Oversized observation");
@@ -46,8 +59,29 @@ try
             // A walk-only probe must not route back to the trainer it just left.
             if(mode=="scout") frame=frame with {Camp=null};
             camera.Configure(frame.Radar);
-            var view=camera.Current;
+            // Capture acquisition must never block the telemetry/Stop loop.
+            bool background=field!=null && frame.Window!=FieldWindow.Normal;
+            bool probe=background && frame.Window==FieldWindow.TelemetryReady;
+            var sample=!background || probe?camera.Current:null;
+            var view=background?null:sample;
             frame=frame with {View=view,RepeatingScene=view is {Repeated:true,AgeMs:<150}};
+            if(field!=null)
+            {
+                var since=Stopwatch.GetTimestamp();
+                var action=field.Step(frame);
+                var decision=initializing || action.Op==Op.Stop?null:field.Describe(frame,action);
+                reviewNeural|=frame.Last is {Effect:"walk" or "cast" or "gather",Command.Quest:>0} ||
+                    advisor?.Trace.Lesson!=null;
+                reviewRecovery|=decision?.Recovery?.Seq==frame.Seq;
+                Console.WriteLine(JsonSerializer.Serialize(new Answer(frame.Seq,action,
+                    Stopwatch.GetElapsedTime(since).TotalMilliseconds,probe && FieldSafety.Fresh(sample)?sample:view,field.Plans,
+                    decision,initializing?null:field.Advice,background?
+                        new CaptureStatus(camera.Status?.Attempt??0,!FieldSafety.Background(frame)?"waiting-clock":
+                            probe?"telemetry":"minimized",camera.Status?.Error):camera.Status)));
+                field.Publish(frame,decision,action);
+                initializing=false;
+                continue;
+            }
             if(map!=frame.Map)
             {
                 // A coordinate or NPC from the old continent cannot survive a transfer.
@@ -75,6 +109,10 @@ try
                 Stopwatch.GetElapsedTime(start).TotalMilliseconds,view,director.Plans,
                 mode=="auto"?agenda.Describe(frame,result):null)));
         }
+        // EOF ends this executor. The optional offline reviewer has no camera,
+        // game identity or launch permissions and never sends a field ticket.
+        field?.Finish();
+        if(reviewRecovery || reviewNeural) RecoveryReview.Start(true,reviewRecovery);
         return 0;
     }
     string output=Path.Combine(Paths.Root,"datasets","agent");
@@ -93,7 +131,7 @@ try
         bool b=new Practice(true,true).Run(Path.Combine(output,"interruption.json"));
         return a && b ? 0:1;
     }
-    Console.Error.WriteLine("Use recheck summary.json, lifts TransportAnimation.dbc, expedition [--scenario NAME --runs N --seed N --rate X --seconds N --hz N --workers N], index, areas MAP LEVEL QUEST X Y Z [GROUPS], practice, replay, learn or serve [pair|preview|scout|rite|camp|village|home|guard|auto|level].");
+    Console.Error.WriteLine("Use recheck summary.json, lifts TransportAnimation.dbc, expedition [--scenario NAME --runs N --seed N --rate X --seconds N --hz N --workers N], index, areas MAP LEVEL QUEST X Y Z [GROUPS], practice, replay, learn or serve [pair|preview|scout|rite|camp|village|home|guard|auto|level|f31].");
     return 2;
 }
 catch(Exception error)

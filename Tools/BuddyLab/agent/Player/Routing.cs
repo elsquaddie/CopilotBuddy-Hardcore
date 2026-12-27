@@ -58,10 +58,15 @@ internal sealed partial class Terrain
     }
 }
 
-internal enum Job { PickUp, HandIn, Hunt, Loot, Search, Vendor, Trainer, Inn, Gather, Study, Recipe, Water, Cook, Bag, Cache, Rest }
-internal sealed record Goal(Job Job, int Quest, Point Target, ulong Id, string Key, float Radius, double Priority=0, int ObjectEntry=0);
-internal sealed record Course(Goal Goal,Plan Route,double Score);
-internal sealed record SearchResult(Course? Best,string[] Rejected);
+internal enum Job { PickUp, HandIn, Hunt, Loot, Search, Vendor, Trainer, Inn, Gather, Study, Recipe, Water, Cook, Bag, Cache, Rest, Recovery }
+internal sealed record Goal(Job Job, int Quest, Point Target, ulong Id, string Key, float Radius, double Priority=0, int ObjectEntry=0)
+{
+    internal int High {get;init;}
+    internal int Strong {get;init;}
+    internal int ServiceEntry {get;init;}
+}
+internal sealed record Course(Goal Goal,Plan Route,double Score,bool Water=false);
+internal sealed record SearchResult(Course? Best,string[] Rejected,Course[]? Routes=null);
 
 internal sealed class Pathfinder
 {
@@ -119,12 +124,13 @@ internal sealed class Pathfinder
         }
     }
 
-    private Course? Find(Point here,Goal goal,Point[] avoid,Actor[]? threats,int mapId)
+    private Course? Find(Point here,Goal goal,Point[] avoid,Actor[]? threats,int mapId,bool water)
     {
         Terrain map;
         try {map=Map(here,goal.Target,mapId);}
         catch(Exception error) when(error is InvalidDataException or IOException or ArgumentException)
         { return null; }
+        map.AllowWater(water);
         map.SetCaution(avoid,threats?.Where(u=>u.Id!=goal.Id).ToArray());
         foreach(var point in Approaches(here,goal))
         {
@@ -132,11 +138,20 @@ internal sealed class Pathfinder
             {
                 var route=map.Route(here,point,false,true);
                 if(route.Path[^1].Distance(goal.Target)>Math.Max(1.6f,goal.Radius)) continue;
-                var score=route.Yards+goal.Priority;
                 var refined=map.FollowSurface(route);
+                double score=route.Yards+goal.Priority;
+                if(water)
+                {
+                    for(int i=1;i<refined.Path.Length;i++)
+                    {
+                        var a=refined.Path[i-1];
+                        var b=refined.Path[i];
+                        if(map.Crossing(a,b)!=null) score+=a.Flat(b)*(7/4.72-1);
+                    }
+                }
                 if(threats!=null && Environment.GetEnvironmentVariable("BUDDYLAB_ROUTE_LOG")=="1")
                     Console.Error.WriteLine($"{goal.Key} {route.Yards}yd road={refined.Path.Count(p=>Roads.OnRoad(p,mapId))}/{refined.Path.Length} threats={threats.Length}");
-                return new(goal,refined,score);
+                return new(goal,refined,score,water);
             }
             catch(InvalidDataException error)
             {
@@ -147,18 +162,66 @@ internal sealed class Pathfinder
         return null;
     }
 
-    public SearchResult Choose(Point here,Goal[] choices,Point[] avoid,Actor[]? threats=null,int mapId=1)
+    // Repeated local sidesteps exhausted the direct corridor. Require a
+    // complete walkable route via a different side, not a blind lateral CTM.
+    internal SearchResult Around(Snapshot s,Goal goal,Point[] avoid,Actor[]? threats)
+    {
+        var here=s.Pos;
+        float bearing=MathF.Atan2(goal.Target.Y-here.Y,goal.Target.X-here.X);
+        Course? best=null;
+        bool log=Environment.GetEnvironmentVariable("BUDDYLAB_ROUTE_LOG")=="1";
+        foreach(int offset in new[]{55,-55,80,-80,110,-110})
+        {
+            try
+            {
+                var map=Map(here,goal.Target,s.Map);
+                map.AllowWater(false);
+                map.SetCaution(avoid,threats);
+                float a=bearing+offset*MathF.PI/180;
+                var via=map.Ground(new(here.X+18*MathF.Cos(a),here.Y+18*MathF.Sin(a),here.Z));
+                if(Passage.Unsafe(s,via)) continue;
+                var start=map.FollowSurface(map.Route(here,via,false,true));
+                // A valid bypass can itself bend around a wall. Check every
+                // segment on the way out, rather than requiring a single ray.
+                if(start.Yards>28 || start.Path.Zip(start.Path.Skip(1)).Any(edge=>
+                    avoid.Any(p=>Passage.Clearance(p,edge.First,edge.Second)<1.3f && p.Flat(here)>1.3f) ||
+                    Passage.Unsafe(s,edge.Second))) continue;
+                var end=Find(via,goal,avoid,threats,s.Map,false);
+                if(log) Console.Error.WriteLine($"detour {offset} {start.Yards} onward={end?.Route.Yards} nearest={end?.Route.Path.Min(p=>p.Flat(here))}");
+                if(end==null || end.Route.Path.Any(p=>p.Flat(here)<9) ||
+                    start.Yards+end.Route.Yards>here.Flat(goal.Target)*1.6+25) continue;
+                var tail=end.Route;
+                var plan=new Plan([..start.Path,..tail.Path.Skip(1)],start.Yards+tail.Yards,
+                    start.Polygons+tail.Polygons,start.Known+tail.Known,start.Roads+tail.Roads,
+                    start.Milliseconds+tail.Milliseconds);
+                var course=new Course(goal,plan,end.Score+start.Yards);
+                if(best==null || course.Score<best.Score) best=course;
+            }
+            catch(Exception e) when(e is InvalidDataException or IOException or ArgumentException)
+            { if(log) Console.Error.WriteLine($"detour {offset}: {e.Message}"); }
+        }
+        return new(best,best==null?[goal.Key]:[]);
+    }
+
+    public SearchResult Choose(Point here,Goal[] choices,Point[] avoid,Actor[]? threats=null,int mapId=1,bool water=false)
     {
         List<string> rejected=[];
         Course? best=null;
+        List<Course>? routes=choices.Length>1 && choices.All(g=>g.Job is Job.Hunt or Job.Search)?new():null;
         foreach(var c in choices.OrderBy(g=>g.Target.Flat(here)+g.Priority))
         {
             if(best!=null && c.Target.Flat(here)+c.Priority>best.Score+5) break;
-            var course=Find(here,c,avoid,threats,mapId);
+            var course=Find(here,c,avoid,threats,mapId,water);
+            if(water && (course==null || course.Score>course.Route.Yards+c.Priority+.1))
+            {
+                var dry=Find(here,c,avoid,threats,mapId,false);
+                if(dry!=null && (course==null || dry.Score<=course.Score+7)) course=dry;
+                else terrain?.AllowWater(true);
+            }
             if(course==null) rejected.Add(c.Key);
-            else if(best==null || course.Score<best.Score) best=course;
+            else {routes?.Add(course);if(best==null || course.Score<best.Score) best=course;}
         }
-        return new(best,rejected.ToArray());
+        return new(best,rejected.ToArray(),routes?.ToArray());
     }
 }
 
@@ -171,11 +234,13 @@ internal sealed class Corridor(Course course,Terrain surface)
     private int leg=1;
     private float progress;
     public float Remaining=>arc[^1]-progress;
+    internal Point[] Ahead=>path.Skip(leg).ToArray();
     private Point? lastPosition;
     private double best=double.MaxValue;
-    private double advancedAt;
+    private double advancedAt,observedAt;
     private readonly Queue<(double time,Point pos)> samples=new();
     public Point? LastStep { get; private set; }
+    public float? Crossing(Point from,Point to)=>surface.Crossing(from,to);
 
     private static float[] Lengths(Point[] route)
     {
@@ -274,8 +339,9 @@ internal sealed class Corridor(Course course,Terrain surface)
     // second point on the same corridor solely for a verified jump and landing.
     public Point? Landing(Snapshot s,Point step)
     {
-        if(LastStep!=step || step.Flat(s.Pos)>=6 || arc[^1]-progress<6 || s.Combat || s.Hp<80) return null;
-        var exit=Along(Math.Min(arc[^1],progress+8.8f));
+        if(LastStep!=step || arc[^1]-progress<6 || !s.Calm || s.Casting || s.Hp<80 ||
+            s.Travel is not {Grounded:true,Active:false,Swimming:false}) return null;
+        var exit=step.Flat(s.Pos)>=6?step:Along(Math.Min(arc[^1],progress+8.8f));
         float length=s.Pos.Flat(exit);
         if(length<6 || Math.Abs(exit.Z-s.Pos.Z)>.95f || Passage.Clearance(step,s.Pos,exit)>1.35f ||
             !Pilot.Inside(s.Map,exit) || Passage.Unsafe(s,exit)) return null;
@@ -326,6 +392,8 @@ internal sealed class Corridor(Course course,Terrain surface)
 
     public (Point? step,string? issue) Advance(Snapshot s)
     {
+        if(FieldProgress.Paused(s)) advancedAt+=Math.Max(0,s.Time-observedAt);
+        observedAt=s.Time;
         if(path.Length<2) return (null,"конец пути без подтверждения");
         if(Track(s.Pos)>3.25f) return (null,"сход с маршрута");
         if(s.Pos.Distance(path[^1])<.6f && arc[^1]-progress<1)
@@ -346,18 +414,49 @@ internal sealed class Corridor(Course course,Terrain surface)
     }
 }
 
+// Local avoidance rebuilds a corridor after each sidestep. Keep this history
+// at the destination level so a new route cannot erase repeated reversals.
+internal sealed class DetourProgress
+{
+    private Goal? goal;
+    private readonly Queue<(Point pos,double time)> ends=new();
+
+    internal bool Repeated(Goal current,Point at,double now)
+    {
+        if(goal==null || current.Key!=goal.Key || current.Id!=goal.Id ||
+            current.Target.Flat(goal.Target)>4 || ends.Count>0 && now<ends.Last().time) ends.Clear();
+        goal=current;
+        while(ends.TryPeek(out var old) && (now-old.time>90 || ends.Count>=48)) ends.Dequeue();
+        ends.Enqueue((at,now));
+        if(ends.Count<4) return false;
+        var p=ends.Select(e=>e.pos).ToArray();
+        // Repeating an ordered pair of turns is stronger evidence than
+        // revisiting a single junction on the way around an obstacle.
+        for(int i=1;i<p.Length-2;i++)
+            if(p[i].Distance(at)<2.5f && p[i-1].Distance(p[^2])<2.5f &&
+                at.Flat(current.Target)>p[i].Flat(current.Target)-1 &&
+                (p[i].Distance(at)<1.3f && p[i-1].Distance(p[^2])<1.3f ||
+                 p[i].Distance(p[i-1])>5)) return true;
+        return p.TakeLast(4).All(x=>x.Distance(at)<3.5f) && at.Flat(current.Target)>p[^4].Flat(current.Target)-1;
+    }
+}
+
 internal sealed class Travel(bool offline)
 {
     private readonly Pathfinder planner=new();
     private readonly LocalSpace space=new(offline);
+    private DetourProgress sidesteps=new();
+    private (string key,double expires)? wider;
+    private bool pendingDetour;
     private readonly Dictionary<string,double> blocked=new();
     private readonly List<(Point pos,double until)> detours=[];
     private Task<SearchResult>? search;
+    private Course[]? pendingRoutes;
     private int generation;
     private int planned;
     private Point origin;
     private Corridor? active;
-    private int failures;
+    private (Goal goal,Point at)? failure;
     private int currentMap=-1;
     private double starvedAt=-1;
     // The destination survives a new path, a local detour and a defensive halt.
@@ -365,7 +464,8 @@ internal sealed class Travel(bool offline)
     public Goal? Focus {get;private set;}
     public string? ActiveKey=>Focus?.Key;
     public float? Remaining=>active?.Remaining;
-    public void Complete(){Focus=null;Interrupt();}
+    internal Point[] Path=>active?.Ahead??[];
+    public void Complete(){Focus=null;failure=null;Interrupt();}
     public void Arrive(Goal task){Interrupt();Focus=task;}
     public T? Prefer<T>(IEnumerable<T> candidates,Func<T,string> key,Func<T,double> cost) where T:class
     {
@@ -376,6 +476,7 @@ internal sealed class Travel(bool offline)
     public void Interrupt()
     {
         if(active!=null || search!=null) generation++;
+        pendingRoutes=null;
         active=null;
         space.Cancel();
         starvedAt=-1;
@@ -386,18 +487,43 @@ internal sealed class Travel(bool offline)
         if(ActiveKey==key) Complete();
     }
     public bool Allowed(string key,double now)=>blocked.GetValueOrDefault(key)<=now;
+    internal void Forget(string key)=>blocked.Remove(key);
     private static ActionPlan Waiting(Snapshot s,string message)=>new(s.Moving ? Op.Halt : Op.Wait,message);
 
-    public ActionPlan Go(Snapshot s,IEnumerable<Goal> candidates,bool rehearse=false)
+    internal void EnterMap(int map)
     {
-        if(currentMap!=s.Map)
-        {
-            Complete();
-            blocked.Clear();
-            detours.Clear();
-            currentMap=s.Map;
-        }
+        if(currentMap==map) return;
+        Complete();
+        blocked.Clear();
+        detours.Clear();
+        wider=null;
+        pendingDetour=false;
+        sidesteps=new();
+        currentMap=map;
+    }
+
+    public ActionPlan Go(Snapshot s,IEnumerable<Goal> candidates,bool rehearse=false,NeuralPolicy? neural=null,OpenAiStrategy? advisor=null,CombatExperience? memory=null)
+    {
+        EnterMap(s.Map);
         var goals=candidates.Where(g=>Allowed(g.Key,s.Time)).ToArray();
+        bool Current(Course c)=>goals.Any(g=>Matches(g,c.Goal) && g.Quest==c.Goal.Quest &&
+            g.High==c.Goal.High && g.Strong==c.Goal.Strong);
+        if(pendingRoutes is {} options)
+        {
+            if(advisor?.Pending("route")!=true || active==null || ActiveKey!=options[0].Goal.Key ||
+                s.Pos.Distance(origin)>3 || options.Any(c=>!Current(c) || Passage.Unsafe(s,c.Goal.Target)))
+            {
+                advisor?.Discard("route");
+                pendingRoutes=null;
+            }
+            else if(advisor.Pick(s,"route",options.Select(c=>DescribeRoute(s,c)).ToArray(),options[0].Goal.Quest) is int choice)
+            {
+                pendingRoutes=null;
+                // Rebuild from the new position instead of walking an old corridor.
+                if(choice>0) Arrive(goals.First(g=>Matches(g,options[choice].Goal)));
+            }
+        }
+        else advisor?.Discard("route");
         if(goals.FirstOrDefault(g=>g.Key==ActiveKey) is { } retained) goals=[retained];
         if (goals.Length==0)
         {
@@ -417,14 +543,26 @@ internal sealed class Travel(bool offline)
                 planned=generation;
                 origin=s.Pos;
                 var threats=offline && s.Work==null?null:s.Units.Where(u=>u.Hostile && !u.Dead).ToArray();
+                bool around=pendingDetour && goals.Length==1 && wider is {} via &&
+                    goals[0].Key==via.key && s.Time<via.expires && CanDetour(s,goals[0]);
+                pendingDetour=false;
                 SearchResult Plan()
                 {
+                    if(around)
+                    {
+                        var alternate=planner.Around(s,goals[0],avoid,threats);
+                        if(alternate.Best!=null || goals[0].Job!=Job.HandIn) return alternate;
+                    }
                     if(offline && rehearse && goals is [{Job:Job.Trainer or Job.Vendor} service])
                     {
                         var route=CampaignAreas.Approach(planner,s.Pos,service,threats,s.Map,avoid);
                         return new(route,route==null?[service.Key]:[]);
                     }
-                    return planner.Choose(s.Pos,goals,avoid,threats,s.Map);
+                    bool water=s.Work!=null && !s.Combat && !s.Dead &&
+                        s.Travel is {Outdoors:true} t && (t.Swimming ||
+                        t.Grounded && s.Hp>=85 && goals.All(g=>g.Job is Job.HandIn or Job.Vendor or Job.Inn or
+                            Job.Study or Job.Trainer or Job.Water or Job.Bag or Job.Recipe or Job.PickUp or Job.Gather or Job.Search));
+                    return planner.Choose(s.Pos,goals,avoid,threats,s.Map,water);
                 }
                 search=offline ? Task.FromResult(Plan()) : Task.Run(Plan);
             }
@@ -441,7 +579,29 @@ internal sealed class Travel(bool offline)
             }
             starvedAt=-1;
             var map=planner.Map(s.Pos,found.Goal.Target,s.Map);
+            if(neural!=null && batch.Routes is {Length:>1} routes && found.Goal.Job==Job.Hunt)
+            {
+                var available=routes.Where(r=>goals.Any(g=>Matches(g,r.Goal))).ToArray();
+                found=neural.Route(s,found,available,map);
+                if(memory!=null) found=neural.Approach(s,found,available,map,memory);
+            }
+            if(advisor?.Available(s,"route")==true && Focus==null && batch.Routes is {Length:>1} compared)
+            {
+                var local=DescribeRoute(s,found);
+                var finalists=compared.Where(c=>c!=found && c.Goal.Job==found.Goal.Job &&
+                    c.Goal.Quest==found.Goal.Quest && c.Score<=found.Score+10 && Current(found) &&
+                    Current(c) && !Passage.Unsafe(s,c.Goal.Target) &&
+                    OpenAiStrategy.Comparable(local,DescribeRoute(s,c)))
+                    .OrderBy(c=>c.Score).Take(3).Prepend(found).ToArray();
+                if(finalists.Length>1)
+                {
+                    var pick=advisor.Pick(s,"route",finalists.Select(c=>DescribeRoute(s,c)).ToArray(),found.Goal.Quest);
+                    if(pick==null) pendingRoutes=finalists;
+                    else found=finalists[pick.Value];
+                }
+            }
             Focus=found.Goal;
+            map.AllowWater(found.Water);
             active=new Corridor(found,map);
             space.Start(map);
         }
@@ -465,8 +625,18 @@ internal sealed class Travel(bool offline)
             step=approach;
         }
         if(step.HasValue)
+        {
+            var water=active.Crossing(s.Pos,step.Value);
+            if(water is {} level)
+            {
+                var aim=step.Value;
+                if(aim.Z<level) aim=aim with {Z=level};
+                return new ActionPlan(Op.Walk,"переправа к проверенному берегу",current.Quest,current.Id,aim)
+                    {WaterLevel=level};
+            }
             return new(Op.Walk,current.Job switch
             {
+                Job.Recovery=>"возврат к проверенному участку маршрута",
                 Job.Rest=>"к проверенному месту отдыха",
                 Job.Inn=>"к хозяину таверны",
                 Job.Cook=>"к месту для готовки",
@@ -484,25 +654,74 @@ internal sealed class Travel(bool offline)
                 Job.Vendor=>"к торговцу за местом в сумках",
                 Job.Trainer=>"к учителю класса",
                 _=>"путь к квестодателю"
-            },current.Quest,current.Id,step,JumpExit:current.Job==Job.Hunt?null:active.Landing(s,step.Value));
-        if(issue=="новый коридор после обхода")
-        {
-            active=null;
-            Replans++;
-            return Waiting(s,issue);
+            },current.Quest,current.Id,step,JumpExit:current.Job==Job.Hunt?null:active.Landing(s,step.Value))
+                {HuntApproach=current.Job==Job.Hunt && s.CarefulHunt};
         }
+        if(issue==LocalSpace.Reroute) return Reroute(s,current);
         if(active.LastStep is Point bad) detours.Add((bad,s.Time+45));
-        failures++;
         Replans++;
-        if(failures>=2 || active.LastStep==null)
+        if(active.LastStep==null || failure is {} priorFailure &&
+            Matches(current,priorFailure.goal) && priorFailure.at.Distance(s.Pos)<4)
         {
             blocked[current.Key]=s.Time+18;
             Focus=null;
-            failures=0;
+            failure=null;
         }
+        else failure=(current,s.Pos);
         active=null;
         return Waiting(s,"перестроение · "+issue);
     }
 
-    private static bool Matches(Goal now,Goal old)=>now.Key==old.Key && now.Target.Distance(old.Target)<4;
+    private static bool CanDetour(Snapshot s,Goal goal)=>goal.Quest>0 &&
+        !s.Returning && !s.Guarding && !s.Parking && !s.Casting && s.Hp>=85 && s.Mana>=45 &&
+        s.Travel is not {Swimming:true} && s.Pos.Flat(goal.Target)>=35 && (goal.Job switch
+        {
+            Job.HandIn=>s.CanTurnIn(goal.Quest) && !s.Blocked && !s.Dead && !s.Combat &&
+                !s.Units.Any(u=>u.Attacker && !u.Dead) && s.Ui.Pane==Pane.None,
+            Job.Search=>s.Calm && s.Pos.Flat(goal.Target)<=205 && s.Slots>=2 &&
+                s.Work?.Any(w=>w.Quest==goal.Quest && w.Current<w.Need)==true,
+            _=>false
+        });
+
+    internal bool TryDetour(Snapshot s,Goal current)
+    {
+        if(!CanDetour(s,current) || wider is { } last && last.key==current.Key && s.Time<last.expires)
+            return false;
+        Interrupt();
+        wider=(current.Key,s.Time+90);
+        pendingDetour=true;
+        sidesteps=new();
+        return true;
+    }
+
+    internal ActionPlan Reroute(Snapshot s,Goal current)
+    {
+        active=null;
+        Replans++;
+        if(!sidesteps.Repeated(current,s.Pos,s.Time)) return Waiting(s,LocalSpace.Reroute);
+        if(TryDetour(s,current))
+            return Waiting(s,"проверяю обход к местной цели с другой стороны");
+        Defer(current.Key,s.Time+45);
+        return Waiting(s,"обходы возвращают в ту же точку · меняю цель");
+    }
+
+    private static StrategyOption DescribeRoute(Snapshot s,Course c)
+    {
+        var g=c.Goal;
+        var mob=g.Job==Job.Hunt?s.Units.FirstOrDefault(u=>u.Id==g.Id):null;
+        int nearby=s.Work?.Where(w=>w.Current<w.Need && (mob!=null && w.Creatures.Contains(mob.Entry) ||
+            w.Sites.Any(p=>p.Distance(g.Target)<55))).Select(w=>w.Quest).Distinct().Count()??0;
+        int risk=s.Units.Count(u=>u.Hostile && !u.Dead && u.Id!=g.Id && u.Pos.Distance(g.Target)<35);
+        var context=new DecisionContext(s,g.Quest,null);
+        DecisionOption? sample=g.Job switch {
+            Job.Hunt when mob!=null=>context.Describe(TaskChoice.Hunt,g.Quest,mob),
+            Job.Gather=>context.Describe(TaskChoice.Gather,g.Quest,site:g.Target),
+            Job.Search=>context.Describe(TaskChoice.Search,g.Quest),
+            Job.HandIn=>context.Describe(TaskChoice.Deliver,g.Quest),
+            _=>null
+        };
+        return new(g.Key,g.Job.ToString(),g.Quest,(int)Math.Round(c.Route.Yards),mob?.Level??g.High,nearby,risk,
+            (int)c.Score,g.Strong,g.Target,g.Job is Job.Hunt or Job.Gather?g.Id:0,sample);
+    }
+    private static bool Matches(Goal now,Goal old)=>now.Key==old.Key && now.Job==old.Job && now.Id==old.Id && now.Target.Distance(old.Target)<4;
 }
