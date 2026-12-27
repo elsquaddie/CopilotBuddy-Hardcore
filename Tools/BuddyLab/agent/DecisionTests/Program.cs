@@ -3,6 +3,150 @@ using System.Text.Json;
 
 [assembly:System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
 
+if(args is ["--recipe-trip"]) { RecipeTripTests.Run(); Console.WriteLine("PASS recipe spending and service trips"); return; }
+if(args is ["--bridge-runup",var jumpPath]) { JumpApproachTests.Run(jumpPath); return; }
+if(args is ["--localized-lesson",var lessonsPath]) { LocalizedLessonTests.Run(lessonsPath); return; }
+if(args is ["--blocked-delivery",var passagePath]) { BlockedDeliveryTests.Run(passagePath); return; }
+if(args is ["--camp-delivery",var campPath]) { CampDeliveryTests.Run(campPath); return; }
+if(args is ["--delivery-turn"]) { DeliveryTurnTests.Run(); Console.WriteLine("PASS delivery turns"); return; }
+if(args is ["--moving-goal"]) { MovingGoalTests.Run(); Console.WriteLine("PASS moving target"); return; }
+if(args is ["--finish-contact",var contactPath]) { FinishContactTests.Run(contactPath); return; }
+if(args is ["--route-blocker"]) { RouteBlockerTests.Run(); Console.WriteLine("PASS road contact, cast, safety, retained quest"); return; }
+if(args is ["--bridge-replan",var bridgeCases]) { BridgeReplanTests.Run(bridgeCases); return; }
+if(args is ["--live-offer"]) { LiveOfferTests.Run(); return; }
+if(args is ["--jump-lifecycle"]) { JumpLifecycleTests.Run(); return; }
+if(args is ["--object-offer"]) { ObjectOfferTests.Run(); return; }
+if(args is ["--side-delivery"]) { SideDeliveryTests.Run(); Console.WriteLine("PASS delivery loops, different route, combat and ordinary detour"); return; }
+if(args is ["--road-work",var casesPath]) { RoadWorkTests.Run(casesPath); return; }
+if(args is ["--m08-audit"]) { PredictionAudit.Run(); return; }
+if(args is ["--m08-extract"]) { DurationArchive.Run(); return; }
+if(args is ["--m08-trials"]) { DurationTrial.Generate(); return; }
+if(args is ["--m08-journeys"]) { DurationTrial.Compare(); return; }
+if(args is ["--m08-contract"]) { DurationProof.Contract(); return; }
+if(args is ["--m08-fit"]) { DurationBench.FitTrial(); return; }
+if(args is ["--m08-evaluate"]) { DurationBench.Evaluate(); return; }
+if(args is ["--m08-safety"]) { DurationBench.Safety(); return; }
+if(args is ["--m08-fallback"]) { DurationTrial.Fallback(); return; }
+if(args is ["--m02-claims"]) { OverlapProof.Claims(); return; }
+if(args is ["--m01-last-stop"]) { OverlapProof.LastStop(); return; }
+if(args is ["--m01-dispatch"]) { AutoTargets.DispatchChecks(); return; }
+if(args is ["--m06-terrain"]) { TripTerrainTests.Run(); return; }
+if(args is ["--m06-transport"]) { TripTransportTests.Run(); return; }
+if(args is ["--m06-routes"]) { ExpeditionTests.Routes(); return; }
+if(args is ["--m06-resume"]) { ExpeditionTests.Resume(); return; }
+if(args is ["--m06-repair"]) { ExpeditionTests.Repair(); return; }
+if(args is ["--m06-cancel"]) { ExpeditionTests.Cancel(); return; }
+if(args is ["--m06-catalog"]) { TripCatalogTests.Run(); return; }
+if(args is ["--m06-compat"]) { TripCompatibilityTests.Run(); return; }
+if(args is ["--m06-supply"]) { TripServiceTests.Run(); return; }
+if(args is ["--m06-methods"]) { ExpeditionTests.Methods(); return; }
+if(args is ["--m06-dialog"]) { ExpeditionTests.Dialog(); return; }
+if(args is ["--m07-observation"]) { Environment.ExitCode=LessonIdentityTests.Run(); return; }
+if(args is ["--m07-reserve"]) { TradeReserveTests.Run(); return; }
+if(args is ["--m07-graph"]) { Environment.ExitCode=TradeGraphTests.Run(); return; }
+if(args is ["--m07-cycle"]) { ExpeditionTests.TradeCycle(); return; }
+if(args is ["--m07-recovery"]) { ExpeditionTests.TradeRecovery(); return; }
+if(args is ["--m07-interrupt"]) { ExpeditionTests.TradeInterrupted(); return; }
+if(args is ["--m07-proof"]) { ExpeditionTests.TradeProof(); return; }
+if(args is ["--m05-profiles"]) { CombatProfileTests.Run(); return; }
+if(args is ["--m05-profiles-build"]) { CombatProfileTests.Build(); return; }
+if(args is ["--m05-native-xp"]) { CombatProfileTests.ExperienceProbe(); return; }
+if(args is ["--m05-strict"])
+{
+    CombatProfileTests.Run();
+    AutoPairs.StrictTactics();
+    AutoPairs.StrictEscape();
+    AutoPairs.SupportBudget();
+    GuardTrials.Run();
+    FollowupTrials.Run();
+    Environment.ExitCode=RotationTests.Run();
+    if(Environment.ExitCode==0) Console.WriteLine("PASS M05 strict offline");
+    return;
+}
+if(args is ["--m05-tactics"]) { AutoPairs.StrictTactics(); return; }
+if(args is ["--m05-escape"]) { AutoPairs.StrictEscape(); return; }
+if(args is ["--m05-follow"]) { FollowupTrials.Run(); return; }
+if(args is ["--m05-guards"]) { GuardTrials.Run(); return; }
+if(args is ["--m05-fresh"]) { AutoPairs.SupportBudget(); return; }
+if(args is ["--m05-rotation"]) { Environment.ExitCode=RotationTests.Run(); return; }
+if(args is ["--m04-returns"]) { MemoryReplay.Run(); return; }
+if(args is ["--m04-reappear"]) { ObligationTests.Reappear(); return; }
+if(args is ["--m04-opening"]) { Pilot.UseLocalIndex(); FieldQuestProgressTests.OpeningAlternatives(); Console.WriteLine("PASS approach, interruption, safe opening"); return; }
+if(args is ["--m03-stream"]) { AutoTargets.ProgressStream(); return; }
+if(args is ["--m04-save"]) { ResumeTests.Run(); return; }
+if(args is ["--m03-budget"]) { StrategicProgressTests.Run(); return; }
+if(args is ["--m04-loot"]) { ObligationTests.Run(); return; }
+if(args is ["--m03-watch"]) { ReviewProgressTests.Run(); return; }
+if(args is ["--m03-camp"])
+{
+    List<string> errors=[];
+    AutoSafetyReplayTests.ReturnFromCamp(errors);
+    if(errors.Count>0) throw new InvalidDataException(string.Join(", ",errors));
+    return;
+}
+if(args is ["--m04-cost"]) { EncounterCostTests.Run(); return; }
+if(args is ["--m03-route"]) { ProgressArchive.Run(); return; }
+if(args is ["--m02-core"]) { EvidenceTests.Run(); return; }
+if(args is ["--m02-life"]) { LifeEvidenceTests.Run(); return; }
+if(args is ["--m02-audit"]) { ReceiptAudit.Run(); return; }
+if(args is ["--m02-archive"]) { FieldReviewTests.Run(); ExperienceQualityTests.Run(); return; }
+if(args is ["--m02-ledger"]) { EffectOwnershipTests.Run(); return; }
+if(args is ["--m03-defer"]) { DeferralTests.Run(); return; }
+if(args is ["--m01-archive"]) { AdmissionArchive.Run(); return; }
+if(args is ["--m01-admission"]) { AdmissionTests.Run(); return; }
+if(args is ["--m03-service"]) { ServiceProgressTests.Run(); return; }
+if(args is ["--m02-queue"]) { TelemetryQueueTests.Run();return; }
+if(args is ["--m01-stop"]) { ShutdownTests.Run(); return; }
+if(args is ["--m01-pair-limit"]) { Pilot.UseLocalIndex(); AutoPairs.PreparationLimit(); return; }
+if(args is ["--m01-defense"])
+{
+    Pilot.UseLocalIndex();
+    var rescueErrors=new List<string>();
+    AutoSafetyReplayTests.LastFight(rescueErrors);
+    AutoSafetyReplayTests.GuardedSites();
+    if(rescueErrors.Count!=0) throw new InvalidDataException(string.Join(", ",rescueErrors));
+    return;
+}
+if(args is ["--m01"])
+{
+    AutoTargets.DispatchChecks();
+    AutoPairs.PreparationLimit();
+    AdmissionTests.Run();
+    ShutdownTests.Run();
+    PressureTests.Run();
+    var defenseErrors=new List<string>();
+    AutoSafetyReplayTests.LastFight(defenseErrors);
+    if(defenseErrors.Count!=0) throw new InvalidOperationException(string.Join(", ",defenseErrors));
+    AutoSafetyReplayTests.GuardedSites();
+    Console.WriteLine("M01 defense replay + guarded sites OK");
+    return;
+}
+
+if(args is ["--auto-cycle"])
+{
+    AutoLoot.Run();
+    LootTrial.Run();
+    AutoTargets.Run();
+    AutoPairs.Run();
+    return;
+}
+if(args is ["--auto-recordings"])
+{
+    ArchiveReplay.Run();
+    AutoTargets.Archive();
+    return;
+}
+if(args is ["--auto-index"]) { WorldCompiler.BuildCombatIndex();return; }
+if(args is ["--kit-board"]) { GuardedPriorityRegression.Run();return; }
+if(args is ["--kit-review"]) { BuddyLabReview.Run();return; }
+if(args is ["--kit-resource"]) { ResourceGuardRegression.Run();return; }
+if(args is ["--auto-clear"]) { LootTrial.Run();return; }
+if(args is ["--auto-loot"]) { AutoLoot.Run();return; }
+if(args is ["--auto-targets"]) { AutoTargets.Run();return; }
+if(args is ["--auto-exit"]) { AutoTargets.Archive();return; }
+if(args is ["--auto-pairs"]) { AutoPairs.Run();return; }
+if(args is ["--r01-pairs"]) { AutoPairs.Diagnose();return; }
+if(args is ["--auto-replay"]) { ArchiveReplay.Run();return; }
 if(args is ["--m-defense"]) { CombatResponseTests.Run(); return; }
 if(args is ["--m-grounds"]) { ExperienceGroundsTests.Run(); return; }
 if(args is ["--m-leveling"]) { LevelingTests.Run(); return; }
@@ -280,10 +424,12 @@ var target=new Actor(71,1,pos,Attacker:true);
 var before=first with {Units=[target],Combat=true,Vitals=life with {Skills=[new(339,1062,30,1500,30)]}};
 var roots=new ActionPlan(Op.Cast,"control",Id:71,Spell:1062);
 var cast=new Receipt(1,roots,"cast",before.Time);
+effects=new EffectLedger();
 effects.Start(cast,before);
 var wrong=before with {Seq=2,Time=1.2,Signals=[new(1062,72,"immune")]};
 Check(!effects.Observe(wrong).Any(),"wrong target");
 Check(effects.Observe(wrong with {Seq=3,Time=1.3,Signals=[new(1062,71,"resisted")]}).Single().Result=="resisted","resist");
+effects=new EffectLedger();
 effects.Start(cast,before);
 Check(effects.Observe(wrong with {Units=[target with {Rooted=true}]}).Single().Result=="confirmed","root readback");
 var info=DecisionV2.Describe(before,cast,"run","hero",22);
@@ -316,8 +462,10 @@ Check(DecisionV2.Outcome(fresh with {Effect="cast-rejected"})=="rejected","adapt
 Check(DecisionV2.Outcome(fresh with {Effect="no_los"})=="no_los","lost sight");
 Check(DecisionV2.Outcome(fresh with {Effect="blocked"})=="obstacle","path blocked");
 Check(DecisionV2.Outcome(fresh with {Effect="held"})=="dropped","command dropped");
+effects=new EffectLedger();
 effects.Start(cast,before);
 Check(effects.Observe(before with {Seq=4,Time=8,Units=[target with {Rooted=true}]}).Single().Result=="unknown","late effect");
+effects=new EffectLedger();
 effects.Start(cast,before);
 Check(effects.End("disconnected").Single().Result=="disconnected","connection lost");
 object[] combat=[0d,"SPELL_MISSED","0x01","",0d,"0x47","",0d,1062d,"",0d,"IMMUNE"];

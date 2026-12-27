@@ -5,11 +5,41 @@ using System.Text.Json;
 // A risk estimate, not proof of aggro: NPC-to-NPC LOS is not in the feed.
 internal static class Assistance
 {
+    internal const string MeleeFile="plain-melee-v1.json";
+    internal const string CombatFile="combat-profiles-v1.json";
+    internal enum Role {Unknown,Melee,Caster,Shooter}
+    internal readonly record struct CombatProfile(Role Role,bool Beast,bool Ranged)
+    {
+        internal bool Plain=>Role==Role.Melee && !Ranged;
+    }
     internal const string FileName="assistance-v1.json";
     internal sealed record Profile(int Faction,bool Calls,bool Responds,int ScriptRange,int[]? Formation);
-    private static volatile Dictionary<int,Profile> profiles=[];
+    private sealed record Index(Dictionary<int,Profile> Social,Dictionary<int,CombatProfile> Combat);
+    private static volatile Index index=new([],[]);
+    internal static CombatProfile CombatFor(int entry)=>index.Combat.GetValueOrDefault(entry);
+    internal static bool KnownMelee(int entry)=>CombatFor(entry).Plain;
+    internal static bool Ranged(int entry)=>CombatFor(entry).Ranged;
+    internal static bool Beast(int entry)=>CombatFor(entry).Beast;
+
+    // Both files are required for voluntary openings. Extra facts can veto a
+    // candidate, but never grant a new one. Social risk remains independent.
+    private static Dictionary<int,CombatProfile> Combat(string folder,Dictionary<int,Profile> social)
+    {
+        using var input=File.OpenRead(Path.Combine(folder,MeleeFile));
+        var plain=JsonSerializer.Deserialize<HashSet<int>>(input)??[];
+        var path=Path.Combine(folder,CombatFile);
+        using var stream=File.OpenRead(path);
+        var facts=JsonSerializer.Deserialize<Dictionary<int,CombatProfile>>(stream)??[];
+        if(plain.Count==0 || social.Count==0 || !social.Keys.All(facts.ContainsKey) ||
+            facts.Any(p=>p.Key<=0 || !Enum.IsDefined(p.Value.Role) ||
+            p.Value.Role==Role.Melee && (!p.Value.Plain || !plain.Contains(p.Key)))) return [];
+        foreach(int entry in plain.Where(e=>!social.ContainsKey(e))) facts.Remove(entry);
+        return facts;
+    }
+
     internal static void Load(string folder)
     {
+        Dictionary<int,Profile> profiles;
         try
         {
             using var file=File.OpenRead(Path.Combine(folder,FileName));
@@ -20,20 +50,25 @@ internal static class Assistance
         {
             profiles=[];
         }
+        try { index=new(profiles,Combat(folder,profiles)); }
+        catch(Exception e) when(e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            index=new(profiles,[]);
+        }
     }
 
     // Null preserves the old bound for missing data. Formation links and
     // scripted help may bypass both the faction test and the normal radius.
     internal static float? Radius(Actor caller,Actor helper)
     {
-        var index=profiles;
-        if(!index.TryGetValue(caller.Entry,out var a)) return null;
+        var profiles=index.Social;
+        if(!profiles.TryGetValue(caller.Entry,out var a)) return null;
         if(a.Formation?.Contains(helper.Entry)==true) return float.PositiveInfinity;
         if(a.ScriptRange>0) return a.ScriptRange;
         // Ordinary beasts on this realm are pulled individually. Proximity to
         // the player, actual aggro, formations and scripted calls still matter.
         if(caller.Beast && helper.Beast && !caller.Elite && !helper.Elite) return 0;
-        if(!index.TryGetValue(helper.Entry,out var b)) return null;
+        if(!profiles.TryGetValue(helper.Entry,out var b)) return null;
         return a.Calls && b.Responds && a.Faction==b.Faction ? 10 : 0;
     }
 

@@ -73,9 +73,10 @@ internal static class StarterBag
         return new(bag.Item,bag.Capacity,bag.Price,a[0],a[1],a[2],a[3],a[4],a[5],values[6]);
     }
 
-    public static bool Buy(Snapshot s,BagState pack)
+    public static bool Buy(Snapshot s,BagState pack,System.Action authorize)
     {
         if(model.Value?.Item!=pack.Item || s.Camp?.Pouch!=pack || !pack.CanBuy(s)) return false;
+        authorize();
         return Lua.GetReturnVal<int>(Inspect+$"""
             if UnitAffectingCombat('player') or CursorHasItem() or GetMoney()~={s.Camp.Coins} then return 0 end
             local empty,worn,held,total,slot,cost=inspect({pack.Item},true)
@@ -86,13 +87,14 @@ internal static class StarterBag
             """,0)==1;
     }
 
-    public static bool Equip(LocalPlayer me,Snapshot s,BagState pack)
+    public static bool Equip(LocalPlayer me,Snapshot s,BagState pack,System.Action authorize)
     {
         if(s.Guarding || s.Returning || s.Camp?.Pouch!=pack || !pack.CanEquip || me.IsFalling ||
             (normal.Value.GetValueOrDefault(pack.Item)!=pack.Capacity &&
              !(model.Value is { } starter && starter.Item==pack.Item && starter.Capacity==pack.Capacity))) return false;
         var item=me.BagItems.FirstOrDefault(i=>i.IsValid && i.Entry==pack.Item);
         if(item==null || !Equipment.Locate(me,item.Guid,out int bag,out int slot)) return false;
+        authorize();
         return Lua.GetReturnVal<int>(Inspect+$"""
             if CursorHasItem() or UnitAffectingCombat('player') then return 0 end
             local empty,worn,held,total=inspect({pack.Item},false)

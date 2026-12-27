@@ -4,6 +4,8 @@ internal sealed class Druid
     private float sampledRange;
     private bool openingGap;
     private ulong moonTarget;
+    private (ulong id,int rank,double at)? lastShot;
+    private (ulong focus,ulong other)? controlled;
     private ulong watched;
     private (ulong id,Point end,double until)? closing;
     private bool exposed,escaping,cornered;
@@ -20,6 +22,7 @@ internal sealed class Druid
     internal Terrain? Ground(Snapshot s)=>exit.Current(s);
     public Point? OpeningStep(Snapshot s,Actor target,Point? road=null)=>exit.OpeningStep(s,target,road);
     public Point[]? Prepare(Snapshot s,Actor enemy,IntentPlanner strategy,bool resource=false)=>exit.Prepare(s,enemy,strategy,resource);
+    internal bool HasExit(Snapshot s,Actor enemy,IntentPlanner strategy)=>exit.Prepare(s,enemy,strategy,true,preview:true) is {Length:3};
     private readonly Queue<(double time,int hp,int enemy)> samples=new();
     public void Sent(Snapshot s,Receipt receipt)
     {
@@ -29,7 +32,14 @@ internal sealed class Druid
             int spell=receipt.Command.Spell;
             if(receipt.Issued)
             {
-                if(receipt.Command.Forecast is { } plan){forecast=plan;forecastFor=receipt.Command.Id;opened=receipt.At;}
+                lastShot=(receipt.Command.Id,spell,receipt.At);
+                if(receipt.Command.Forecast is { } plan)
+                {
+                    forecast=plan;
+                    forecastFor=receipt.Command.Id;
+                    opened=receipt.At;
+                    reservedHot=s.Vitals is {Hot:false} v?CombatBook.Learned(v,774)?.Cost??0:0;
+                }
                 denied=0;
             }
             else if(receipt.Effect is "cast-rejected")
@@ -48,7 +58,7 @@ internal sealed class Druid
                 int castMs=s.Vitals?.Skills.FirstOrDefault(k=>k.Base==20549)?.CastMs??0;
                 coverUntil=stompAt+Math.Clamp(castMs,0,500)/1000.0+.7;
             }
-            if(receipt.Effect!="stale") stompBlocked=receipt.At+(receipt.Issued?4:1);
+            if(receipt.Issued || receipt.Effect=="cast-rejected") stompBlocked=receipt.At+(receipt.Issued?4:1);
         }
         if(receipt.Command.Op==Op.Heal && s.Vitals?.Skills.Any(k=>k.Base==774 && k.Rank==receipt.Command.Spell)==true)
         {
@@ -56,7 +66,10 @@ internal sealed class Druid
             else if(receipt.Effect=="cast-rejected") hotRetry=receipt.At+.35;
         }
         if(receipt.Effect=="cast" && s.Vitals?.Skills.Any(k=>k.Base==339 && k.Rank==receipt.Command.Spell)==true)
+        {
             rootAt=receipt.At;
+            if(watched!=0 && watched!=receipt.Command.Id) controlled=(watched,receipt.Command.Id);
+        }
         if(receipt.Effect=="cast" && s.Vitals?.Skills.Any(k=>k.Base==8921 && k.Rank==receipt.Command.Spell)==true)
         {moonAt=receipt.At;moonTarget=receipt.Command.Id;}
     }
@@ -64,18 +77,30 @@ internal sealed class Druid
     private Forecast? forecast;
     private ulong forecastFor;
     private double opened;
+    private int reservedHot;
     private int denied;
     private int deniedSpell,blockedSpell;
     private double blockedUntil;
-    private Ability? Ready(Snapshot s,int id,int reserve=0)=>s.Vitals is not {Silenced:false,Stunned:false}?null:s.Vitals.Skills
-        .FirstOrDefault(k=>k.Base==id && k.Ready && k.Rank>0 && k.Cost>=0 && k.Cost+reserve<=s.Vitals.Mana &&
-            (s.Vitals.Gcd || !DecisionV2.Cooling(k,s.Time)) &&
-            (s.Form==null || k.RequiredForm==null || k.RequiredForm==s.Form) &&
-            (s.Time>=blockedUntil || k.Rank!=blockedSpell));
+    private Ability? Ready(Snapshot s,int id,int reserve=0)=>
+        new CombatBook(s).Prepare(id,reserve) is {} k && (s.Time>=blockedUntil || k.Rank!=blockedSpell)?k:null;
+
+    private ulong Focus(Snapshot s)
+    {
+        // Controlling another attacker must not retarget the damage rotation,
+        // even if the adapter observed a different current target or last hit.
+        if(forecast?.Plan is {} plan) controlled=(plan.Focus,plan.Other);
+        if(controlled is not {} pair) return 0;
+        if(s.Units.Any(u=>u.Id==pair.focus && u.Attacker && !u.Dead) &&
+            s.Units.Any(u=>u.Id==pair.other && u.Attacker && !u.Dead)) return pair.focus;
+        controlled=null;
+        return 0;
+    }
     public Actor? Threat(Snapshot s)
     {
         exit.Observe(s);
-        var target=s.Units.Where(a=>a.Attacker && !a.Dead).OrderBy(u=>u.Stunned)
+        ulong focus=Focus(s);
+        var target=s.Units.Where(a=>a.Attacker && !a.Dead).OrderByDescending(u=>u.Id==focus && !u.Rooted)
+            .ThenBy(u=>u.Stunned)
             .ThenBy(u=>u.Rooted)
             .ThenByDescending(u=>u.Hp<=15 && (u.Melee || u.Sight))
             .ThenByDescending(u=>u.Melee || u.Sight && u.Pos.Distance(s.Pos)<=s.OpeningRange+.5f)
@@ -126,30 +151,91 @@ internal sealed class Druid
 
     // Use the learned costs even while a spell is temporarily unavailable.
     // Keep two direct heals and a mobile heal when several enemies can hit.
-    private static int GroupReserve(Vital life)
+    internal static int GroupReserve(Vital life)=>CombatBook.Reserve(life,2,true);
+
+    private int Budget(Snapshot s,Actor enemy)
     {
-        int Cost(int family)=>life.Skills.FirstOrDefault(k=>k.Base==family)?.Cost??0;
-        return 2*Cost(5185)+Cost(774);
+        var life=s.Vitals!;
+        // A prepared HoT is included in the opening reserve. Once present,
+        // its actual cost is already reflected in current mana.
+        int need=CombatBook.Reserve(life,exposed || s.Hp<65?2:1,exposed);
+        if(forecastFor==enemy.Id && forecast!=null && enemy.Hp>25)
+            need=Math.Max(need,forecast.Reserve-(life.Hot?reservedHot:0));
+        if(cornered && life.Mana<need)
+            return CombatBook.HealCost(life)<=life.Mana?CombatBook.HealCost(life):0;
+        return need;
     }
 
     // Compare two clocks over several hits. One crit or an almost finished
     // opponent is insufficient evidence to abandon an otherwise winnable fight.
     internal static bool Surrounded(Snapshot s)=>s.Work!=null && s.Units.Count(u=>u.Attacker && !u.Dead)>3;
+
+    // A prepared exit is a prediction. If a patrol enters the corridor,
+    // switch to Disengage, whose navigation tests alternative legs against
+    // the latest attackers. After a kill use the normal single-enemy policy.
+    internal bool BrokenPlan(Snapshot s)
+    {
+        if(forecast is not {Plan:{} p,Exit:{} path} || !exposed) return false;
+        var focus=s.Units.FirstOrDefault(u=>u.Id==p.Focus && !u.Dead && u.Attacker);
+        var other=s.Units.FirstOrDefault(u=>u.Id==p.Other && !u.Dead && u.Attacker);
+        if(focus==null && other==null) return false;
+        if(focus==null || other==null || s.LinkRecovering || s.Map!=p.Map ||
+            s.Units.Any(u=>u.Attacker && !u.Dead && u.Id!=p.Other && u.Id!=p.Focus) ||
+            !focus.KnownMelee || !other.KnownMelee || focus.Ranged || other.Ranged ||
+            s.Vitals is not {} v || v.Mana<GroupReserve(v)) return true;
+        if(p.RootRank!=0 && !other.Rooted)
+        {
+            var root=v.Skills.FirstOrDefault(k=>k.Rank==p.RootRank && k.Base==339);
+            if(root==null || other.RootImmune || s.Travel?.Outdoors!=true) return true;
+            if(rootAt>=opened && s.Time-rootAt>root.CastMs*.001+.35 &&
+                (focus.Health>CampaignStats.MinimumHit(s.Level,p.WrathRank) || s.Hp<75 ||
+                 Ready(s,5176,GroupReserve(v))==null)) return true;
+            if(rootAt<opened && !v.Gcd && !s.Casting && !s.Moving &&
+                (!EncounterPlan.Controllable(s,other,root) || root.Cost+GroupReserve(v)>v.Mana)) return true;
+        }
+        var frame=s;
+        foreach(var step in path)
+        {
+            if(Passage.Unsafe(frame,step,escaping:true)) return true;
+            frame=frame with {Pos=step};
+        }
+        return false;
+    }
+
+    // A late estimate is not itself an interruption. Keep only the single
+    // observed cast that can end the overrun and leave a complete heal safe.
+    private bool CompletingShot(Snapshot s,Actor enemy)
+    {
+        if(!s.Casting || enemy.Health<=0 || !enemy.Sight || s.Target!=enemy.Id ||
+            lastShot is not {} shot || shot.id!=enemy.Id || s.Vitals is not {} v ||
+            v.CastingId!=shot.rank || new CombatBook(s).Known(5176) is not {} spell ||
+            spell.Rank!=shot.rank || (long)spell.Cost+Budget(s,enemy)>v.Mana ||
+            s.Signals?.Any(e=>e.Kind=="interrupted" && e.Rank==shot.rank)==true) return false;
+        double elapsed=s.Time-shot.at;
+        if(elapsed<0 || elapsed>spell.CastMs*.001+HealStartup.StartWindow) return false;
+        int hit=CampaignStats.MinimumHit(s.Level,spell.Rank);
+        if(hit<=0 || (long)(enemy.Health-hit)*enemy.Hp>45L*enemy.Health) return false;
+        // The first part of the cast has already elapsed. Charging for a
+        // second, full cast here can falsely turn a winning race into a loss.
+        double remaining=Math.Max(0,BattleForecast.CastTime(spell,CombatRotation.Delay(s))-elapsed);
+        return PressAttack(s,enemy,remaining);
+    }
+
     private bool Outmatched(Snapshot s,Actor enemy)
     {
-        if(Surrounded(s)) return true;
+        if(Surrounded(s) || BrokenPlan(s)) return true;
         if(s.Vitals==null || s.Journal==null || enemy.Stunned && !exposed) return false;
         if(exposed)
         {
             var attackers=s.Units.Where(ActiveThreat).ToArray();
             var life=s.Vitals;
-            int attack=life.Skills.FirstOrDefault(k=>k.Base==5176)?.Cost??0;
+            int attack=CombatBook.Learned(life,5176)?.Cost??0;
             bool pair=attackers.Length==2 && attackers.All(u=>!u.Elite && u.Level<=s.Level+1);
             bool overwhelmed=life.MaxHealth>0 && attackers.Sum(u=>u.Health)>life.MaxHealth*1.2 &&
                 (s.Mana<(pair?55:85) || s.Hp<=(pair?65:80) || attackers.Any(u=>u.Elite));
             // Start looking for an exit before the next attack consumes the reserve.
             int budget=GroupReserve(life);
-            bool noReserve=budget>0 && life.Mana<budget+attack && attackers.Any(u=>u.Hp>=35);
+            bool noReserve=budget>0 && life.Mana<(long)budget+attack && attackers.Any(u=>u.Hp>=35);
             if(overwhelmed || noReserve || attackers.Length>=3 &&
                 (s.Hp<=80 || s.Mana<75 || attackers.Any(u=>u.Elite || u.Level>s.Level))) return true;
         }
@@ -163,7 +249,7 @@ internal sealed class Druid
                 s.Units.Count(u=>u.Attacker && !u.Dead)==1 &&
                 (s.Casting && s.Vitals.Skills.Any(k=>k.Base==5185 && k.Rank==s.Vitals.CastingId) ||
                  AwaitingCover(s,enemy));
-            if(!healing) return true;
+            if(!healing && !CompletingShot(s,enemy)) return true;
         }
         // The first hit may be theirs. A single +2 does not become a losing
         // fight just because we have no record of casting the opener.
@@ -195,7 +281,7 @@ internal sealed class Druid
 
     // One more attack is affordable only if we can still complete a heal
     // afterwards. Recheck on every hit, even between two weapon swings.
-    private bool PressAttack(Snapshot s,Actor? enemy)
+    private bool PressAttack(Snapshot s,Actor? enemy,double? remainingAttack=null)
     {
         if(enemy is not {Attacker:true,Dead:false,Elite:false} || escaping || !s.Combat ||
             enemy.Level>s.Level+Snapshot.QuestLevelGap || s.Hp<=52 || Response.Imminent || Response.Stalled ||
@@ -206,9 +292,9 @@ internal sealed class Druid
         if(heal==null && !lastSwing) return false;
         var wrath=Ready(s,5176,heal?.Cost??0);
         if(!enemy.Melee && (!enemy.Sight || wrath==null || !wrath.InRange(s.Pos.Distance(enemy.Pos)))) return false;
-        double next=Math.Max(1.5,(wrath?.CastMs??2000)/1000d);
         double pressure=Response.SoloRate(loss);
-        double cost=pressure*(next+(heal?.CastMs??1500)/1000d+.35);
+        var rotation=new CombatRotation(s,enemy,pressure,decline);
+        double cost=pressure*((remainingAttack??rotation.UntilAttack(wrath))+CombatRotation.UntilHeal(s,heal));
         if(s.Hp-cost<=32 || AwaitingCover(s,enemy)) return false;
         // Do not spend a defensive stun on another attack in a close fight.
         // A stronger opponent can take away our lead during the next two casts.
@@ -221,6 +307,13 @@ internal sealed class Druid
     }
 
     private (ulong id,Point end,double until)? separating;
+    private bool BankMobile(Snapshot s)=>forecast?.Plan is {BankMobile:true} p && exposed &&
+        !s.LinkRecovering && !escaping && !Response.Imminent && s.Hp>=85 && s.Map==p.Map &&
+        s.Time-opened<=p.FirstKill && s.Vitals is {} v && v.Mana>=GroupReserve(v) &&
+        s.Units.Count(u=>u.Attacker && !u.Dead)==2 &&
+        s.Units.Any(u=>u.Id==p.Focus && u.Attacker && !u.Dead) &&
+        s.Units.Any(u=>u.Id==p.Other && u.Attacker && !u.Dead);
+
     internal ActionPlan? SplitPair(Snapshot s,Actor? focus)
     {
         if(focus==null || escaping || s.LinkRecovering || s.Casting || s.Hp<60 || s.Blocked ||
@@ -228,13 +321,22 @@ internal sealed class Druid
             s.Units.Count(u=>u.Attacker && !u.Dead)!=2 || focus.Elite || focus.Level>s.Level+1 ||
             focus.Hp<=15 || focus.Rooted || Response.Imminent) return null;
         var other=s.Units.FirstOrDefault(u=>u.Id!=focus.Id && ActiveThreat(u));
-        if(other==null || other.Elite || other.Level>s.Level+1) return null;
+        if(other==null || other.Elite || other.Level>s.Level+1 || other.Ranged || other.RootImmune) return null;
+        if(forecast?.Plan is {} pair)
+        {
+            if(focus.Id!=pair.Focus || other.Id!=pair.Other || pair.RootRank==0) return null;
+            if(!other.Rooted && rootAt>=opened)
+            {
+                if(s.Time-rootAt<1.85) return new(Op.Wait,"проверяю корни на втором противнике");
+                return null;
+            }
+        }
         if(other.Rooted)
         {
             if(other.Pos.Flat(s.Pos)>=9)
             {
                 if(s.Moving) return new(Op.Halt,"дистанция для боя с первым противником");
-                if(!v.Gcd && v.Hot && s.Hp>=68 && !UnderPressure(s,focus) &&
+                if(!v.Gcd && (v.Hot || forecast?.Plan!=null) && s.Hp>=68 && !UnderPressure(s,focus) &&
                     AfterHeal(s,Ready(s,5185))>=52 && Ready(s,5176,GroupReserve(v))!=null)
                 {
                     var strike=Fight(s,focus,true);
@@ -255,7 +357,8 @@ internal sealed class Druid
             return s.Moving?new(Op.Halt,"дистанция для боя с первым противником"):null;
         }
         separating=null;
-        if(s.Moving || v.Gcd || s.Hp<68 || s.Time-rootAt<5 || !v.Hot && Ready(s,774)!=null ||
+        if(s.Moving || v.Gcd || s.Hp<68 || s.Time-rootAt<5 || !v.Hot && Ready(s,774)!=null && !BankMobile(s) ||
+            !new CombatBook(s).RootTarget(other) ||
             Ready(s,339,GroupReserve(v)) is not { } root || Response.Avoid(Op.Cast,root.Rank) ||
             AfterHeal(s,root)<48 || DecisionV2.Unavailable(root,v,s)!=null) return null;
         var order=new ActionPlan(Op.Cast,"сдержать второго противника",IntentPlanner.For(other,s),other.Id,Spell:root.Rank);
@@ -267,7 +370,7 @@ internal sealed class Druid
         if(s.Casting || s.Vitals is not {Gcd:false} v || s.Ui.Pane==Pane.Other ||
             s.Bag?.BindPrompt==true || s.Blocked || s.Dead) return null;
         if(threat!=null && s.Units.Count(u=>u.Attacker && !u.Dead)>=3 && Outmatched(s,threat)) return null;
-        if(!v.Hot && s.Time>=hotRetry && FieldSafety.InGroupCombat(s) &&
+        if(!v.Hot && s.Time>=hotRetry && FieldSafety.InGroupCombat(s) && !BankMobile(s) &&
             Ready(s,774) is { } hot && DecisionV2.Unavailable(hot,v,s)==null &&
             !Response.Avoid(Op.Heal,hot.Rank))
             return new(Op.Heal,"омоложение при нескольких нападающих",Spell:hot.Rank);
@@ -298,7 +401,7 @@ internal sealed class Druid
         if(enemy is not {Attacker:true,Sight:true,Melee:false,Elite:false} || exposed || escaping ||
             s.Hp<70 || s.Casting || Response.Imminent || s.Vitals is not {Rooted:false} ||
             s.Ui.Pane!=Pane.None || Outmatched(s,enemy) || Ground(s) is not { } terrain) return null;
-        int reserve=Math.Max(Ready(s,5185)?.Cost??0,forecastFor==enemy.Id?forecast?.Reserve??0:0);
+        int reserve=Budget(s,enemy);
         var spell=Ready(s,5176,reserve);
         if(spell==null || spell.Range<=0) return null;
         float gap=s.Pos.Distance(enemy.Pos)-spell.Range;
@@ -340,7 +443,7 @@ internal sealed class Druid
         // the last usable heal. Keep control as a fallback if healing is blocked.
         if(s.Hp<43 && EmergencyHeal(s) is { } urgent) return urgent;
         if(s.CanStomp && !Response.Avoid(Op.Stomp,20549) && s.Time>=stompBlocked &&
-            (Response.Imminent || s.Hp<65) && !DecisionV2.Cooling(v.Skills.First(k=>k.Base==20549),s.Time))
+            (Response.Imminent || s.Hp<65) && Ready(s,20549)!=null)
             return new(Op.Stomp,"входящий урон · выиграть время для защиты",Spell:20549);
         if(EmergencyHeal(s) is { } heal) return heal;
         if(enemy==null) return defenseOnly?null:StartWithdrawal(s,exit.ReturnToTrail(s));
@@ -349,7 +452,8 @@ internal sealed class Druid
             var attack=Fight(s,enemy,true);
             if(attack.Op is Op.Cast or Op.Melee && !Response.Avoid(attack.Op,attack.Spell) &&
                 FieldSafety.CombatPane(s,attack)) return attack;
-            if(enemy.Melee && !Response.Avoid(Op.Melee) && !(s.AutoAttacking && s.Target==enemy.Id))
+            if(enemy.Melee && !Response.Avoid(Op.Melee) && !(s.AutoAttacking && s.Target==enemy.Id) &&
+                !new CombatBook(s).Held(enemy.Id))
             {
                 var melee=new ActionPlan(Op.Melee,"нет подтверждения заклинания · удар вблизи",Id:enemy.Id);
                 if(FieldSafety.CombatPane(s,melee)) return melee;
@@ -405,6 +509,31 @@ internal sealed class Druid
         return s.Moving?new(Op.Halt,"путь для отрыва закрылся"):null;
     }
 
+    // A withdrawal remains armed until the hit is confirmed. Spending the GCD
+    // on a last instant is safe only if a miss still leaves time and mana to heal.
+    internal ActionPlan? LastImpact(Snapshot s,Actor? enemy)
+    {
+        if(!s.Combat || s.Dead || s.Blocked || s.LinkRecovering || s.Guarding || s.Parking ||
+            s.Returning || s.Casting || s.Ui.Pane!=Pane.None || s.Hp<60 || Response.Imminent ||
+            s.Vitals is not {Stunned:false,Silenced:false,Gcd:false,CastingId:0,MaxHealth:>0} v ||
+            enemy is not {Id:>0,Attacker:true,Dead:false,Elite:false,Hostile:true,Sight:true,
+                Dotted:false,Health:>0,Hp:>0 and <=7} || enemy.Id!=s.Target ||
+            enemy.Level<=0 || enemy.Level>s.Level+Snapshot.QuestLevelGap ||
+            s.Units.Any(u=>u.Id!=enemy.Id && !u.Dead && (u.Attacker ||
+                u.Hostile && Math.Min(u.Pos.Flat(s.Pos),s.Ahead(u).Flat(s.Pos))<Passage.Buffer(u))) ||
+            Ready(s,5185) is not {Cost:>0} heal ||
+            Ready(s,8921,Math.Max(Budget(s,enemy),heal.Cost)) is not {CastMs:0,Cost:>0} moon ||
+            !moon.InRange(s.Pos.Distance(enemy.Pos)) || DecisionV2.Unavailable(moon,v,s)!=null ||
+            Response.Avoid(Op.Cast,moon.Rank) || lastShot is {} sent && sent.id==enemy.Id &&
+                sent.rank==moon.Rank && s.Time-sent.at<1.6) return null;
+        var rotation=new CombatRotation(s,enemy,Response.SoloRate(loss),decline);
+        if(!rotation.InstantFinish(moon,new CombatBook(s).Known(5176)) ||
+            rotation.After(1.5+CombatRotation.UntilHeal(s,heal))<=Forecast.SafetyReserve) return null;
+        var action=new ActionPlan(Op.Cast,"добиваю преследователя мгновенным ударом",
+            IntentPlanner.For(enemy,s),enemy.Id,Spell:moon.Rank);
+        return FieldSafety.Allowed(s,action)?action:null;
+    }
+
     private bool CanResume(Snapshot s,Actor enemy)
     {
         if(s.Vitals is not {MaxHealth:>0} life || life.Stunned || enemy.Elite || enemy.Level>Snapshot.ExperienceCeiling(s.Level) ||
@@ -458,7 +587,7 @@ internal sealed class Druid
             if(waiting) return new(Op.Wait,"проверяю применение лечения при отходе");
             if(s.Moving) return new(Op.Halt,"остановка для лечения при преследовании");
             if(s.Hp>41 && AwaitingCover(s,enemy)) return new(Op.Wait,"проверяю оглушение перед лечением");
-            if(close && s.Time>=stompBlocked && s.CanStomp && s.Hp-loss*1.2>=32)
+            if(close && s.Time>=stompBlocked && s.CanStomp && Ready(s,20549)!=null && s.Hp-loss*1.2>=32)
                 return new(Op.Stomp,"прикрываю лечение при преследовании",Spell:20549);
             return new(Op.Heal,"целительное прикосновение при преследовании",Spell:rescue.Rank);
         }
@@ -468,7 +597,7 @@ internal sealed class Druid
         if(!stunned && !v.Hot && s.Hp<85 && !v.Gcd && s.Time>=hotRetry && !waiting &&
             (s.Hp>35 || !s.CanStomp) && Ready(s,774) is { } hot)
             return new(Op.Heal,"омоложение перед отходом",Spell:hot.Rank);
-        if(close && !s.Moving && s.Time>=stompBlocked && s.CanStomp)
+        if(close && !s.Moving && s.Time>=stompBlocked && s.CanStomp && Ready(s,20549)!=null)
             return new(Op.Stomp,"оглушить преследователя для отрыва",Spell:20549);
         if(!stunned && s.Time-stompAt<.7) return new(Op.Wait,"проверяю оглушение преследователя");
         if(close && fresh && !s.Moving && s.Hp>=45 && s.Time-hotSent<1.55 && v.StompReady && v.Gcd)
@@ -520,16 +649,26 @@ internal sealed class Druid
     // still land several hits while a low-level staff misses or swings slowly.
     public ActionPlan? Finish(Snapshot s,Actor unit)
     {
-        if(exposed || s.Moving || !unit.Sight || unit.Hp>12 || s.Vitals?.Gcd!=false ||
-           s.Hp<53 || s.Hp-loss*2<43 || s.Units.Any(a=>a.Id!=unit.Id && a.Attacker && !a.Dead)) return null;
+        if(exposed || s.Moving || s.Casting || !unit.Sight || unit.Hp>12 || s.Vitals?.Gcd!=false ||
+           s.Units.Any(a=>a.Id!=unit.Id && a.Attacker && !a.Dead)) return null;
+        int reserve=Budget(s,unit);
+        int quest=IntentPlanner.For(unit,s);
+        var rotation=new CombatRotation(s,unit,Response.SoloRate(loss),decline);
+        var instant=unit.Hp<=7 && !unit.Dotted?Ready(s,8921,reserve):null;
+        if(s.Hp<53 || rotation.After(2)<43)
+        {
+            if(instant==null || !instant.InRange(s.Pos.Distance(unit.Pos)) || escaping ||
+                Response.Imminent || Response.Avoid(Op.Cast,instant.Rank) ||
+                !rotation.InstantFinish(instant,new CombatBook(s).Known(5176))) return null;
+            return new(Op.Cast,"мгновенный удар до следующего попадания",quest,unit.Id,Spell:instant.Rank);
+        }
         if(unit.Melee && unit.Hp<=7 && PressAttack(s,unit))
             return s.AutoAttacking && s.Target==unit.Id?new(Op.Wait,"добивание · автоатака уже идёт"):
                 new(Op.Melee,"добить в ближнем бою без расхода маны",Id:unit.Id);
-        int reserve=Ready(s,5185)?.Cost??0;
-        int quest=IntentPlanner.For(unit,s);
-        if(unit.Hp<=7 && Ready(s,8921,reserve) is { } instant && instant.InRange(s.Pos.Distance(unit.Pos)))
+        if(instant!=null && instant.InRange(s.Pos.Distance(unit.Pos)))
             return new(Op.Cast,"добить мгновенным заклинанием",quest,unit.Id,Spell:instant.Rank);
-        if(s.Hp-loss*2.3>50 && Ready(s,5176,reserve) is { } wrath && wrath.InRange(s.Pos.Distance(unit.Pos)))
+        if(Ready(s,5176,reserve) is { } wrath && rotation.After(rotation.UntilAttack(wrath)+.35)>50 &&
+            wrath.InRange(s.Pos.Distance(unit.Pos)))
             return new(Op.Cast,"завершить бой гневом",quest,unit.Id,Spell:wrath.Rank);
         return null;
     }
@@ -540,7 +679,7 @@ internal sealed class Druid
             return new(Op.CancelCast,"прервать атаку ради лечения",Spell:life.CastingId);
         return new(Op.Wait,"идёт применение способности · повторная оценка при завершении");
     }
-    private double AfterHeal(Snapshot s,Ability? heal)=>s.Hp-loss*((heal?.CastMs??1500)/1000.0+.35);
+    private double AfterHeal(Snapshot s,Ability? heal)=>s.Hp-loss*CombatRotation.UntilHeal(s,heal);
 
     // Only use a learned direct fallback when there is room for a full cast.
     // A retreat or a second threat keeps the mobile defensive options first.
@@ -574,9 +713,12 @@ internal sealed class Druid
         bool losing=fighting && loss>0 && decline>.5 && foe!=null && (s.Hp-38)/loss<foe.Hp/decline;
         if(s.Hp<(fighting?(exposed || losing?78:68):76) || fighting && predicted<50 && s.Hp<85)
         {
-            if(s.Vitals==null && s.CanHeal && s.Mana>24)
+            if(s.Vitals==null && s.Work==null && s.Journal==null && s.CanHeal && s.Mana>24)
                 return new(s.Moving?Op.Halt:Op.Heal,"лечение",Spell:5185);
             if(direct==null && hot==null) return null;
+            if(fighting && s.Moving && s.Vitals is {Hot:false,Gcd:false} && hot!=null &&
+                !Response.Avoid(Op.Heal,hot.Rank) && FieldSafety.SelfHeal(s,774))
+                return new(Op.Heal,"омоложение на ходу",Spell:hot.Rank);
             if(s.Moving) return new(Op.Halt,"остановка для лечения");
             if(s.Vitals?.Gcd==true) return new(Op.Wait,"восстановление перед лечением");
             bool controlled=foe?.Stunned==true;
@@ -597,31 +739,37 @@ internal sealed class Druid
     public ActionPlan Fight(Snapshot s,Actor unit,bool defend,bool guard=false)
     {
         if(s.Moving) return new(Op.Halt,"остановка перед применением");
+        if(defend && unit.Rooted && new CombatBook(s).Held(unit.Id))
+            return new(Op.Wait,"сохраняю корни на втором противнике");
         int quest=IntentPlanner.For(unit,s);
+        if(s.Vitals==null && (s.Work!=null || s.Journal!=null))
+            return defend && unit.Melee && unit.Attacker && !unit.Dead && !(s.AutoAttacking && s.Target==unit.Id)
+                ?new(Op.Melee,"защита без подтверждённой книги",quest,unit.Id)
+                :new(Op.Wait,"проверяю доступность способностей");
         if(s.Vitals==null)
             return new(s.Mana>=10 && unit.Sight?Op.Cast:Op.Melee,defend?"ответ на угрозу":"открытие боя",quest,unit.Id,Spell:5176);
+        if(s.Casting) return DuringCast(s);
         if(s.Vitals.Gcd) return new(Op.Wait,"общая перезарядка · проверяю готовность на следующем снимке");
-        // When every exit has failed, Recover already had priority. Do not
-        // reserve an unaffordable heal at the cost of the only available hit.
-        int reserve=exposed && !cornered?GroupReserve(s.Vitals):
-            (Ready(s,5185)?.Cost??0)*(exposed || s.Hp<65?2:1);
-        if(defend && forecastFor==unit.Id && forecast!=null && unit.Hp>25)
-            reserve=Math.Max(reserve,forecast.Reserve);
+        int reserve=Budget(s,unit);
         // A third attacker may still be at range after the defensive checks.
         if(defend && s.Time-rootAt>5 && s.Units.Count(ActiveThreat)==3 && Ready(s,339,reserve) is { } roots)
         {
-            foreach(var add in s.Units.Where(u=>u.Id!=unit.Id && !u.Melee && ActiveThreat(u)))
+            foreach(var add in s.Units.Where(u=>u.Id!=unit.Id && !u.Melee && new CombatBook(s).RootTarget(u)))
             {
                 var control=new ActionPlan(Op.Cast,"сдержать дальнего противника",IntentPlanner.For(add,s),add.Id,Spell:roots.Rank);
                 if(FieldSafety.Allowed(s,control)) return control;
             }
         }
         var distance=unit.Pos.Distance(s.Pos);
-        if(unit.Sight && defend && (moonTarget!=unit.Id || s.Time-moonAt>=9) && !unit.Dotted && unit.Hp>=65 && s.Mana>45 && (decline<.5 || unit.Hp/decline>6) &&
-            Ready(s,8921,reserve) is { } moon && moon.InRange(distance,!defend))
+        var wrath=unit.Sight?Ready(s,5176,reserve):null;
+        if(wrath!=null && !wrath.InRange(distance,!defend && !guard)) wrath=null;
+        if(unit.Sight && defend && forecast?.Plan==null && (moonTarget!=unit.Id || s.Time-moonAt>=9) &&
+            Ready(s,8921,reserve) is { } moon && moon.InRange(distance) &&
+            new CombatRotation(s,unit,loss,decline).PreferMoon(moon,wrath,reserve))
             return new(Op.Cast,"лунный огонь",quest,unit.Id,Spell:moon.Rank);
-        if(unit.Sight && Ready(s,5176,reserve) is { } wrath && wrath.InRange(distance,!defend && !guard))
+        if(wrath!=null)
             return new(Op.Cast,defend?"гнев":"гнев с дистанции",quest,unit.Id,Spell:wrath.Rank);
+        if(!defend) return new(Op.Wait,"нет доступного выстрела для открытия боя");
         if(unit.Melee && s.AutoAttacking && s.Target==unit.Id) return new(Op.Wait,"автоатака активна · проверяю попадание");
         if(unit.Melee) return new(Op.Melee,!unit.Sight?"нет видимости для заклинания":
             s.Vitals.Mana<reserve+(s.Vitals.Skills.FirstOrDefault(k=>k.Base==5176)?.Cost??0)?

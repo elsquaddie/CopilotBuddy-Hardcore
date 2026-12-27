@@ -42,8 +42,10 @@ internal static class ServiceReceiptTests
     {
         var camp=new Camp();
         var s=At(new(21,2,default,true,false,trade==0,Trade:trade),Pane.Trainer);
-        var lesson=new Lesson(1,1234,"course",95,trade);
-        s=s with {Camp=s.Camp! with {Lessons=[lesson]}};
+        var menu=new TrainerMenu(21,2,1);
+        var lesson=new Lesson(1,1234,"course",95,trade){Menu=menu};
+        s=s with {Camp=s.Camp! with {Lessons=[lesson],KnownLessonTokens=[],Menu=menu,
+            Professions=ProfessionFrame.Observe([],[],null)}};
         Send(camp,s,new(Op.VisitTrainer,"teacher",Id:21));
         Check(camp.Continue(s with {Time=1.2,Camp=s.Camp! with {Shops=[]}}).Op==Op.Wait &&
             !camp.Answered,"missing contact considered a real dialog");
@@ -61,7 +63,11 @@ internal static class ServiceReceiptTests
         Check(camp.Continue(s with {Ui=new(Pane.Merchant)}).Op==Op.Wait,"pending lesson");
         Check(camp.Continue(s with {Ui=new(Pane.Merchant),Time=3}).Op==Op.Wait,
             "empty merchant menu was taken for a class lesson");
-        var verified=s with {Camp=paid with {Skills=trade==0?[]:[trade]},Time=4};
+        Check(camp.Continue(s with {Time=3.5}).Op==Op.Wait && camp.Visiting,
+            "payment and a missing offer without a skill change");
+        var verified=s with {Camp=paid with {Skills=trade==0?[]:[trade],
+            Professions=ProfessionFrame.Observe(trade==0?[]:[(trade,1,75)],[],null),
+            KnownLessonTokens=trade==0?[lesson.Token]:[]},Time=4};
         Check(camp.Continue(verified).Op==Op.Wait,"lesson not confirmed");
         var leave=camp.Continue(verified with {Time=4.4});
         Check(leave.Op==Op.LeaveService && camp.Visiting,"missing close");

@@ -92,6 +92,10 @@ internal static class JudgePull
         if(s.TooStrong(enemy)) return Verdict("TooStrong");
         if(!s.CanPullGroup(enemy)) return Verdict("CanPullGroup");
         if(!s.CanEngage(enemy)) return Verdict("CanEngage");
+        // The forecast also needs a usable opener. Preserve the precise rejection
+        // reason before CombatBook collapses an unusable rank to a missing estimate.
+        if(s.Vitals is {} v && v.Skills.SingleOrDefault(k=>k.Base==5176) is {} opener &&
+            DecisionV2.Unavailable(opener,v,s) is {} unavailableOpener) return Verdict(unavailableOpener);
         var memory=CombatExperience.Empty();
         var strategy=new IntentPlanner(false,false,memory);
         if(!strategy.Targets(s,[s.Work![0].Quest],new Travel(true),contact:true).Any(u=>u.Id==enemy.Id))

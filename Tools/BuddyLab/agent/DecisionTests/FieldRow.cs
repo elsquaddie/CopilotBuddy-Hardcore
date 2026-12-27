@@ -66,7 +66,8 @@ internal sealed record FieldRow(string Session,string Mode,Snapshot Frame,Answer
         if(string.IsNullOrWhiteSpace(row.GetProperty("session").ToString()) || string.IsNullOrWhiteSpace(row.GetProperty("mode").GetString()))
             throw new InvalidDataException("Missing archive boundary");
         bool same=reply!=null && s.Last!=null && Has(f.GetProperty("Last"),"Command","Seq","Effect","At") &&
-            JsonElement.DeepEquals(f.GetProperty("Last").GetProperty("Command"),a.GetProperty("Action"));
+            CommandMatch.Matches(row.GetProperty("session").ToString(),s,reply,row.GetProperty("effect").GetString()) &&
+            s.Last.Seq==reply.Seq && JsonElement.DeepEquals(f.GetProperty("Last").GetProperty("Command"),a.GetProperty("Action"));
         return new(row.GetProperty("session").ToString(),row.GetProperty("mode").GetString()!,s,reply,
             Has(row,"ageMs")?Time(row,"ageMs"):null,Time(row,"readMs"),row.GetProperty("effect").GetString()!,
             state,book,state && book && battle,Has(f,"Form"),Has(f,"Signals"),timed,same);

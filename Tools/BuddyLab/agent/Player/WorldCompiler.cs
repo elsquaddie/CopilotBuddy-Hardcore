@@ -9,7 +9,7 @@ internal static partial class WorldCompiler
     private static readonly string[] Tables=["creature_classlevelstats","creature_template","creature","gameobject","gameobject_template",
         "creature_questitem","gameobject_questitem","quest_template","quest_template_addon","creature_loot_template","gameobject_loot_template",
         "item_template","npc_vendor","factiontemplate_dbc","game_event_creature","game_event_gameobject","pool_creature","pool_gameobject",
-        "creature_formations","smart_scripts"];
+        "creature_formations","smart_scripts","creature_template_spell","creature_template_addon","creature_addon","conditions"];
     private static string Source(string name)=>Path.Combine(Db,name+".sql");
 
     private sealed record Row(Dictionary<string,int> Columns,string[] Fields)
@@ -68,6 +68,16 @@ internal static partial class WorldCompiler
         if(key<=0 || value==0) return;
         if(!links.TryGetValue(key,out var entries)) links[key]=entries=[];
         entries.Add(value);
+    }
+
+    // Keep relation keys signed just like AreaIndex. Bind spawns only on the
+    // requested map. These links never make a source available in a snapshot.
+    internal static IEnumerable<(int Quest,int Entry,bool Return)> QuestLinks()
+    {
+        foreach(var (kind,sign) in new[]{("creature",1),("gameobject",-1)})
+        foreach(bool handIn in new[]{false,true})
+        foreach(var r in Rows(kind+(handIn?"_questender":"_queststarter")))
+            yield return (r.Int("quest"),r.Int("id")*sign,handIn);
     }
     private static QuestPart[] Objectives(Dictionary<int,HashSet<int>> drops,Dictionary<int,HashSet<int>> credit)
     {
@@ -192,13 +202,18 @@ internal static partial class WorldCompiler
     {
         Directory.CreateDirectory(AreaIndex.Folder);
         var sources=Tables.Select(t=>new FileInfo(Source(t))).Append(new FileInfo(typeof(WorldCompiler).Assembly.Location));
+        var threats=new FileInfo(Path.Combine(AreaIndex.Folder,"local-threats.json"));
+        if(threats.Exists) sources=sources.Append(threats);
         string signature=string.Join("\n",sources.Select(f=>$"{f.Name} {f.Length} {f.LastWriteTimeUtc.Ticks}"));
         string stamp=Path.Combine(AreaIndex.Folder,"sources.txt");
         if(File.Exists(stamp) && File.ReadAllText(stamp)==signature && File.Exists(AreaIndex.Objectives) && File.Exists(TrialFile)
             && File.Exists(Path.Combine(AreaIndex.Folder,Assistance.FileName))
+            && File.Exists(Path.Combine(AreaIndex.Folder,Assistance.MeleeFile))
+            && File.Exists(Path.Combine(AreaIndex.Folder,Assistance.CombatFile))
             && File.Exists(Path.Combine(AreaIndex.Folder,"normal-bags.json")))
         {Console.WriteLine("World index is current.");return;}
         BuildAssistance();
+        BuildCombatIndex();
         Dictionary<int,HashSet<int>> drops=[],credit=[],loot=[],chests=[];
         var species=SpeciesIndex(loot,credit);
         Write(Path.Combine(AreaIndex.Folder,"factions.json"),species.ToDictionary(pair=>pair.Key,pair=>pair.Value.Enemies));

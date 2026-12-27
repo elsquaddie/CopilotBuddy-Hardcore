@@ -88,7 +88,8 @@ internal static class QuestCatalog
 internal sealed record Opportunity(Contact At,int Quest,bool Return,bool Marked,Source? Live,double Score)
 {
     public bool Recheck {get;init;}
-    public bool Local(Snapshot s)=>Goal.Target.Distance(s.Pos)<=110 || Recheck && s.Slots>=2;
+    public bool CampDelivery {get;init;}
+    public bool Local(Snapshot s)=>Goal.Target.Distance(s.Pos)<=110 || (Recheck || CampDelivery) && s.Slots>=2;
     public string? Instance {get;init;}
     public string Key=>(Return?"hand":"check")+At.Key+Instance;
     public Goal Goal=>new(Return?Job.HandIn:Job.PickUp,Quest,Live?.Pos??At.Pos,Live?.Id??0,Key,3.5f);
@@ -100,10 +101,48 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
 {
     internal FieldAtlas? Atlas {get;set;}
     internal Func<Snapshot,int,bool>? OfferAllowed {get;set;}
+    internal Func<Snapshot,int,bool>? OfferDeferred {get;set;}
     internal OpenAiStrategy? Advisor {get;set;}
     private bool Eligible(Snapshot s,int id)=>OfferAllowed?.Invoke(s,id)??true;
     private Listing[] Catalog(int map)=>listings??QuestCatalog.For(map);
+    internal bool ObjectContinuation(Snapshot s,Opportunity from,int next)
+    {
+        if(next<=0 || !QuestAgenda.FreshJournal(s) || s.Completed?.Contains(from.Quest)!=true ||
+            s.Journal!.Any(q=>q.Id==from.Quest) || from.Live is not {Object:true} original ||
+            s.Sources?.FirstOrDefault(p=>p.Id==original.Id) is not {Object:true,Reach:true} live ||
+            live.Entry!=original.Entry || !from.At.Matches(live)) return false;
+        return Catalog(s.Map).Any(q=>q.Map==s.Map && q.Quest==next && q.Previous==from.Quest &&
+            q.Start?.Matches(live)==true && q.Possible(s));
+    }
     private readonly Dictionary<string,double> checkedUntil=[];
+    private (int map,Point centre,double seen)? serviceArea;
+    // Trading and training can finish at the opposite edge of the village.
+    // Remember the arrival point, never a stale NPC, offer or interaction.
+    internal void ObserveCamp(Snapshot s)
+    {
+        if(serviceArea is {} prior && (prior.map!=s.Map || s.Time<prior.seen ||
+            s.Time-prior.seen>120 || s.Pos.Flat(prior.centre)>205))
+        {
+            serviceArea=null;
+            refresh=0;
+        }
+        if(OfferAllowed==null || !QuestAgenda.FreshJournal(s) || !s.Calm || !FieldSafety.AtCamp(s)) return;
+        if(serviceArea==null) refresh=0;
+        serviceArea=(s.Map,serviceArea?.centre??s.Pos,s.Time);
+    }
+
+    private bool CampReward(Snapshot s,Opportunity o)
+    {
+        if(serviceArea is not {} visit || !o.Return || o.Quest<=0 || s.Slots<2 ||
+            !s.CanTurnIn(o.Quest) || s.Returning || s.Guarding ||
+            s.Parking || s.Combat || s.Casting || s.Units.Any(u=>u.Attacker && !u.Dead) ||
+            o.Live is {Unavailable:true} or {TurnIn:false}) return false;
+        // An unissued stride is not a failed delivery. Retain its intent only.
+        if(!QuestAgenda.FreshJournal(s) &&
+            !(chosen is {CampDelivery:true} prior && prior.Quest==o.Quest && prior.Key==o.Key)) return false;
+        var at=o.Goal.Target;
+        return at.Distance(visit.centre)<=110 && at.Distance(s.Pos)<=205 && !Passage.Unsafe(s,at);
+    }
     private readonly Dictionary<string,Point> failedApproaches=[];
     private readonly HashSet<string> missingCatalog=[];
     private readonly Dictionary<string,double> retry=[];
@@ -216,7 +255,7 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
     {
         if(s.Bag is not {CanHearth:true} bag || hearthOrigin!=null || s.Time<nextHome ||
             !s.Calm || s.Casting || bag.BindPrompt ||
-            s.Ui.Pane!=Pane.None || s.Units.Any(u=>u.Dead && u.OwnLoot)) return null;
+            s.Ui.Pane!=Pane.None || s.LocalLoot) return null;
         var inn=homeDue && home is { } h && h.name==bag.Bind ? h.inn : (Point?)null;
         Point? target=inn ?? RewardHome(s,offer,bag.Bind,travel.Focus);
         if(target==null || hearthAttempts>=3) return null;
@@ -301,7 +340,11 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
                 continue;
             }
             if(s.Status(id)==Stage.Ready && s.Time-when<1.6) return new(Op.Wait,"жду выдачи награды",id);
-            if(s.Status(id)==Stage.Ready){awaitingReward.Remove(id);continue;}
+            if(s.Status(id)==Stage.Ready)
+            {
+                if(uncertain.Add(id)) return new(Op.Wait,"жду подтверждения уже отправленной награды",id);
+                continue;
+            }
             return new(s.Time-when<12?Op.Wait:Op.Stop,"проверяю историю наград",id);
         }
         return null;
@@ -335,6 +378,7 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
             if(s.Journal!.Length>=25 || source.Unavailable && !source.Available) continue;
             if(PendingOffer(s,source) is >0 and var pending)
             {
+                if(OfferDeferred?.Invoke(s,pending)==true) continue;
                 yield return new(contact,pending,false,true,source,dist-60){Recheck=true};
                 continue;
             }
@@ -415,6 +459,7 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
 
     public Opportunity? Choose(Snapshot s,bool returning,Travel travel,QuestAgenda? agenda=null,Goal? route=null,bool working=false)
     {
+        ObserveCamp(s);
         if(district!=null)
         {
             var current=MinimapReader.Locations(s);
@@ -476,8 +521,8 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
         }
         if(s.Time<refresh && Advisor?.Ready("sweep")!=true && (OfferAllowed==null || chosen==null || chosen.Live?.Reach==true || travel.Allowed(chosen.Key,s.Time)) && (district==null || chosen==null || district.Safe(s,chosen.Goal.Target)) && (chosen==null ||
             !Unconfirmed(chosen.Quest) &&
-            (chosen.Quest==0 || (chosen.Return?s.CanTurnIn(chosen.Quest) && agenda?.Cooling(chosen.Quest,s.Time)!=true:s.CanAccept(chosen.Quest))) &&
-            FitsRoute(chosen))) return chosen;
+            (chosen.Quest==0 || (chosen.Return?s.CanTurnIn(chosen.Quest) && agenda?.DeliveryBlocked(s,chosen.Goal)!=true:s.CanAccept(chosen.Quest))) &&
+            (!chosen.CampDelivery || !working && CampReward(s,chosen)) && FitsRoute(chosen))) return chosen;
         refresh=s.Time+.25;
         Remaining=s.Journal!.Where(j=>s.CanTurnIn(j.Id)).Select(j=>j.Id).ToArray();
         var opportunities=Options(s,returning,preferred);
@@ -485,7 +530,7 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
         var candidates=opportunities
             .Where(o=>!Unconfirmed(o.Quest) && checkedUntil.GetValueOrDefault(o.Key)<=s.Time &&
                 (OfferAllowed==null || o.Live?.Reach==true || travel.Allowed(o.Key,s.Time)) &&
-                (!o.Return || (!working || AtReceiver(o)) && agenda?.Cooling(o.Quest,s.Time)!=true) &&
+                (!o.Return || (!working || AtReceiver(o)) && agenda?.DeliveryBlocked(s,o.Goal)!=true) &&
                 FitsRoute(o) &&
                 (o.Live!=null || o.Marked || !missingCatalog.Contains(o.Key)))
             .ToArray();
@@ -504,9 +549,11 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
             if(destination!=null)
             {
                 var end=destination.Goal.Target;
+                if(!working && serviceArea!=null && end.Distance(s.Pos)>205)
+                    candidates=candidates.Select(o=>CampReward(s,o)?o with {CampDelivery=true}:o).ToArray();
                 bool sweep=s.Slots>=2 && end.Distance(s.Pos)>205 && candidates.Any(o=>o.Recheck);
                 if(sweep) departure=destination;
-                candidates=candidates.Where(o=>LocalVisit(o) || (sweep ? o.Recheck || o.Return && o.Local(s) :
+                candidates=candidates.Where(o=>o.CampDelivery || LocalVisit(o) || (sweep ? o.Recheck || o.Return && o.Local(s) :
                     o==destination || OnWay(s,o,end,60,35))).ToArray();
             }
             else candidates=candidates.Where(o=>o.Return && (o.Quest==0 || o.Live!=null) ||
@@ -548,6 +595,8 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
 
     public ActionPlan? Navigate(Snapshot s,Opportunity o,Travel travel)
     {
+        if(o.CampDelivery && !QuestAgenda.FreshJournal(s))
+            return new(Op.Wait,"сверяю местную сдачу по свежему журналу",o.Quest);
         if(o.Live is not {Reach:true} && !travel.Allowed(o.Key,s.Time))
         {
             district?.Defer(o.Quest,"approach_blocked");
@@ -561,9 +610,9 @@ internal sealed class Discovery(Listing[]? listings=null,QuestDistrict? district
         {
             missing??=s.Time;
             if(s.Time-missing<2) return new(Op.Wait,"проверяю появление источника",o.Quest);
-            if(district!=null)
+            if(district!=null || o.CampDelivery)
             {
-                district.Defer(o.Quest,"missing_contact");
+                district?.Defer(o.Quest,"missing_contact");
                 travel.Complete();
                 CheckLater(o.Key,s.Time+30);
                 return new(Op.Wait,"источник не появился, отложено",o.Quest);

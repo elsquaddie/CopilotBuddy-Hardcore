@@ -14,58 +14,39 @@ internal sealed class WeaponDesk
     private readonly List<WoWUnit> trainers=[];
     private ulong owner;
     private bool selected;
+    private readonly TrainerDesk desk=new();
+    internal void MenuChanged()=>desk.MenuChanged();
     public void Begin()=>trainers.Clear();
     public void See(WoWUnit u)
     {
         if(sites.Any(x=>x.Entry==u.Entry)) trainers.Add(u);
     }
 
-    private const string Offers="""
-        if not ClassTrainerFrame or not ClassTrainerFrame:IsVisible() or UnitAffectingCombat('player') then return '' end
-        local function offer(spell)
-            local expected=GetSpellInfo(spell)
-            local slot,price
-            if not expected then return end
-            for i=1,GetNumTrainerServices() do
-                local name,rank,status=GetTrainerServiceInfo(i)
-                if status=='available' and name==expected then
-                    if slot then return end
-                    slot,price=i,GetTrainerServiceCost(i)
-                end
-            end
-            return slot,price
-        end
-
-        """;
-
     public LocalFrame? Observe(LocalPlayer me,Pane pane,int coins)
     {
         var available=sites.Where(x=>x.Map==(int)me.MapId &&
             (x.Zone==(int)me.ZoneId || x.Area==(int)me.ZoneId || x.City==(int)me.ZoneId)).ToArray();
-        if(available.Length==0) {owner=0;return null;}
-        var skills=me.GetAllSkills().Select(k=>k.SkillLineId).ToArray();
+        if(available.Length==0) {desk.Clear();owner=0;return null;}
+        var skills=me.GetAllSkills().Where(k=>k.IsValid).Select(k=>k.SkillLineId).ToArray();
         List<LocalNpc> seen=[];
         ulong menu=0;
         foreach(var u in trainers)
         {
             if(available.FirstOrDefault(x=>x.Entry==u.Entry) is not { } site) continue;
-            List<LocalCourse> lessons=[];
-            if(u.Guid==owner && u.WithinInteractRange && pane==Pane.Trainer && !me.Combat)
+            LocalCourse[] lessons=[];
+            if(u.Guid==owner && u.WithinInteractRange && pane==Pane.Trainer && !me.Combat &&
+                !me.IsActuallyInCombat && skills.Length>0)
             {
-                menu=owner;
-                foreach(var course in site.Lessons)
-                {
-                    string query=Offers+$"local i,p=offer({course.Spell}) if i and p then return tostring(p) end return ''";
-                    if(int.TryParse(Lua.GetReturnVal<string>(query,0),out int price) && price>=0 && price<=course.Cost)
-                        lessons.Add(course with {Cost=price});
-                }
+                lessons=desk.Courses(owner,site.Entry,site.Lessons);
+                if(desk.Menu!=null) menu=owner;
             }
-            seen.Add(new(u.Guid,site.Entry,Observation.At(u.Location),u.WithinInteractRange,0,lessons.ToArray()));
+            seen.Add(new(u.Guid,site.Entry,Observation.At(u.Location),u.WithinInteractRange,0,lessons));
         }
-        return new(available[0].City,coins,10000,[],skills,seen.ToArray(),menu);
+        if(menu==0) desk.Clear();
+        return new(available[0].City,coins,10000,[],skills,seen.ToArray(),menu){Trainer=desk.Menu};
     }
 
-    public string Execute(ActionPlan a,Snapshot s,LocalPlayer me)
+    public string Execute(ActionPlan a,Snapshot s,LocalPlayer me,System.Action authorize)
     {
         if(me.Combat || !FieldSafety.Allowed(s,a) || s.Local is not { } state ||
             ObjectManager.GetObjectByGuid<WoWUnit>(a.Id) is not {IsValid:true,Dead:false,IsFriendly:true,IsTrainer:true,
@@ -73,6 +54,8 @@ internal sealed class WeaponDesk
             return "master-changed";
         if(a.Op==Op.VisitMaster && s.Ui.Pane==Pane.None)
         {
+            authorize();
+            desk.Clear();
             owner=a.Id;
             selected=false;
             unit.Interact();
@@ -81,25 +64,25 @@ internal sealed class WeaponDesk
         if(owner!=a.Id) return "master-changed";
         if(a.Op==Op.VisitMaster && !selected && s.Ui.Pane==Pane.Gossip)
         {
+            authorize();
             selected=true;
             const string choose="local t={GetGossipOptions()} for i=2,#t,2 do if t[i]=='trainer' then SelectGossipOption(i/2) return 1 end end return 0";
             return Lua.GetReturnVal<int>(choose,0)==1?nameof(Op.VisitMaster):"master-changed";
         }
         if(a.Op==Op.LeaveMaster)
         {
+            authorize();
             Lua.DoString("CloseTrainer()");
+            desk.Clear();
             owner=0;
             return nameof(Op.LeaveMaster);
         }
-        if(a.Op!=Op.StudySkill || a.Course is not { } c || me.GetAllSkills().Any(x=>x.SkillLineId==c.Skill) ||
-            !sites.Any(t=>t.Entry==unit.Entry && t.Lessons.Any(l=>l.Spell==c.Spell && l.Skill==c.Skill && l.Cost>=c.Cost)))
+        var current=me.GetAllSkills().Where(k=>k.IsValid).ToArray();
+        if(a.Op!=Op.StudySkill || a.Course is not { } c || current.Length==0 || me.IsActuallyInCombat ||
+            me.Level<c.Level || current.Any(x=>x.SkillLineId==c.Skill) ||
+            !sites.Any(t=>t.Entry==unit.Entry && t.Lessons.Any(l=>l.Spell==c.Spell && l.Skill==c.Skill &&
+                l.Level==c.Level && l.Cost>=c.Cost)))
             return "lesson-changed";
-        string buy=Offers+$$"""
-            local i,p=offer({{c.Spell}})
-            if not i or p~={{c.Cost}} or GetMoney()<p+{{state.Reserve}} then return '' end
-            BuyTrainerService(i)
-            return 'sent'
-            """;
-        return Lua.GetReturnVal<string>(buy,0)=="sent"?nameof(Op.StudySkill):"lesson-changed";
+        return desk.Buy(c.Menu,c.Index,c.Cost,state.Coins,state.Reserve,authorize)?nameof(Op.StudySkill):"lesson-changed";
     }
 }

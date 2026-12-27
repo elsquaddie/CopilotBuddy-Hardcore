@@ -13,6 +13,10 @@ internal static class JudgePullTests
         var pair=row with {Enemies=[primary,helper]};
         var triple=row with {Enemies=[primary,helper,helper with {Entry=1003}]};
         var same=pair with {Enemies=[primary,helper with {Entry=primary.Entry,Hostile=false,Aggro=31.5f}]};
+        // Exercise the old two-actor arithmetic in the lower-level synthetic judge only.
+        // The normal careful hunt refuses even a well-resourced linked encounter.
+        JudgePull.Trial BelowHunt(JudgePull.Trial t)=>t with {Level=Snapshot.SoloHuntStart-1,
+            Enemies=t.Enemies.Select(e=>e with {Level=Snapshot.SoloHuntStart-1}).ToArray()};
         JudgePull.WithLinks([pair,triple,same],()=>
         {
             void Check(JudgePull.Trial input,bool allowed,string expected)
@@ -23,13 +27,22 @@ internal static class JudgePullTests
             }
             Check(row,true,"cast");
             Check(row with {Role="feral"},true,"cast");
-            Check(pair,true,"cast");
-            Check(same,true,"cast|linked=1");
+            Check(pair,false,"CanPullGroup|linked=1");
+            Check(same,false,"CanPullGroup|linked=1");
+            // A solo forecast has no two-target plan. M01 also rejects these below the threshold.
+            Check(BelowHunt(row),true,"cast");
+            Check(BelowHunt(pair),false,"forecast:слишком много соседей на время боя|linked=1");
+            Check(BelowHunt(same),false,"forecast:слишком много соседей на время боя|linked=1");
+            Check(BelowHunt(same with {Mark=false}),false,"CanPullGroup|linked=1");
             Check(same with {Mark=false},false,"CanPullGroup|linked=1");
-            Check(pair with {Enemies=[primary,helper with {Aggro=17.5f}]},false,"IntentPlanner.Targets");
+            var patrol=pair with {Enemies=[primary,helper with {Aggro=17.5f}]};
+            Check(patrol,false,"CanPullGroup|linked=1");
+            Check(BelowHunt(patrol),false,"IntentPlanner.Targets");
             Check(pair with {Mark=false},false,"CanPullGroup");
             Check(triple,false,"CanPullGroup");
             Check(row with {Form=5},false,"form");
+            Check(row with {Skills=[row.Skills[0] with {Ready=false},row.Skills[1]]},false,"cooldown");
+            Check(row with {Skills=[row.Skills[0] with {CooldownMs=300},row.Skills[1]]},false,"cooldown");
             Check(row with {Enemies=[primary with {Sight=false}]},false,"sight");
             Check(row with {Enemies=[primary with {Elite=true}]},false,"TooStrong");
             Check(row with {Mana=100},false,"CanEngage");
@@ -37,18 +50,18 @@ internal static class JudgePullTests
             Check(row with {Enemies=[primary with {X=29.75f}]},false,"range");
             Check(row with {Enemies=[primary with {Hp=500}]},false,"forecast");
         });
-        CheckWire(same);
+        CheckWire(row,same);
         Console.WriteLine("JudgePull: checked solo, paired and triple targets, eligibility and JSONL round trip");
     }
 
-    private static void CheckWire(JudgePull.Trial row)
+    private static void CheckWire(JudgePull.Trial row,JudgePull.Trial linked)
     {
         var dir=Directory.CreateTempSubdirectory("BuddyLab-JudgeTest-");
         var input=Path.Combine(dir.FullName,"input.jsonl");
         var output=Path.Combine(dir.FullName,"output.jsonl");
         try
         {
-            var numeric=row with {Key=JsonSerializer.SerializeToElement(42),Mark=false};
+            var numeric=linked with {Key=JsonSerializer.SerializeToElement(42),Mark=false};
             File.WriteAllLines(input,[JsonSerializer.Serialize(row),JsonSerializer.Serialize(numeric)]);
             JudgePull.Run(input,output);
             var scores=File.ReadAllLines(output).Select(r=>JsonSerializer.Deserialize<JudgePull.Result>(r)!).ToArray();

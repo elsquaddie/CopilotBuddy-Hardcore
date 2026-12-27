@@ -165,8 +165,10 @@ internal static class FieldSafetyTests
             !FieldSafety.Allowed(market,sale with {Sale=junk with {Count=2}}) &&
             !FieldSafety.Allowed(market,sale with {Id=42}),"verified merchant services");
         var teacher=vendor with {Vendor=false,Trade=185};
-        var lesson=new Lesson(1,123,"Cooking",70,185);
-        var training=market with {Camp=market.Camp! with {Shops=[teacher],Lessons=[lesson],Skills=[]},Ui=new(Pane.Trainer)};
+        var version=new TrainerMenu(teacher.Id,teacher.Entry,1);
+        var lesson=new Lesson(1,123,"Cooking",70,185){Menu=version};
+        var training=market with {Camp=market.Camp! with {Shops=[teacher],Lessons=[lesson],Skills=[],
+            Professions=new([new(185,false)]),Menu=version},Ui=new(Pane.Trainer)};
         Check(FieldSafety.Allowed(training,new(Op.Learn,"secondary",Id:99,Training:lesson)) &&
             !FieldSafety.Allowed(training,new(Op.Learn,"changed",Id:99,Training:lesson with {Price=80})),
             "secondary profession and live price");

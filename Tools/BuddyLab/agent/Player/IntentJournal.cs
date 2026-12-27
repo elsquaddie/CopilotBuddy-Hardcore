@@ -19,6 +19,10 @@ internal static class IntentJournal
             Stage.Absent=>new(quest,"accept",0,1,phase),
             Stage.Failed=>new(quest,"failed",0,0,phase),
             Stage.Rewarded=>new(quest,"turn-in",1,1,phase),
+            // Active delivery and work can coexist. An issued collection owns
+            // its exact counter, including the last increment before Ready.
+            Stage.Active when s.CanTurnIn(quest) && preferred is not (null or "accept" or "turn-in")=>
+                ReadWork(s.Work,quest,preferred,exact:true),
             Stage.Ready or Stage.Active when s.CanTurnIn(quest)=>new(quest,"turn-in",0,1,phase),
             Stage.Active=>ReadWork(s.Work,quest,preferred),
             _=>null
@@ -36,7 +40,7 @@ internal static class IntentJournal
         return keys.FirstOrDefault() is string key ? Read(s,quest,key) : null;
     }
 
-    private static QuestStep? ReadWork(QuestPart[]? work,int quest,string? preferred)
+    private static QuestStep? ReadWork(QuestPart[]? work,int quest,string? preferred,bool exact=false)
     {
         if(work==null) return null;
         var parts=work.Where(p=>p.Quest==quest).ToArray();
@@ -52,7 +56,7 @@ internal static class IntentJournal
         if(preferred is not (null or "accept"))
         {
             if(!steps.TryGetValue(preferred,out var prior)) return null;
-            if(prior.Current<prior.Need) return prior;
+            if(exact || prior.Current<prior.Need) return prior;
         }
         return steps.Values.Where(p=>p.Current<p.Need).MinBy(p=>p.Key,StringComparer.Ordinal);
     }

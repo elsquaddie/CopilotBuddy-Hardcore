@@ -248,7 +248,7 @@ internal static class FieldQuestProgressTests
         }
     }
 
-    private static void OpeningAlternatives()
+    internal static void OpeningAlternatives()
     {
         var hero=new Point(-3169.694f,-23.518673f,60.05427f);
         var wolf=new Actor(3,9,hero with {X=hero.X+37},6,Hostile:true,Aggro:20,Health:120);
@@ -455,7 +455,11 @@ internal static class FieldQuestProgressTests
         var at=new Point(-3048.77f,-525.15f,28.07f);
         var s=State(at,753) with {Level=1,Zone=215,Resources=[new(100,2907,at,true)]};
         var d=new Director(false){FieldQuests=true};
-        Check(d.Step(s) is {Op:Op.Gather,Quest:753},"level 1 safe object for level 3 quest");
+        Check(d.Step(s).Op!=Op.Gather,"incomplete frame opened an object");
+        var live=s with {Seq=2,Time=1.1,Vitals=new(100,100,[],false,false,false,0,false)};
+        var action=d.Step(live);
+        Check(action is {Op:Op.Gather,Quest:753} && FieldSafety.Allowed(live,action),
+            "level 1 safe object for level 3 quest");
         var rules=QuestEligibility.Load();
         var later=State(at,6504);
         Check(rules.RejectWork(later,6504)=="red" && rules.RejectWork(later with {Level=26},6504)==null,

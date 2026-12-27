@@ -37,6 +37,7 @@ internal static class LocalServiceTests
         Study();
         ChangedMenu();
         Interrupted();
+        LatePayment();
         Stale();
         AreaExit();
         ServiceRoutes();
@@ -57,12 +58,14 @@ internal static class LocalServiceTests
         s=s with {Local=local};
         var visit=plan.Step(s,travel)!;
         Check(visit is {Op:Op.VisitMaster,Id:50},"indexed city");
-        local=local with {Menu=visit.Id,Npcs=[local.Npcs[0] with {Lessons=site.Lessons}]};
+        local=SimulatedTrainer.Menu(local with {Menu=visit.Id,Npcs=[local.Npcs[0] with {Lessons=site.Lessons}]},1);
         s=Next(s,visit,local);
         foreach(var expected in site.Lessons.OrderBy(c=>c.Cost).ThenBy(c=>c.Skill))
         {
             var purchase=plan.Step(s,travel)!;
-            Check(purchase.Op==Op.StudySkill && purchase.Course==expected,"distinct available skills");
+            int row=Array.IndexOf(site.Lessons,expected)+1;
+            Check(purchase.Op==Op.StudySkill && purchase.Course==expected with {Index=row,Menu=local.Trainer},
+                "distinct available skills");
             local=local with {Skills=[..local.Skills,expected.Skill],Coins=local.Coins-expected.Cost};
             s=Next(s,purchase,local);
         }
@@ -98,7 +101,7 @@ internal static class LocalServiceTests
         var visit=plan.Step(s,travel)!;
         Check(visit?.Op==Op.VisitMaster,"approach master");
         var f=s.Local!;
-        return Next(s,visit!,f with {Menu=50,Npcs=[f.Npcs[0] with {Lessons=menu}]});
+        return Next(s,visit!,SimulatedTrainer.Menu(f with {Menu=50,Npcs=[f.Npcs[0] with {Lessons=menu}]},1));
     }
 
     private static void Study()
@@ -114,7 +117,7 @@ internal static class LocalServiceTests
         var discount=lesson with {Cost=900};
         var menu=Visit(plan,travel,discount);
         var paid=plan.Step(menu,travel)!;
-        Check(paid?.Op==Op.StudySkill && paid.Course==discount,"actual discount");
+        Check(paid?.Op==Op.StudySkill && paid.Course==discount with {Index=1,Menu=menu.Local!.Trainer},"actual discount");
         var state=menu.Local! with {Coins=1100};
         var sent=Next(menu,paid!,state);
         Check(plan.Step(sent,travel)?.Op==Op.Wait && plan.ConfirmedSkills==0,"debit alone");
@@ -168,9 +171,10 @@ internal static class LocalServiceTests
         var old=plan.Step(menu,travel)!;
         var revised=lesson with {Cost=900};
         var frame=menu.Local!;
-        var updated=Next(menu,old,frame with {Npcs=[frame.Npcs[0] with {Lessons=[revised]}]},"stale");
+        var updated=Next(menu,old,SimulatedTrainer.Menu(frame with {Npcs=[frame.Npcs[0] with {Lessons=[revised]}]},2),"stale");
         var fresh=plan.Step(updated,travel);
-        Check(fresh?.Op==Op.StudySkill && fresh.Course==revised,"recheck price after stale");
+        Check(fresh?.Op==Op.StudySkill && fresh.Course==revised with {Index=1,Menu=updated.Local!.Trainer},
+            "recheck price after stale");
         var stale=Next(updated,fresh!,updated.Local!,"stale");
         Check(plan.Step(stale,travel)?.Op!=Op.StudySkill && plan.Unconfirmed==0 && plan.ConfirmedSkills==0 &&
             plan.Rejected==0 && plan.Dropped==2,
@@ -180,6 +184,26 @@ internal static class LocalServiceTests
         var known=Next(at,flight.Step(at,travel)!,at.Local! with {Nodes=[stop.Node]},"stale");
         Check(flight.Step(known,travel)==null && flight.ConfirmedFlights==0,
             "fresh state without attributing outside discovery");
+    }
+
+    private static void LatePayment()
+    {
+        var other=new LocalCourse(78,33,10,500);
+        var site=master with {Lessons=[lesson,other]};
+        var plan=new LocalServicePlan([site]);
+        var route=new Travel(true);
+        var first=Visit(plan,route,lesson);
+        var paid=plan.Step(first,route)!;
+        Check(paid.Op==Op.StudySkill,"late debit fixture");
+        var f=first.Local!;
+        var lost=Next(first,paid,f with {Menu=0,Trainer=null}) with {Time=6};
+        Check(plan.Step(lost,route)==null && plan.Unconfirmed==1,"unconfirmed weapon lesson");
+        var late=lost with {Seq=lost.Seq+1,Time=48,Local=f with {Menu=0,Trainer=null,Coins=2000}};
+        Check(plan.Step(late,route)==null && plan.ConfirmedSkills==0,"other lesson before reconciliation");
+        var proof=late with {Seq=late.Seq+1,Time=49,Local=late.Local! with {Skills=[lesson.Skill],Coins=1000}};
+        Check(plan.Step(proof,route)==null && plan.ConfirmedSkills==1,"late payment not settled");
+        var funded=proof with {Seq=proof.Seq+1,Time=50,Local=proof.Local! with {Coins=1500}};
+        Check(plan.Step(funded,route)?.Op==Op.VisitMaster && plan.ConfirmedSkills==1,"different lesson after proof");
     }
 
     private static void AreaExit()

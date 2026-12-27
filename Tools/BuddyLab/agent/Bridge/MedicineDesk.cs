@@ -85,7 +85,7 @@ internal sealed class MedicineDesk
         Stock=m with {PotionReady=count>0,Potions=Math.Abs(count)};
     }
 
-    internal string Execute(Snapshot s,ActionPlan a)
+    internal string Execute(Snapshot s,ActionPlan a,System.Action authorize)
     {
         if(!FieldSafety.Allowed(s,a) || s.Medicine is not {} m || s.Time<next) return "held";
         int id=a.Item;
@@ -121,6 +121,7 @@ internal sealed class MedicineDesk
             _=>null
         };
         if(body==null) return "held";
+        authorize();
         next=s.Time+.45;
         if(Lua.GetReturnVal<int>(Helpers+"\n"+body,0)!=1) return "medicine-changed";
         if(a.Op==Op.OpenAid) opened=true;

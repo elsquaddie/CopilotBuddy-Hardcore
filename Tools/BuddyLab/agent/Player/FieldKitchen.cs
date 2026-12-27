@@ -67,7 +67,7 @@ internal sealed class FieldKitchen
     private ActionPlan? Verify(Snapshot s)
     {
         if(pending is not { } buy) return null;
-        if(ServiceEvidence.Read(buy.Before,s,buy.Order)!=null)
+        if(ServiceEvidence.Confirmed(buy.Before,s,buy.Order))
         {
             restocked|=buy.Order.Op==Op.StockReagent;
             pending=null;

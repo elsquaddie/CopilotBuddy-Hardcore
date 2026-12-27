@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Player/Player.csproj" />
+    <Compile Include="../Bridge/JumpLifecycle.cs" Link="JumpLifecycle.cs" />
     <EmbeddedResource Include="../../server/F2Observer/F2Observer.lua" LogicalName="BuddyLab.F2Observer" />
     <None Update="cases.tsv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

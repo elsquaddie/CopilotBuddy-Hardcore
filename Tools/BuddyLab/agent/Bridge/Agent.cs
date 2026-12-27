@@ -27,13 +27,14 @@ public sealed class Agent : BotBase
     private Task<bool>? health;
     private double checkedAt;
     private FieldLink link=new();
-    private bool waiting;
+    private bool waiting,awaitingSnapshot;
     private double nextWaitLog;
     private string realm="";
     private Controls controls=new();
     private Observation observation=new();
     private Process? worker;
     private Task<Answer>? inflight;
+    private FieldPeer? expectedPeer;
     private Snapshot? sent,lastSeen;
     private long seq;
     private ulong owner;
@@ -53,6 +54,7 @@ public sealed class Agent : BotBase
     private double shelterUntil;
     private double? parkedSince;
     private volatile bool paused;
+    private volatile RunShutdown shutdown=new();
     private DecisionTrace? decisions;
     private static readonly string PermitPath=Path.Combine(Data,"f31-permit.json");
     private static readonly JsonSerializerOptions PermitFormat=new(){PropertyNameCaseInsensitive=true};
@@ -66,7 +68,9 @@ public sealed class Agent : BotBase
     private string previous="";
     private (long Seq,string State,string Outcome,int Followed) lastStrategy;
     private string lastReason="observation";
-    private double? snapshotBlocked;
+    private TelemetryQueue? output;
+    private TelemetryQueue Output()=>output??=new(new TelemetryFiles(trace,
+        Path.Combine(Data,$"decisions-{session}.jsonl")).Write);
     private static readonly string HostPath=Path.GetFullPath(Environment.ProcessPath??"CopilotBuddy.exe");
     private static readonly long HostStarted=Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks;
     private double Now=>clock.Elapsed.TotalSeconds;
@@ -90,13 +94,14 @@ public sealed class Agent : BotBase
         realm=me.RealmName;
         if(owner==0 || string.IsNullOrWhiteSpace(realm)) throw new HonorbuddyUnableToStartException("Missing character identity.");
         link=new();
-        waiting=false;
+        waiting=awaitingSnapshot=false;
         characterKey=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                 Encoding.UTF8.GetBytes($"field-v1|{realm.Trim()}|{me.Class}|{owner}")));
         lastSeen=null;
         session=Guid.NewGuid().ToString("N");
         originalHz=CharacterSettings.Instance.TicksPerSecond;
         clock.Restart();
+        shutdown=new(()=>Now);
         observation=new();
         controls=new();
         paused=false;
@@ -104,6 +109,8 @@ public sealed class Agent : BotBase
         nextTicket=nextReport=nextScan=nextCurrent=nextHealth=checkedAt=0;
         health=null;
         trace=Path.Combine(Data,$"field-{DateTime.UtcNow:yyyyMMdd-HHmmss}.jsonl");
+        BotEvents.OnBotStopRequested-=HostStopRequested;
+        BotEvents.OnBotStopRequested+=HostStopRequested;
         Logging.Write("[BuddyLab] Observing only. Stop or Pause cancels a run.");
     }
 
@@ -143,12 +150,16 @@ public sealed class Agent : BotBase
         if(!FieldIdentity(me) || permit?.Matches(s)!=true || !permit.Valid(pid,me.Name,characterKey,now)) return false;
         fieldStart=Now;
         safety=new();
-        controls=new(field:true);
         return true;
     }
 
     private void Begin(string name,int seconds)
     {
+        if(paused || !TreeRoot.IsRunning) return;
+        expectedPeer=name=="f31" ? FieldPeer.Parse(
+            File.ReadAllText(Path.Combine(Lab,"agent","FieldRelease.json")),FieldBuild.Here) : null;
+        shutdown=new(()=>Now);
+        controls=new(safety!=null,shutdown,OutputStopped);
         var info=new ProcessStartInfo(Path.Combine(Lab,"tools","dotnet-win-x64","dotnet.exe"))
         {
             WorkingDirectory=Lab, UseShellExecute=false, CreateNoWindow=true,
@@ -165,7 +176,8 @@ public sealed class Agent : BotBase
         if(name is "auto" or "f31" && characterKey!=null) info.Environment["BUDDYLAB_OWNER"]=characterKey;
         info.Environment["BUDDYLAB_MAPS"]=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"terrain.txt")).Trim();
         if(characterKey==null) throw new InvalidOperationException("Missing executor identity.");
-        decisions=new(Path.Combine(Data,$"decisions-{session}.jsonl"),session,owner,characterKey,()=>Now);
+        decisions=new(Output(),session,owner,characterKey,()=>Now);
+        if(OutputStopped()){End("stop requested");return;}
         worker=Process.Start(info) ?? throw new IOException("Player unavailable");
         CharacterSettings.Instance.TicksPerSecond=40;
         mode=name;
@@ -181,6 +193,17 @@ public sealed class Agent : BotBase
         else Logging.Write("[BuddyLab] {0}, up to {1}s.",mode,seconds);
     }
 
+    // The host raises this on its stopping thread, BEFORE interrupting Pulse.
+    // It supplies no reason. A host request alone is not proof of a user click.
+    private void HostStopRequested(EventArgs _)
+    {
+        paused=true;
+        shutdown.Request("host_stop_requested");
+        decisions?.Cancel();
+    }
+
+    private bool OutputStopped()=>paused || shutdown.Stopped || !TreeRoot.IsRunning || ReadTicket(true)!=null;
+
     private void CancelField()
     {
         // The worker never owns inputs. Stop only our pending action, while
@@ -190,39 +213,61 @@ public sealed class Agent : BotBase
             if(Now-checkedAt<3 && StyxWoW.IsInWorld && ObjectManager.WoWProcess?.Id==pid &&
                 StyxWoW.Me is {IsValid:true} me && me.Guid==owner) controls.CancelField();
         }
-        catch(Exception e) {Logging.Write("[BuddyLab] Release unavailable: {0}",e.Message);}
+        catch(Exception e)
+        {
+            shutdown.ReleaseFailure(e);
+            Logging.Write("[BuddyLab] Release unavailable: {0}",e.GetType().Name);
+        }
     }
 
-    private void End(string reason,string status="stopped",Snapshot? terminal=null,double readMs=0)
+    private void End(string reason,string status="stopped",Snapshot? terminal=null,double readMs=0,Exception? error=null)
     {
+        var run=shutdown;
+        bool parked=terminal==null && status=="stopped" && error==null && shelterUntil>Now &&
+            lastSeen is {} last && Now-last.Time is >=0 and <1 &&
+            parkedSince is double since && Now-since>=2.5 && FieldSafety.Parked(last);
+        if(!run.TryEnd(status,parked,error))
+        {
+            // An idle observer may have published again after a previous run.
+            if(worker==null) CloseOutput(null,null);
+            return;
+        }
+        decisions?.Cancel();
         shelterUntil=0;
         parkedSince=null;
         lastReason=reason;
         var audit=Interlocked.Exchange(ref decisions,null);
         if(audit!=null)
         {
-            try {audit.End(status,Now,inflight==null?null:sent?.Seq,safety!=null?CancelField:null);}
-            catch(Exception e) {Logging.Write("[BuddyLab] Decision stream closed with error: {0}",e.Message);}
+            try {audit.End(status,Now,inflight==null?null:sent?.Seq,CancelField);}
+            catch(Exception e)
+            {
+                run.ReleaseFailure(e);
+                Logging.Write("[BuddyLab] Decision stream closed with error: {0}",e.GetType().Name);
+            }
+            // Fallback for disk failure. Do not include character/session identifiers.
+            var record=run.Record();
+            Logging.Write("[BuddyLab] Shutdown {0} request={1} error={2} releaseError={3} pending={4} parked={5}",
+                record.Status,record.Source??"-",record.Error??"-",record.ReleaseError??"-",record.Unreleased,record.Parked);
         }
-        controls.Release();
         // No command can be sent after the lane is closed. Publish the final
         // evidence under the original session before EOF starts offline review.
+        TelemetryEvent? finalFrame=null;
         if(terminal!=null)
         {
             nextReport=nextCurrent=nextStandbyLog=0;
-            try {Report(terminal,null,null,readMs>0?"dead":"dead-last-known",readMs);}
+            try
+            {
+                finalFrame=Report(terminal with {LostSignals=audit?.LostSignals},null,null,
+                    readMs>0?"dead":"dead-last-known",readMs,true);
+            }
             catch(Exception e) {Logging.Write("[BuddyLab] Terminal observation unavailable: {0}",e.GetType().Name);}
         }
+        CloseOutput(audit?.Footer(run.Record()),finalFrame,worker!=null && mode=="f31" &&
+            (terminal==null || finalFrame!=null));
         if(worker!=null)
         {
             CharacterSettings.Instance.TicksPerSecond=originalHz;
-            if(mode=="f31")
-            {
-                // The last published frame can still say f31 after Stop. Only
-                // close this session, never a later start in the same trace.
-                try {File.WriteAllText(trace+".ended",session);}
-                catch(Exception e) {Logging.Write("[BuddyLab] Review postponed: {0}",e.Message);}
-            }
             try {worker.StandardInput.Close();} catch(IOException) {}
             worker.Dispose();
             Logging.Write("[BuddyLab] Back to observation. {0}",reason);
@@ -241,6 +286,19 @@ public sealed class Agent : BotBase
         nextReport=0;
         previous="";
         controls=new();
+    }
+    private void CloseOutput(TelemetryShutdown? end,TelemetryEvent? terminal,bool markEnded=false)
+    {
+        if(Interlocked.Exchange(ref output,null) is not {} queue) return;
+        // Caller has already cancelled input and released the character lease.
+        // A slow disk cannot authorize a new intent or certify a complete review.
+        try {queue.Close(end,terminal,markEnded);}
+        catch(Exception error) {Logging.Write("[BuddyLab] Telemetry drain interrupted: {0}",error.GetType().Name);}
+        var stats=queue.Stats;
+        if(end!=null || stats is {Error:not null} or {Dropped:>0} or {TimedOut:true})
+            Logging.Write("[BuddyLab] Telemetry written={0} dropped={1} failed={2} pending={3} error={4} timeout={5} footer={6} ended={7} lostSignals={8}",
+                stats.Written,stats.Dropped,stats.Failed,stats.Pending,stats.Error??"-",stats.TimedOut,
+                stats.ShutdownWritten,stats.MarkerWritten,end?.LostSignals.ToString()??"-");
     }
     private bool Healthy()
     {
@@ -267,14 +325,19 @@ public sealed class Agent : BotBase
     public override void OnPaused()
     {
         paused=true;
+        shutdown.Request("pause");
+        decisions?.Cancel();
         link.Stop();
         End("pause");
         session=Guid.NewGuid().ToString("N");
     }
-    public override void OnResumed(){ link=new();waiting=false;observation.Refresh(Now);paused=false; }
+    public override void OnResumed(){ link=new();waiting=awaitingSnapshot=false;observation.Refresh(Now);paused=false; }
     public override void Stop()
     {
         paused=true;
+        BotEvents.OnBotStopRequested-=HostStopRequested;
+        shutdown.Request("host_stop_callback");
+        decisions?.Cancel();
         link.Stop();
         try {End("stop");}
         finally {clock.Stop();observation.Unsubscribe();}
@@ -288,6 +351,11 @@ public sealed class Agent : BotBase
         // this exact process and session remains valid in that case.
         var ticket=ControlTicket.Parse(File.ReadAllText(file),session,pid,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),true);
         if(stopOnly && ticket?.Name!="stop") return null;
+        if(ticket?.Name=="stop")
+        {
+            shutdown.Request("manual_ticket");
+            decisions?.Cancel();
+        }
         File.Move(file,Path.Combine(Data,"last-request.txt"),true);
         return ticket;
     }
@@ -347,7 +415,7 @@ public sealed class Agent : BotBase
         {
             if(characterKey==null) return;
             using var dismiss=new ExecutionLane(characterKey);
-            if(DecisionV2.Gate((Now-s.Time)*1000,true,stopped:paused)!="ready") return;
+            if(DecisionV2.Gate((Now-s.Time)*1000,true,stopped:paused || !TreeRoot.IsRunning || ReadTicket(true)!=null)!="ready") return;
             Styx.WoWInternals.Lua.DoString("if MerchantFrame:IsVisible() and not CursorHasItem() then CloseMerchant() end");
             observation.Refresh(Now);
             return;
@@ -362,13 +430,13 @@ public sealed class Agent : BotBase
 
     private static Answer Ask(Process target,Snapshot frame)
     {
-        target.StandardInput.WriteLine(JsonSerializer.Serialize(frame));
+        target.StandardInput.WriteLine(JsonSerializer.Serialize(CommandMatch.ForWorker(frame)));
         target.StandardInput.Flush();
         string line=target.StandardOutput.ReadLine() ?? throw new EndOfStreamException("Worker exited");
         return JsonSerializer.Deserialize<Answer>(line)??throw new InvalidDataException("Empty reply");
     }
 
-    private void Report(Snapshot f,Answer? answer,double? age,string effect,double readMs)
+    private TelemetryEvent? Report(Snapshot f,Answer? answer,double? age,string effect,double readMs,bool terminal=false)
     {
         if(answer?.Advice?.OpenAI is {Seq:>0} advice &&
             lastStrategy!=(advice.Seq,advice.State,advice.Outcome,advice.Followed))
@@ -382,38 +450,33 @@ public sealed class Agent : BotBase
         string key=$"{mode}/{answer?.Agenda?.Quest}/{answer?.Action.Quest}/{answer?.Action.Op}/{answer?.Action.Reason}/{f.Combat}/{f.Rite}/{f.Belts}/{f.Ui.Pane}/{f.Hp}/{f.Mana}/{effect}/{answer?.Capture?.Attempt}/{answer?.Capture?.State}";
         bool quiet=safety?.CameraHold==true && !FieldSafety.Defending(f) ||
             mode=="guard" && (effect=="guard-ui" || !f.Combat && !f.Moving && !returning && answer?.Action.Op==Op.Wait);
-        if(Now<nextReport && key==previous && (worker==null || quiet)) return;
-        if(mode=="auto" && key==previous && Now<nextReport && effect is "idle" or "following" or "guard-ui") return;
-        bool record=!quiet || key!=previous || Now>=nextStandbyLog;
+        if(!terminal && Now<nextReport && key==previous && (worker==null || quiet)) return null;
+        if(!terminal && mode=="auto" && key==previous && Now<nextReport && effect is "idle" or "following" or "guard-ui") return null;
+        bool record=terminal || !quiet || key!=previous || Now>=nextStandbyLog;
         if(record) nextStandbyLog=Now+30;
         previous=key;
         nextReport=Now+(worker==null || quiet?1:f.Combat?.12:.45);
-        var row=JsonSerializer.Serialize(new {utc=DateTimeOffset.UtcNow,session,pid,endpoint,heroId=characterKey,
+        bool publish=terminal || worker==null || Now>=nextCurrent;
+        if(!record && !publish) return null;
+        if(publish) nextCurrent=Now+.2;
+        // Capture values here. The writer never follows a live Agent, Process,
+        // LocalPlayer or Observation reference, and never calls the client.
+        var queue=Output();
+        var row=new {utc=DateTimeOffset.UtcNow,session,pid,endpoint,heroId=characterKey,
             parked=f.Parking && parkedSince is double since && Now-since>=2.5 && FieldSafety.Parked(f),
-            mode,book=observation.Book,
+            mode,book=observation.Book,bridgeBuild=FieldBuild.Here,playerPid=worker?.Id,telemetry=queue.Stats,
             log=Path.GetFileName(trace),hostPid=Environment.ProcessId,hostStarted=HostStarted,hostPath=HostPath,
-            lastReason,startedSeq=safety?.StartedSeq??0,cameraHold=safety?.AwaitingImage??false,frame=f,answer,ageMs=age,readMs,effect});
-        if(record) File.AppendAllText(trace,row+Environment.NewLine);
-        if(worker!=null && Now<nextCurrent) return;
-        nextCurrent=Now+.2;
-        var tmp=Path.Combine(Data,"current.tmp");
-        File.WriteAllText(tmp,row);
-        try
+            lastReason,startedSeq=safety?.StartedSeq??0,cameraHold=safety?.AwaitingImage??false,frame=f,answer,ageMs=age,readMs,effect};
+        if(terminal) return new(TelemetryKind.Terminal,row,true,true);
+        queue.TryPost(new(TelemetryKind.Field,row,record,publish));
+        if(queue.BlockedSeconds is >0 and var blocked)
         {
-            File.Move(tmp,Path.Combine(Data,"current.json"),true);
-            snapshotBlocked=null;
-        }
-        catch(Exception error) when(error is IOException or UnauthorizedAccessException)
-        {
-            // Readers without FileShare.Delete may briefly hold the previous snapshot.
-            // The append-only trace is already complete. Publish the next frame without
-            // stalling combat. Persistent publication failure still ends control.
-            if(snapshotBlocked==null) Logging.Write("[BuddyLab] Snapshot busy, retrying on next frame.");
-            snapshotBlocked??=Now;
-            nextCurrent=Now+.05;
+            // Frequent field rows must not keep pushing the retry into the future.
+            nextCurrent=Math.Min(nextCurrent,Now+.05);
             nextReport=0;
-            if(!f.Dead && Now-snapshotBlocked>4 && worker!=null) End("snapshot publication unavailable");
+            if(worker!=null && TelemetryQueue.PublicationStop(blocked,f)) End("snapshot publication unavailable");
         }
+        return null;
     }
 
     private void Terminal(Snapshot snapshot,double readMs)
@@ -442,14 +505,13 @@ public sealed class Agent : BotBase
             waiting=true;
             interrupted=inflight!=null;
             safety?.Suspend(now-fieldStart);
+        }
+        if(!awaitingSnapshot || now>=nextWaitLog)
+        {
             Logging.Write("[BuddyLab] Ожидание клиента · {0}",reason);
             nextWaitLog=now+10;
         }
-        else if(now>=nextWaitLog)
-        {
-            Logging.Write("[BuddyLab] Повторная проверка клиента · {0}",reason);
-            nextWaitLog=now+10;
-        }
+        awaitingSnapshot=true;
         if(missing) observation.Refresh(now);
         nextScan=link.NextCheck(now);
     }
@@ -514,7 +576,6 @@ public sealed class Agent : BotBase
         if(paused) return false;
         waiting=false;
         if(safety!=null) controls.Motion.CancelField();
-        Logging.Write("[BuddyLab] Связь восстановлена · повторная оценка по свежему снимку.");
         // Identity and motion checks can themselves block on the client.
         // Never dispatch the sample that preceded them.
         nextScan=Now;
@@ -564,10 +625,11 @@ public sealed class Agent : BotBase
             if(!StyxWoW.IsInWorld || !me.IsValid){WaitForClient("жду подтверждения мира");return;}
             if(s.Dead){Terminal(s with {CombatTotals=decisions?.FinalTotals},(Now-start)*1000);return;}
             if(!ConfirmClient(me,start)) return;
-            s=s with {Motion=controls.Motion.Observe(s),
+            s=s with {
                 LinkRecovering=mode=="f31" && !link.CanStartFight(Now),
                 Window=link.Window(mode=="f31" && !s.Blocked && Minimized(),Now,
                     mode=="f31" && !s.Blocked && safety?.NeedsTelemetry==true)};
+            s=s with {Motion=controls.Motion.Observe(s)};
             double readMs=(Now-start)*1000;
             if(worker!=null && ReadTicket(true)!=null){End("stop requested");return;}
             if(safety!=null && (!FieldIdentity(me) || !FieldSafety.Eligible(s with {Blocked=false})))
@@ -577,6 +639,11 @@ public sealed class Agent : BotBase
             }
             if(decisions!=null) s=decisions.Observe(s);
             lastSeen=s;
+            if(awaitingSnapshot)
+            {
+                awaitingSnapshot=false;
+                Logging.Write("[BuddyLab] Связь восстановлена · получен свежий снимок {0}.",s.Seq);
+            }
             if(shelterUntil<=Now || !FieldSafety.Parked(s)) parkedSince=null;
             else parkedSince??=Now;
             Ticket(s);
@@ -628,6 +695,19 @@ public sealed class Agent : BotBase
                     return;
                 }
                 var answer=inflight.GetAwaiter().GetResult();
+                if(!shutdown.Current(session,sent.Seq,answer))
+                {
+                    // Even an old Stop is inert. Never pass a foreign reply to Reject.
+                    inflight=null;
+                    sent=null;
+                    if(!shutdown.Stopped) Report(s,null,null,"stale-reply",readMs);
+                    return;
+                }
+                if(mode=="f31" && expectedPeer?.Accepts(answer.PlayerBuild,worker.Id)!=true)
+                {
+                    End("Player version mismatch","disconnected");
+                    return;
+                }
                 if(interrupted && FieldSafety.InterruptedStop(sent,answer) is { } interruptedReason)
                 {End(interruptedReason);return;}
                 bool held=safety?.CameraHold==true;
@@ -656,12 +736,18 @@ public sealed class Agent : BotBase
                     s.Camp?.Shops.Any(u=>u.Id==a.Id && u.Trade>0)==true)) stale=true;
                 interrupted=false;
                 inflight=null;
+                var plannedAt=sent.Time;
                 var receipt=audit.Dispatch(sent,s,answer,age,stale,
-                    action=>controls.Execute(action,s,me,observation,mode=="scout"),()=>Now,mode=="preview",
-                    ()=>paused || ReadTicket(true)!=null || safety!=null &&
+                    action=>controls.Execute(action,s,me,observation,mode=="scout",plannedAt),()=>Now,mode=="preview",
+                    ()=>OutputStopped() || safety!=null &&
                         (Now>=until || !FieldIdentity(me) || worker==null || worker.HasExited));
                 if(paused) return;
-                if(receipt.Effect=="stopped"){End("stop requested");return;}
+                if(receipt.Effect=="stopped")
+                {
+                    if(shutdown.Requested) End("stop requested");
+                    else End("executor unavailable","disconnected");
+                    return;
+                }
                 stale=receipt.Effect=="stale";
                 safety?.ConfirmStart(answer,receipt);
                 if(a.Op is not (Op.Wait or Op.Halt or Op.Stop or Op.Done)) s=s with {Last=receipt};
@@ -693,8 +779,9 @@ public sealed class Agent : BotBase
         }
         catch(Exception e)
         {
-            End("error",e is IOException?"disconnected":"unknown");
             paused=true;
+            if(shutdown.Requested) End("stop requested",error:e);
+            else End("error",e is IOException?"disconnected":"unknown",error:e);
             Logging.Write("[BuddyLab] {0}",e.ToString());
             TreeRoot.Stop("BuddyLab stopped");
         }

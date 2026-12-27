@@ -98,34 +98,14 @@ internal sealed class CampServices
         }
     }
 
-    // A trainer menu can reorder entries after each purchase. Bind a price to the
-    // live spell name and rank, then check them again immediately before buying.
-    private static string TrainerQuery(int skill)
+    private readonly TrainerDesk desk=new();
+    private int refreshBook=1;
+    internal void MenuChanged()
     {
-        var profession=Secondary.Trades.GetValueOrDefault(skill);
-        return $"""
-        if not ClassTrainerFrame or not ClassTrainerFrame:IsVisible() or
-           ({skill}==0 and IsTradeskillTrainer and IsTradeskillTrainer()) or UnitAffectingCombat('player') then return '' end
-        local function entry(i)
-            local name,rank,status=GetTrainerServiceInfo(i)
-            if not name or status~='available' then return end
-            if {skill}~=0 and name~=GetSpellInfo({profession.spell}) and name~=GetSpellInfo({profession.lesson}) then return end
-            local label=name..' '..(rank or '')
-            local token=0
-            for j=1,#label do token=(token*131+string.byte(label,j))%2147483629 end
-            return token,GetTrainerServiceCost(i),label
-        end
-
-        """;
+        desk.MenuChanged();
+        // A trainer can close and reopen between observations.
+        Volatile.Write(ref refreshBook,1);
     }
-    private const string ReadLessons="""
-        local rows={}
-        for i=1,GetNumTrainerServices() do
-            local token,cost,label=entry(i)
-            if token and cost then table.insert(rows,i..','..token..','..cost..','..label) end
-        end
-        return 'ok|'..table.concat(rows,'|')
-        """;
     // Quantities and discounted prices are those shown by this merchant.
     private static readonly string MerchantQuery="""
         if UnitAffectingCombat('player') or not MerchantFrame or not MerchantFrame:IsVisible() then return '' end
@@ -156,7 +136,7 @@ internal sealed class CampServices
                 packs.Add(new(slot,item,price,count));
         return packs.ToArray();
     }
-    private static bool BuyWater(Snapshot s,WaterPack pack)
+    private static bool BuyWater(Snapshot s,WaterPack pack,System.Action authorize)
     {
         if(!pack.Fits(s) || s.Camp?.Water?.Contains(pack)!=true) return false;
         string code=MerchantQuery+$"""
@@ -167,9 +147,10 @@ internal sealed class CampServices
             BuyMerchantItem({pack.Slot},1)
             return 1
             """;
+        authorize();
         return Lua.GetReturnVal<int>(code,0)==1;
     }
-    private static bool BuyIngredient(Snapshot s,ActionPlan action,WaterPack pack)
+    private static bool BuyIngredient(Snapshot s,ActionPlan action,WaterPack pack,System.Action authorize)
     {
         if(!FieldKitchenSafety.Allowed(s,action)) return false;
         var recipe=s.Camp!.Kitchen!.Dishes.First(d=>d.Item==action.Spell && FieldKitchenSafety.Offer(s,d,pack));
@@ -182,6 +163,7 @@ internal sealed class CampServices
             BuyMerchantItem({pack.Slot},1)
             return 1
             """;
+        authorize();
         return Lua.GetReturnVal<int>(code,0)==1;
     }
     public readonly Recipes Recipes=new();
@@ -198,7 +180,7 @@ internal sealed class CampServices
         return WaterMove.Choose(drinks);
     }
 
-    internal bool Pack(LocalPlayer me,Snapshot s,ActionPlan a)
+    internal bool Pack(LocalPlayer me,Snapshot s,ActionPlan a,System.Action authorize)
     {
         if(me.Combat || me.IsActuallyInCombat || !FieldSafety.Allowed(s,a)) return false;
         nextBags=0;
@@ -206,6 +188,7 @@ internal sealed class CampServices
         {
             var from=pair.From;
             var to=pair.To;
+            authorize();
             return Lua.GetReturnVal<int>($"""
                 local b,i,t,j={from.Bag},{from.Slot},{to.Bag},{to.Slot}
                 if UnitAffectingCombat('player') or GetCursorInfo() then return 0 end
@@ -229,6 +212,7 @@ internal sealed class CampServices
         var fresh=s with {Camp=s.Camp with {Junk=Merchandise(me,s.Bag?.Wear).ToArray()}};
         if(FieldSafety.CheapestTrash(fresh)!=drop || !Equipment.Locate(me,drop.Guid,out int found,out int cell) ||
             found!=drop.Bag || cell!=drop.Slot) return false;
+        authorize();
         return Lua.GetReturnVal<int>($"""
             if UnitAffectingCombat('player') or GetCursorInfo() or not GetContainerItemQuestInfo
                 or not LootFrame:IsVisible() or not GetLootSlotLink or not DeleteCursorItem then return 0 end
@@ -274,10 +258,45 @@ internal sealed class CampServices
     }
     private BagState? pouch;
     private double nextBags,nextSkills;
+    private int[]? knownRanks;
     private ulong bagMerchant;
     private int bagCoins,bagSlots;
     private int trade;
-    private int[] skills=[];
+    private int[]? skills,spellbook,tools;
+    private (int Skill,int? Value,int? Cap)[]? lines;
+
+    private void ReadProfessions(LocalPlayer me,double now,bool trainer)
+    {
+        if(now<nextSkills || me.Combat || me.IsActuallyInCombat) return;
+        var all=me.GetAllSkills().Where(k=>k.IsValid && k.SkillLineId>0).ToArray();
+        // A new hero still has class and weapon skills. A completely blank
+        // response cannot establish the absence of all professions.
+        lines=all.Length==0?null:all.Where(k=>ProfessionFrame.IsPrimary(k.SkillLineId) ||
+            Secondary.Trades.ContainsKey(k.SkillLineId))
+            .Select(k=>(k.SkillLineId,(int?)k.CurrentValue,(int?)k.MaxValue)).ToArray();
+        skills=lines?.Select(x=>x.Skill).Distinct().ToArray();
+        var ids=me.KnownSpells.Select(x=>x.Id).Where(id=>id>0).Distinct().Order().ToArray();
+        if(!trainer || trade!=0 || ids.Length==0 || spellbook==null || !ids.SequenceEqual(spellbook))
+            knownRanks=null;
+        spellbook=ids.Length==0?null:ids;
+        if(trainer && trade==0 && spellbook!=null)
+            knownRanks??=LocalizedBook.Read(spellbook);
+        nextSkills=now+(trainer?.35:3);
+    }
+
+    private static int[]? Tools(LocalPlayer me)
+    {
+        HashSet<int> items=[];
+        foreach(var item in me.BagItems)
+        {
+            if(!item.IsValid || item.ItemInfo is not {} info) return null;
+            if((int)info.TotemCategory is >=6 and <=10 or 14 or 41 or 62 or 63 or 121 or >=161 and <=168 or 189 or 190 ||
+                info is {ItemClass:WoWItemClass.Weapon,WeaponClass:WoWItemWeaponClass.FishingPole})
+                items.Add((int)item.Entry);
+        }
+        if(me.Inventory?.Equipped?.MainHand is {IsValid:true} hand && Observation.Rod(me)) items.Add((int)hand.Entry);
+        return items.ToArray();
+    }
     public CampFrame Observe(LocalPlayer me,Shop[] shops,int coins,Pane pane,Upgrade? upgrade,double now)
     {
         // One inventory scan per change, with a periodic reconciliation for
@@ -295,34 +314,37 @@ internal sealed class CampServices
             nextBags=now+(merchant!=0?1:4);
             junk=inventory;
             merge=WaterStacks(me);
+            tools=Tools(me);
             pouch=bags;
         }
-        if(!me.Combat && (now>=nextSkills || pane==Pane.Trainer))
+        if(pane!=Pane.Trainer) Volatile.Write(ref refreshBook,1);
+        else if(Interlocked.Exchange(ref refreshBook,0)!=0)
         {
-            nextSkills=now+3;
-            skills=me.GetAllSkills().Select(k=>k.SkillLineId).Where(Secondary.Trades.ContainsKey).ToArray();
+            knownRanks=null;
+            nextSkills=0;
         }
+        ReadProfessions(me,now,pane==Pane.Trainer);
         var recipes=Recipes.Observe(me,shops,pane,owner,now);
+        var status=ProfessionFrame.Observe(lines,spellbook,recipes,tools);
         if(pane!=Pane.Trainer)
         {
+            desk.Clear();
             var offers=pane==Pane.Merchant && owner!=0 && !me.Combat?ReadOffers():null;
             return new(shops,junk,coins,[],pane==Pane.Merchant,skills,recipes,Recipes.Ingredients,
                 offers?.Where(p=>WaterPack.Standard(p.Item)).ToArray(),Pouch:pouch,
-                Reagents:offers?.Where(p=>FieldKitchenSafety.Staple(p.Item)).ToArray()){Stock=Recipes.Stock,Merge=merge};
+                Reagents:offers?.Where(p=>FieldKitchenSafety.Staple(p.Item)).ToArray())
+                {Stock=Recipes.Stock,Merge=merge,Professions=status};
         }
-        var text=Lua.GetReturnVal<string>(TrainerQuery(trade)+ReadLessons,0)??"";
-        List<Lesson> lessons=[];
-        foreach(var line in text.Split('|').Skip(1))
-        {
-            var parts=line.Split(',',4);
-            if(parts.Length==4 && int.TryParse(parts[0],out int i) && int.TryParse(parts[1],out int token) &&
-               int.TryParse(parts[2],out int price) && price>=0)
-                lessons.Add(new(i,token,parts[3],price,trade));
-        }
-        return new(shops,junk,coins,lessons.ToArray(),text.StartsWith("ok|",StringComparison.Ordinal),skills,recipes,Recipes.Ingredients);
+        Lesson[] lessons=[];
+        if(training && !me.Combat && !me.IsActuallyInCombat && owner!=0 &&
+            shops.Where(n=>n.Id==owner).Take(2).ToArray() is [{Reach:true} teacher] && teacher.Trade==trade)
+            lessons=desk.Lessons(owner,teacher.Entry,trade);
+        else desk.Clear();
+        return new(shops,junk,coins,lessons,desk.Menu!=null,skills,recipes,Recipes.Ingredients)
+            {KnownLessonTokens=trade==0 && !me.Combat?knownRanks:null,Menu=desk.Menu,TrainerRead=desk.ReadState,Professions=status,Stock=Recipes.Stock};
     }
 
-    private static bool Sell(LocalPlayer me,Snapshot s,Junk sale)
+    private static bool Sell(LocalPlayer me,Snapshot s,Junk sale,System.Action authorize)
     {
         if(s.Camp?.Junk.Contains(sale)!=true || !Merchandise(me,s.Bag?.Wear).Contains(sale)) return false;
         string code=$"""
@@ -339,21 +361,20 @@ internal sealed class CampServices
             UseContainerItem(b,i)
             return 1
             """;
+        authorize();
         return Lua.GetReturnVal<int>(code,0)==1;
     }
 
-    private bool Learn(Snapshot s,Lesson lesson)
+    private bool Learn(LocalPlayer me,Snapshot s,Lesson lesson,System.Action authorize)
     {
-        if(s.Camp?.Lessons.Contains(lesson)!=true || lesson.Price>s.Camp.Coins) return false;
-        if(lesson.Trade!=trade || trade!=0 && (!Secondary.Trades.ContainsKey(trade) ||
-            s.Camp.Skills?.Contains(trade)!=false || lesson.Price>100)) return false;
-        string code=TrainerQuery(trade)+$"""
-            local token,cost=entry({lesson.Index})
-            if token~={lesson.Token} or cost~={lesson.Price} or GetMoney()<cost then return 'changed' end
-            BuyTrainerService({lesson.Index})
-            return 'sent'
-            """;
-        return Lua.GetReturnVal<string>(code,0)=="sent";
+        if(s.Camp is not {} town || lesson.Trade!=trade || me.IsActuallyInCombat ||
+            !TrainerMenu.MayLearn(town,owner,lesson,me.Level,simulation:false)) return false;
+        if(trade!=0)
+        {
+            var current=me.GetAllSkills().Where(k=>k.IsValid).ToArray();
+            if(current.Length==0 || current.Any(k=>k.SkillLineId==trade)) return false;
+        }
+        return desk.Buy(lesson.Menu,lesson.Index,lesson.Price,town.Coins,0,authorize);
     }
 
     private ulong owner;
@@ -361,7 +382,7 @@ internal sealed class CampServices
     private double bindUntil;
     public bool Binding(double now)=>inn && owner!=0 && bindUntil>now;
     private double next;
-    public string Execute(ActionPlan a,Snapshot s,LocalPlayer me,Observation observation)
+    public string Execute(ActionPlan a,Snapshot s,LocalPlayer me,Observation observation,System.Action authorize)
     {
         if(s.Time<next || a.Id==0 || s.Camp?.Shops.FirstOrDefault(x=>x.Id==a.Id && x.Reach) is not { } shop)
             return "service-held";
@@ -378,6 +399,8 @@ internal sealed class CampServices
             return "service-changed";
         if(visit && s.Ui.Pane==Pane.None)
         {
+            authorize();
+            desk.Clear();
             owner=unit.Guid;
             training=teacher;
             trade=secondary;
@@ -391,6 +414,7 @@ internal sealed class CampServices
             var option=inn?"binder":training?"trainer":"vendor";
             string code="local opts={GetGossipOptions()} for i=2,#opts,2 do if opts[i]=='"+option+
                 "' then SelectGossipOption(i/2) return 1 end end return 0";
+            authorize();
             if(Lua.GetReturnVal<int>(code,0)!=1) return "no-service-option";
             if(inn) bindUntil=s.Time+5;
         }
@@ -402,6 +426,7 @@ internal sealed class CampServices
                 StaticPopup1Button1:Click()
                 return 1
                 """;
+            authorize();
             if(Lua.GetReturnVal<int>(confirm,0)!=1) return "bind-changed";
             bindUntil=s.Time+1;
         }
@@ -415,35 +440,38 @@ internal sealed class CampServices
                 _=>null
             };
             if(close==null) return "service-changed";
+            authorize();
+            desk.Clear();
             Lua.DoString(close);
             if(training && trade==0 && s.Ui.Pane==Pane.Trainer && s.Camp is {Loaded:true,Lessons.Length:0})
                 ClassReviewed=s.Level;
         }
         else if(a.Op==Op.BuyBag && s.Ui.Pane==Pane.Merchant && !training && !inn && a.Pouch!=null)
         {
-            if(!StarterBag.Buy(s,a.Pouch)) return "bag-changed";
+            if(!StarterBag.Buy(s,a.Pouch,authorize)) return "bag-changed";
         }
         else if(a.Op==Op.StockReagent && s.Ui.Pane==Pane.Merchant && !training && !inn && a.Pack!=null)
         {
-            if(!BuyIngredient(s,a,a.Pack)) return "ingredient-changed";
+            if(!BuyIngredient(s,a,a.Pack,authorize)) return "ingredient-changed";
             observation.Kitchen.Refresh();
         }
         else if(a.Op==Op.StockWater && s.Ui.Pane==Pane.Merchant && !training && !inn && a.Pack!=null)
         {
-            if(!BuyWater(s,a.Pack)) return "water-changed";
+            if(!BuyWater(s,a.Pack,authorize)) return "water-changed";
         }
         else if(a.Op==Op.BuyRecipe && s.Ui.Pane==Pane.Merchant && !training && !inn && a.Book!=null)
         {
-            if(!Recipes.Buy(me,s,shop,a.Book)) return "recipe-changed";
+            if(!Recipes.Buy(me,s,shop,a.Book,authorize)) return "recipe-changed";
         }
         else if(a.Op==Op.Sell && s.Ui.Pane==Pane.Merchant && !training && !inn && a.Sale!=null)
         {
-            if(!Sell(me,s,a.Sale)) return "sale-changed";
+            if(!Sell(me,s,a.Sale,authorize)) return "sale-changed";
         }
         else if(a.Op==Op.Learn && s.Ui.Pane==Pane.Trainer && training && a.Training!=null)
         {
-            if(!Learn(s,a.Training)) return "lesson-changed";
+            if(!Learn(me,s,a.Training,authorize)) return "lesson-changed";
             observation.RefreshSkills();
+            nextSkills=0;
         }
         else return "service-changed";
         if(s.Ui.Pane==Pane.Merchant) nextBags=0;

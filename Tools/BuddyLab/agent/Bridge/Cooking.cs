@@ -19,6 +19,7 @@ internal sealed class Cooking
     private bool opened;
     private double next;
     private KitchenState? cached;
+    internal int[]? Stations {get;private set;}
     private Dish[] learned=[];
     public void Refresh()=>next=0;
     private bool Bonus(int item)
@@ -81,6 +82,7 @@ internal sealed class Cooking
     {
         if(now<next) return cached;
         next=now+(opened?.32:1.2);
+        Stations=null;
         var raw=Lua.GetReturnVal<string>(Query,0)?.Split('|');
         if(raw==null || raw.Length<3) return cached=null;
         var recipes=new List<Dish>();
@@ -110,9 +112,11 @@ internal sealed class Cooking
                 i.ItemInfo.BeginQuestId==0 && i.ItemInfo.Bond!=WoWItemBondType.Quest && Bonus((int)i.Entry))
             .GroupBy(i=>(int)i.Entry).Select(g=>new {Item=g.Key,Count=g.Sum(i=>(int)i.StackCount),Level=g.First().ItemInfo.RequiredLevel})
             .OrderByDescending(i=>i.Count>1).ThenByDescending(i=>i.Level).ThenBy(i=>i.Item).FirstOrDefault();
-        var heat=ObjectManager.GetObjectsOfType<WoWGameObject>(true,false)
+        var seen=ObjectManager.GetObjectsOfType<WoWGameObject>(true,false)
             .Where(o=>o.IsValid && o.Distance<=70 && fires.Value.Contains((int)o.Entry))
-            .Select(o=>Observation.At(o.Location)).OrderBy(p=>p.Distance(Observation.At(me.Location))).ToArray();
+            .Select(o=>(Id:(int)o.Entry,Pos:Observation.At(o.Location))).ToArray();
+        Stations=fires.Value.Count>0?seen.Select(o=>o.Id).Distinct().ToArray():null;
+        var heat=seen.Select(o=>o.Pos).OrderBy(p=>p.Distance(Observation.At(me.Location))).ToArray();
         if(raw[1]!="1" && cached is {Open:true,Owned:true}) opened=false;
         return cached=new(raw[1]=="1",opened,raw[0]=="1",raw.Length>3 && int.TryParse(raw[3],out int skill)?skill:0,
             food?.Item??0,food?.Count??0,heat,recipes.ToArray(),raw[2]=="1");
@@ -124,7 +128,7 @@ internal sealed class Cooking
                 item.ItemClass==WoWItemClass.Consumable && FieldKitchenSafety.Staple(entry)) &&
             item.Bond!=WoWItemBondType.Quest && i.Quality<=WoWItemQuality.Common);
 
-    public bool Execute(ActionPlan a,Snapshot s,LocalPlayer me)
+    public bool Execute(ActionPlan a,Snapshot s,LocalPlayer me,System.Action authorize)
     {
         if(s.Camp?.Kitchen is not { } k || s.Work==null || s.Returning || s.Guarding) return false;
         const string prelude=Functions+"""
@@ -174,6 +178,7 @@ internal sealed class Cooking
             s.Bag is {Eating:false,Drinking:false})
             code=prelude+$"if fed() or GetItemCount({a.Item})<{Math.Min(2,k.Count)} then return 0 end UseItemByName({a.Item}) return 1";
         else return false;
+        authorize();
         if(Lua.GetReturnVal<int>(code,0)!=1) return false;
         if(a.Op==Op.OpenKitchen) opened=true;
         if(a.Op==Op.CloseKitchen) opened=false;

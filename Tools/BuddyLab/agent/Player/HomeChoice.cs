@@ -32,7 +32,7 @@ internal static class HomeChoice
     private static string? Pending(Snapshot s,bool? localWork)
     {
         if(!s.Calm) return "threat";
-        if(s.Ui.Pane==Pane.Loot || s.Units.Any(u=>u.Dead && u.OwnLoot)) return "own_loot";
+        if(s.Ui.Pane==Pane.Loot || s.LocalLoot) return "own_loot";
         if(s.Moving || s.Casting || s.Ui.Pane!=Pane.None ||
             s.Bag is {BindPrompt:true} or {Drinking:true} or {Eating:true}) return "busy";
         return localWork switch { null=>"local_unchecked", true=>"local_work", false=>null };
@@ -64,6 +64,8 @@ internal static class HomeChoice
 
     public static bool Arrived(Snapshot before,Snapshot after,HomeInn inn,double castSeconds=10)=>
         castSeconds>0 && double.IsFinite(castSeconds) && !inn.Near(before) &&
+        !after.Casting && !HearthState.Moving(after) && (before.Travel==null || after.Travel!=null) && after.Travel is not
+            ({Grounded:false} or {Active:true} or {Swimming:true} or {Summoning:true} or {Taxi.Flying:true} or {Taxi.Open:true}) &&
         before.Bag is {CanHearth:true} old && old.Bind==inn.Name && after.Bag is {CanHearth:false} &&
         Confirmed(before,after,inn,Op.Hearth,castSeconds);
 }

@@ -12,6 +12,7 @@ internal sealed partial class TrialWorld
 {
     private HashSet<int>? knownNodes,knownSkills;
     private ulong instructor;
+    private long instructorVersion;
     private int ServiceZone=>Journey!=null?LocalServiceCatalog.CampaignZone(Spec.Map,pos):Spec.Zone;
     private bool ServiceArea(Point point)
     {
@@ -40,8 +41,9 @@ internal sealed partial class TrialWorld
             npcs.Add(new(id,p.Entry,p.Pos,reach,p.Node,lessons));
         }
         if(instructor!=0 && !npcs.Any(n=>n.Id==instructor && n.Reach)) instructor=0;
-        return new(city,coins,Journey?.ServiceReserve(water)??Spec.Services!.Reserve,
+        var observed=new LocalFrame(city,coins,Journey?.ServiceReserve(water)??Spec.Services!.Reserve,
             knownNodes.Order().ToArray(),knownSkills.Order().ToArray(),[..npcs],instructor);
+        return instructor==0?observed:SimulatedTrainer.Menu(observed,instructorVersion);
     }
 
     private string UseService(Snapshot s,ActionPlan a)
@@ -49,7 +51,7 @@ internal sealed partial class TrialWorld
         if(s.Time!=now || s.Pos!=pos || s.Map!=Spec.Map || s.Zone!=ServiceZone || !s.Calm ||
            s.Blocked || s.Guarding || s.Returning || Dead || destination!=null || casting!=null ||
            ui.Pane!=Pane.None || s.Local is not { } previous || ObserveServices() is not { } frame ||
-           previous.Menu!=frame.Menu || previous.Coins!=frame.Coins ||
+           previous.Menu!=frame.Menu || previous.Trainer!=frame.Trainer || previous.Coins!=frame.Coins ||
            frame.Npcs.SingleOrDefault(n=>n.Id==a.Id) is not {Reach:true} npc) return "stale";
         switch(a.Op)
         {
@@ -57,10 +59,12 @@ internal sealed partial class TrialWorld
                 break;
             case Op.VisitMaster when instructor==0 && npc.Node==0 && frame.City>0:
                 instructor=npc.Id;
+                instructorVersion++;
                 break;
             case Op.StudySkill when instructor==npc.Id && a.Course is { } lesson &&
-                npc.Lessons.Contains(lesson) && (long)lesson.Cost+frame.Reserve<=coins && knownSkills!.Add(lesson.Skill):
+                TrainerMenu.Weapon(frame,npc,lesson) && (long)lesson.Cost+frame.Reserve<=coins && knownSkills!.Add(lesson.Skill):
                 coins-=lesson.Cost;
+                instructorVersion++;
                 break;
             case Op.LeaveMaster when instructor==npc.Id:
                 instructor=0;

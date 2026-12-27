@@ -10,7 +10,7 @@ internal static class GrowthTests
         var dish=new Dish(1,6888,2,2,true,true,[6889]);
         var table=new KitchenState(false,false,false,1,dish.Item,2,[new(1,0,0)],[dish]);
         var book=new Recipe(1,default,6325,7751,185,1,1,40,1,true,false,true);
-        var lesson=new Lesson(1,5177,"rank",100);
+        var lesson=new Lesson(1,5177,"rank",100){TeachingSpell=5177};
         var camp=new CampFrame([],[],200,[lesson],true,Skills:[],Recipes:[book],Kitchen:table);
         var s=new Snapshot(1,1,default,Stage.Unknown,Stage.Unknown,[],new(),Camp:camp,
             Bag:new(false,"",159,false,null,0,Water:15),Work:[],Sources:[],Journal:[],Completed:[],Resources:[]);
@@ -42,7 +42,8 @@ internal static class GrowthTests
         Check(Proof(study,camp with {Recipes=[used with {Known=true}]}),"recipe confirmed");
         var cook=new ActionPlan(Op.Cook,"cook",Item:dish.Item);
         Check(!Proof(cook,camp with {Kitchen=table with {Skill=2}}),"skill gain without product");
-        Check(Proof(cook,camp with {Kitchen=table with {Dishes=[dish with {Owned=3}]}}),"product gain");
+        Check(!Proof(cook,camp with {Kitchen=table with {Dishes=[dish with {Owned=3}]}}),"product without debit");
+        Check(Proof(cook,camp with {Kitchen=table with {Dishes=[dish with {Owned=3,Available=1}]}}),"product gain");
         var eat=new ActionPlan(Op.EatBuff,"eat",Item:dish.Item);
         Check(!Proof(eat,camp with {Kitchen=table with {Count=1}}),"consumption without aura");
         Check(!Proof(eat,camp with {Kitchen=table with {Count=0,Fed=true}}),"last portion spent");

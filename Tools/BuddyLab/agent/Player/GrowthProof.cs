@@ -21,13 +21,14 @@ internal static class GrowthProof
     {
         if(before.Camp is not { } old || after.Camp is not { } now || before.Map!=after.Map ||
             after.Seq<=before.Seq || after.Time<=before.Time || after.Dead) return false;
+        if(a.Trade!=null) return ServiceEvidence.Confirmed(before,after,a);
         int cost=old.Coins-now.Coins;
         var k=now.Kitchen;
         return a.Op switch
         {
             Op.Learn when a.Training is { } lesson=>old.Lessons.Contains(lesson) &&
                 cost==lesson.Price && !now.Lessons.Any(l=>l.Token==lesson.Token) &&
-                (lesson.Trade==0?spells.Contains(lesson.Token):
+                (lesson.Trade==0?lesson.TeachingSpell is int id && spells.Contains(id):
                  old.Skills?.Contains(lesson.Trade)==false && now.Skills?.Contains(lesson.Trade)==true),
             Op.StockWater when a.Pack is { } pack=>cost==pack.Price && before.Bag?.Water>=0 &&
                 after.Bag?.Water==before.Bag.Water+pack.Quantity && after.Bag.Water<=WaterPack.Target,
@@ -36,9 +37,7 @@ internal static class GrowthProof
                 now.Recipes?.Any(b=>b.Item==book.Item && b.Spell==book.Spell && b.Owned)==true,
             Op.StudyRecipe when a.Book is {Owned:true,Known:false} used=>cost==0 &&
                 now.Recipes?.Any(b=>b.Item==used.Item && b.Spell==used.Spell && b.Known && !b.Owned)==true,
-            Op.Cook=>k?.Dishes.FirstOrDefault(d=>d.Item==a.Item)?.Owned==
-                old.Kitchen?.Dishes.FirstOrDefault(d=>d.Item==a.Item)?.Owned+1 &&
-                k?.Dishes.Any(d=>d.Item==a.Item)==true,
+            Op.Cook=>TradeEvidence.Crafted(before,after,a.Item),
             Op.EatBuff=>old.Kitchen is {Fed:false,Count:>1} meal && meal.Food==a.Item &&
                 k is {Fed:true,Count:>0} && k.Food==a.Item && k.Count==meal.Count-1,
             _=>false

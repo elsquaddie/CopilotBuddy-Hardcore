@@ -3,18 +3,17 @@ using Styx.WoWInternals;
 using Styx.WoWInternals.World;
 using Styx.WoWInternals.WoWObjects;
 
-internal sealed class Movement(bool field=false)
+internal sealed class Movement(bool field,RunShutdown run,Func<bool>? cancelled)
 {
     private static WoWPoint ToGame(Point p)=>new(p.X,p.Y,p.Z);
     private Point start,goal;
     private double lastIssue,lastMotion,nextJump;
-    private Point? takeoff;
-    private bool airborne;
+    private JumpLifecycle? flight;
+    private Point? blockedExit;
     private Point? approachEnd;
     private double approachUntil;
     private Point strideFrom,latest;
     private double strideAt=-1,latestAt=-1;
-    private bool forwardHeld;
     public MotionReport? Report {get;private set;}
 
     // A short forward sweep covers the shoulders, chest and the next two footholds.
@@ -114,45 +113,44 @@ internal sealed class Movement(bool field=false)
         {
             // Never issue a walk through the barrier. Re-probe from the live
             // position on every steering update before committing to takeoff.
-            var run=s.Pos.Toward(to,approach);
-            if(approachEnd is { } current && current.Flat(run)<.65f)
+            var runUp=s.Pos.Toward(to,approach);
+            if(approachEnd is { } current && current.Flat(runUp)<.65f)
                 return s.Time<approachUntil?"jump-approach":null;
-            if(Check(s.Pos,run,me,out _).Length!=0) return null;
-            approachEnd=goal=run;
+            if(Check(s.Pos,runUp,me,out _).Length!=0) return null;
+            if(!StartClick()) return run.Denial;
+            approachEnd=goal=runUp;
             approachUntil=s.Time+Math.Min(2,approach/4+.65);
             start=s.Pos;
             lastMotion=lastIssue=s.Time;
-            Report=new(request,run,"jump-approach",s.Time,null,obstacles,1);
-            WoWMovement.ClickToMove(ToGame(run));
+            Report=new(request,runUp,"jump-approach",s.Time,null,obstacles,1);
+            WoWMovement.ClickToMove(ToGame(runUp));
             return "jump-approach";
         }
+        var forward=WoWMovement.MovementDirection.Forward;
+        bool ownForward=!WoWMovement.ActiveInputControl.Flags.HasFlag(forward);
+        if(ownForward?!run.BeginInput(OwnedInput.Forward,cancelled):!run.CanSend(cancelled)) return run.Denial;
         approachEnd=null;
         nextJump=s.Time+3;
         goal=to;
         start=s.Pos;
-        takeoff=s.Pos;
-        airborne=false;
+        flight=new(s,to);
         lastMotion=lastIssue=s.Time;
         Report=new(request,to,"jump-request",s.Time,null,obstacles,1);
         // A replacement click can brake at a short approach endpoint. Keep
         // the actual run through takeoff and release only our own forward bit.
-        var forward=WoWMovement.MovementDirection.Forward;
-        forwardHeld=!WoWMovement.ActiveInputControl.Flags.HasFlag(forward);
         try
         {
-            if(forwardHeld) WoWMovement.Move(forward|WoWMovement.MovementDirection.JumpAscend,true);
+            if(ownForward) WoWMovement.Move(forward|WoWMovement.MovementDirection.JumpAscend,true);
             else WoWMovement.Jump();
         }
         catch {ReleaseForward();throw;}
         return "jump";
     }
 
-    internal void ReleaseForward()
-    {
-        if(!forwardHeld) return;
-        WoWMovement.MoveStop(WoWMovement.MovementDirection.Forward);
-        forwardHeld=false;
-    }
+    private bool StartClick()=>run.BeginInput(OwnedInput.Click,cancelled);
+
+    internal void ReleaseForward()=>run.Release(OwnedInput.Forward,
+        ()=>WoWMovement.MoveStop(WoWMovement.MovementDirection.Forward));
 
     private bool KeepHeading(Point at,Point to)
     {
@@ -165,8 +163,8 @@ internal sealed class Movement(bool field=false)
     // Only cancel this lane's own pending click. Do not reset the user's keys.
     public void CancelField()
     {
-        if(field && Report is {Issued:not null,State:not "arrived"}) WoWMovement.ClickToMoveStop();
-        Release();
+        try {run.Release(OwnedInput.Click,()=>WoWMovement.ClickToMoveStop());}
+        finally {Release();}
     }
 
     public void Release()
@@ -176,14 +174,27 @@ internal sealed class Movement(bool field=false)
         // We issue only bounded destinations. On release let the current short step expire.
         // No global key reset or synchronous Stop call while the game may be unresponsive.
         Report=null;
-        takeoff=null;
+        flight=null;
+        blockedExit=null;
         approachEnd=null;
     }
 
+    public bool KeepFlight(Snapshot s,ActionPlan a)=>flight?.KeepFlight(s,a)==true;
+
     public MotionReport? Observe(Snapshot s)
     {
-        if(forwardHeld && (s.Time-lastIssue>=.55 || s.Combat || s.Blocked || s.Dead || s.Casting ||
-            s.Units.Any(u=>u.Attacker && !u.Dead))) ReleaseForward();
+        if(flight!=null && Report is {} launched)
+        {
+            string phase=flight.Observe(s);
+            bool complete=phase is not ("jump-pending" or "jump-airborne");
+            if(complete || !flight.HoldForward(s.Time)) ReleaseForward();
+            if(complete)
+            {
+                Release();
+                return launched with {State=phase,Issued=null};
+            }
+            return Report=launched with {State=phase};
+        }
         if(latestAt<0 || s.Time-latestAt>.32 || !s.Moving)
         {
             strideAt=latestAt=s.Time;
@@ -202,7 +213,10 @@ internal sealed class Movement(bool field=false)
             Report=r with {State="advancing",FirstMoveMs=r.FirstMoveMs??Math.Round((s.Time-r.Start)*1000,2)};
         }
         else if(s.Pos.Flat(goal)<.65f)
+        {
+            run.Arrived();
             Report=r with {State="arrived"};
+        }
         else if(s.Time-lastMotion>.78)
             Report=r with {State="stalled",Obstacles=[goal]};
         return Report;
@@ -211,25 +225,17 @@ internal sealed class Movement(bool field=false)
     public string Request(Point p,Snapshot s,LocalPlayer me,Point? jumpExit=null,float? water=null)
     {
         if(s.Vitals?.Rooted==true) return "immobile";
-        if(me.IsFalling)
-        {
-            airborne=takeoff!=null;
-            return airborne?"jump-airborne":"immobile";
-        }
-        if(takeoff is { } origin)
-        {
-            if(s.Time-lastIssue<.55) return "jump-pending";
-            ReleaseForward();
-            takeoff=null;
-            if(airborne && s.Pos.Flat(origin)>3.2) return "jump-landed";
-            if(s.Pos.Flat(origin)<1.2)
-            {
-                Report=new(p,null,"blocked",s.Time,null,[goal],0);
-                return "jump-failed";
-            }
-        }
+        if(flight!=null) return me.IsFalling?"jump-airborne":"jump-pending";
+        if(me.IsFalling) return "immobile";
+        if(s.Motion is {State:"jump-landed" or "jump-failed"} terminal && !TravelState.Danger(s))
+            return terminal.State;
         bool same=approachEnd==null && Report!=null && p.Distance(goal)<.55f;
-        if(same && Report!.State is "blocked" or "stalled") return Report.State;
+        if(same && Report!.State=="stalled") return Report.State;
+        if(same && Report!.State=="blocked")
+        {
+            if(JumpLifecycle.ReuseBlock(Report,start,s.Pos,s.Time,blockedExit,jumpExit)) return "blocked";
+            same=false;
+        }
         if(same && Report!.State=="arrived")
         {
             if(s.Pos.Flat(p)<.6f) return "arrived";
@@ -264,10 +270,16 @@ internal sealed class Movement(bool field=false)
         if(walls.Length>0)
         {
             Release();
+            start=s.Pos;
+            blockedExit=jumpExit;
             goal=p;
-            Report=new(p,null,"blocked",s.Time,null,walls,0);
+            // Preserve the original checked heading across the next frame.
+            // Missing floor and head-level contacts are never run-up candidates.
+            Report=new(p,null,"blocked",s.Time,null,walls,0)
+                {Runway=low && water==null && s.Time>=nextJump?jumpExit:null};
             return "blocked";
         }
+        if(!StartClick()) return run.Denial;
         if(!same)
         {
             lastMotion=s.Time;start=s.Pos;

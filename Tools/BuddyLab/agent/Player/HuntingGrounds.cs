@@ -196,7 +196,12 @@ internal sealed class HuntingGrounds
                 if(present) searched.Remove(key);
                 else
                 {
-                    if(entry>0?s.Pos.Distance(g.Target)<36:s.Resources!=null && QuestObjects.Arrived(s,g))
+                    // The outer edge of the cast/sensor range is not evidence
+                    // that the spawn is empty, especially after a diversion.
+                    bool inspected=entry>0 ? s.Pos.Distance(g.Target)<20 && Math.Abs(g.Target.Z-s.Pos.Z)<5 :
+                        s.Resources!=null && QuestObjects.Arrived(s,g);
+                    if(inspected && !s.LinkRecovering && !s.Blocked && !s.Combat &&
+                        !s.Casting && !FieldProgress.Paused(s))
                         if(searched.TryAdd(key,s.Time+180)) Scans++;
                     if(searched.ContainsKey(key)) continue;
                 }

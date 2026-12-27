@@ -121,10 +121,11 @@ internal sealed class TrialEconomy(TrialInventory stock)
             {
                 {Cache:true}=>"Cache",null=>"Body",_=>"Quest"
             };
-            if(kind=="Body") outstanding.Remove(a.Id);
             ok=EconomyProof.Loot(before,after,a,stock.Received>count);
+            if(kind=="Body" && ok) outstanding.Remove(a.Id);
+            else if(kind=="Body" && issued) outstanding[a.Id]="unknown";
             if(!ok && kind=="Body" && issued && after.Ui.Pane==Pane.None &&
-                !after.Units.Any(u=>u.Id==a.Id && u.OwnLoot)) empty++;
+                after.Units.Any(u=>u.Id==a.Id && u.Dead && u.Exhausted && !u.OwnLoot)) empty++;
             else if(!ok) failures++;
         }
         else

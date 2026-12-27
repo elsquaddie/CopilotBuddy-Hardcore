@@ -43,6 +43,7 @@ internal sealed class TrialData
 {
     public readonly TrialSpec Spec;
     public readonly Listing[] Contacts;
+    internal IReadOnlyDictionary<int,int> RewardExperience {get;}
     public readonly AreaIndex Map;
     public readonly QuestPart[] Goals;
     public readonly Spawn[] Spawns;
@@ -53,12 +54,18 @@ internal sealed class TrialData
     public readonly Dictionary<int,TrialMob> Types;
     public readonly Dictionary<(int,int),int> Health;
     private readonly Dictionary<(int,int),float> chances;
+    internal double? DropRate(int entry,int item)=>Types.TryGetValue(entry,out var mob) &&
+        chances.TryGetValue((mob.Loot,item),out float percent) && percent is >0 and <=100?percent/100d:null;
     public float Chance(int entry,int item)=>chances.TryGetValue((Types[entry].Loot,item),out var chance)
         ? chance : throw new InvalidDataException($"Missing loot rate for {entry}/{item}");
 
-    public TrialData(TrialSpec spec,TrialTables tables,QuestPart[] goals,AreaIndex map,CampaignAreas? campaign=null)
+    public TrialData(TrialSpec spec,TrialTables tables,QuestPart[] goals,AreaIndex map,CampaignAreas? campaign=null,
+        Spawn[]? ambient=null,Listing[]? placements=null,IReadOnlyDictionary<int,int>? rewards=null)
     {
         Spec=spec;
+        if(rewards!=null && (campaign!=null || rewards.Any(pair=>pair.Value<0 || !spec.Quests.Contains(pair.Key))))
+            throw new InvalidDataException("Invalid trial reward");
+        RewardExperience=rewards?.ToDictionary()??new Dictionary<int,int>();
         Map=map;
         Stops=TrialTour.Coordinates(spec,map);
         if(spec.Market!=null) Offer=WorldCompiler.MarketOffer(spec.Tour!.Residents[0]);
@@ -86,7 +93,12 @@ internal sealed class TrialData
             spec.InitialMana is <0 or >100 || spec.Encounter is {InitialHp:<1 or >100} or {Enemies.Length:0} ||
             spec.Quests.Distinct().Count()!=spec.Quests.Length || spec.Hp<1 || spec.Mana<1 || spec.Hit<=0 || spec.Damage<=0)
             throw new InvalidDataException("Invalid trial profile or character");
-        Contacts=spec.Quests.Select(q=>QuestCatalog.For(spec.Map).FirstOrDefault(c=>c.Quest==q && c.Start!=null && c.End!=null)
+        if(placements!=null && (campaign!=null || placements.Length!=spec.Quests.Length ||
+            placements.Any(c=>c.Map!=spec.Map || !spec.Quests.Contains(c.Quest) || c.Start==null || c.End==null ||
+                !Pilot.Inside(spec.Map,c.Start.Pos) || !Pilot.Inside(spec.Map,c.End.Pos)) ||
+            placements.SelectMany(c=>new[]{c.Start!,c.End!}).GroupBy(c=>c.Key).Any(g=>g.Distinct().Count()!=1)))
+            throw new InvalidDataException("Invalid controlled trial contacts");
+        Contacts=spec.Quests.Select(q=>(placements??QuestCatalog.For(spec.Map)).FirstOrDefault(c=>c.Quest==q && c.Start!=null && c.End!=null)
             ??throw new InvalidDataException($"Missing local pickup or receiver for {q}")).ToArray();
         Goals=goals.Where(p=>spec.Quests.Contains(p.Quest)).ToArray();
         foreach(int q in spec.Quests)
@@ -96,10 +108,14 @@ internal sealed class TrialData
         var entries=units.Concat(Goals.SelectMany(g=>g.Objects).Select(e=>-e)).Distinct();
         Spawns=entries.SelectMany(map.Sources).Where(p=>!p.Optional && Pilot.Inside(spec.Map,p.Pos))
             .OrderBy(p=>p.Entry).ThenBy(p=>p.Pos.X).ThenBy(p=>p.Pos.Y).ToArray();
-        if(campaign!=null)
+        // Ambient spawns participate in aggro and movement without granting
+        // unrelated quest credit. Their levels and abilities use the same SQL.
+        if(ambient!=null && ambient.Any(m=>m.Entry<=0 || m.Optional || !Pilot.Inside(spec.Map,m.Pos)))
+            throw new InvalidDataException("Invalid ambient spawn");
+        foreach(var population in new[]{campaign?.Spawns,ambient}.OfType<Spawn[]>())
         {
-            Spawns=Spawns.Union(campaign.Spawns).ToArray();
-            units=units.Union(campaign.Spawns.Select(m=>m.Entry)).ToArray();
+            Spawns=Spawns.Union(population).ToArray();
+            units=units.Union(population.Select(m=>m.Entry)).ToArray();
         }
         Types=tables.Mobs.Where(t=>units.Contains(t.Entry)).ToDictionary(t=>t.Entry);
         Health=tables.Stats.ToDictionary(t=>(t.Class,t.Level),t=>t.Health);

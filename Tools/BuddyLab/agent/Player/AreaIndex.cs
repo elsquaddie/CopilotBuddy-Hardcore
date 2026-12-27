@@ -26,14 +26,14 @@ internal sealed class AreaIndex
         using var file=File.OpenRead(PathFor(map));
         return new(JsonSerializer.Deserialize<Spawn[]>(file)??throw new InvalidDataException("Missing world map"));
     }
-    private AreaIndex(Spawn[] locations)
+    internal AreaIndex(Spawn[] locations)
     {
         entries=locations.ToLookup(p=>p.Entry);
         cells=locations.Where(p=>p.Entry>0 && p.EnemyGroups!=0).ToLookup(p=>Cell(p.Pos));
     }
     public IEnumerable<Spawn> Sources(int entry)=>entries[entry];
     public bool HasSources(QuestPart work)=>work.Creatures.Any(entries.Contains) || work.Objects.Any(id=>entries.Contains(-id));
-    private IEnumerable<Spawn> Around(Point point,float radius)
+    internal IEnumerable<Spawn> Around(Point point,float radius)
     {
         var (x,y)=Cell(point);
         int n=(int)Math.Ceiling(radius/60);

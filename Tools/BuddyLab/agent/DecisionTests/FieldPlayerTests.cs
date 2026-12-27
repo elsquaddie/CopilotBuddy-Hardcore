@@ -312,7 +312,8 @@ internal static class FieldPlayerTests
             var frame=Sample(1) with {Pos=site.Pos,Zone=site.Zone,Map=site.Map,Local=town,Camp=new([],[],town.Coins,[])};
             var visit=player.Step(frame);
             Check(visit.Op==Op.VisitMaster && visit.Id==npc.Id,"weapon master visit");
-            var menu=frame with {Seq=2,Time=.2,View=Sample(2).View,Ui=new(Pane.Trainer),Local=town with {Menu=npc.Id},
+            var menu=frame with {Seq=2,Time=.2,View=Sample(2).View,Ui=new(Pane.Trainer),
+                Local=SimulatedTrainer.Menu(town with {Menu=npc.Id},1),
                 Last=new(1,visit,"VisitMaster",.12)};
             var study=player.Step(menu);
             Check(study is {Op:Op.StudySkill,Course:not null} &&

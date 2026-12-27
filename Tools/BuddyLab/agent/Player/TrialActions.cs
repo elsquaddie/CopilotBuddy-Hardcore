@@ -27,13 +27,15 @@ internal sealed partial class TrialWorld
 
     private string Dispatch(Snapshot s,ActionPlan a)
     {
+        if(a.Trade!=null || a.Op==Op.HarvestTrade)
+            return Workshop?.Dispatch(s,a,ref ui,ref coins)??"unsupported";
         var unit=enemies.Find(u=>u.State.Id==a.Id);
         switch(a.Op)
         {
             case Op.Walk or Op.Escape or Op.Kite or Op.CloseRange when a.Point is { } point:
                 if(!float.IsFinite(point.X+point.Y+point.Z) || point.Distance(pos)>13.5 ||
                    (!ServiceArea(point) && !(Tour?.Contains(s.Map,point)??Pilot.Inside(s.Map,point))) || ui.Pane!=Pane.None ||
-                   (a.Op==Op.Walk ? Fighting || Passage.Unsafe(s,point) :
+                   (a.Op==Op.Walk ? Fighting || !FieldSafety.ClearWalk(s,a,point) :
                      a.Op==Op.CloseRange ? !FieldSafety.Allowed(s,a) : !Fighting || !s.SafeEscape(point)))
                 {destination=null;return "invalid-step";}
                 if(Spec.Block && !Blocked && accepted.Count>0){blockUntil=now+3.5;Blocked=true;}
@@ -88,6 +90,7 @@ internal sealed partial class TrialWorld
                 if(unit?.State is {Dead:true,OwnLoot:true} dead)
                 {
                     Credit(dead.Entry,true);
+                    if(Journey==null && CorpseCopper>0) coins=checked(coins+CorpseCopper);
                     Journey?.Loot(dead,Inventory!,random,ref coins,ref slots);
                     enemies.Remove(unit);
                 }
@@ -116,24 +119,25 @@ internal sealed partial class TrialWorld
             if(ui.Pane!=Pane.None || s.Moving) return "held";
             var observed=s.Units.FirstOrDefault(x=>x.Id==a.Id);
             if(unit==null || observed==null || observed.Dead || !observed.Sight ||
-                !spell.InRange(observed.Pos.Distance(pos),!Fighting)) return "out-of-range";
-            if(Fighting?!observed.Attacker:!(s.Wants(a.Quest,observed.Entry) || Journey?.Plan.Authorized(a.Id)==true) ||
-               !s.CanEngage(observed) || a.Forecast?.Fits(s,observed)!=true)
+                !spell.InRange(observed.Pos.Distance(pos),!Fighting && a.GuardedSource==0)) return "out-of-range";
+            bool allowed=Fighting ? observed.Attacker && a.Forecast==null :
+                FieldSafety.Admission(s,a,Journey?.Plan.Authorized(a.Id)==true?a.Id:0)==PullAdmission.Open;
+            if(!allowed)
             {
                 BadCommands++;
                 return "unsafe";
             }
             if(spell.Base==339)
             {
-                if(!Fighting || observed.Stunned || observed.Rooted || observed.Melee) return "held";
-                Roots++;
+                if(!Fighting || !FieldSafety.Allowed(s,a) || observed.RootImmune || s.Travel?.Outdoors==false) return "held";
             }
             else target=a.Id;
         }
         if(a.Op==Op.Heal && spell.Base is 5185 or 774) Heals++;
+        if(spell.Base==5185) FirstHealSent??=now;
         gcd=now+1.5;
         drinkUntil=foodUntil=0;
-        if(spell.CastMs>0) casting=(spell,a.Id,now+spell.CastMs/1000.0);
+        if(spell.CastMs>0) casting=(spell,a.Id,now+spell.CastMs/1000.0+(spell.Base==5185?HealLag:0));
         else Complete(spell,a.Id);
         return a.Op==Op.Cast?"cast":spell.Base is 1126 or 467?"buff":"heal";
     }

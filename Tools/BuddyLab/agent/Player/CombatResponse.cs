@@ -7,7 +7,6 @@ internal sealed class CombatResponse
     private int denials;
     private ActionPlan? lastAttempt;
     private double retryAt;
-    private (ulong id,int spell,double until) facing;
     private bool inCombat,review;
     private (ulong id,double at,int damage)? swing;
     private double? swingRate;
@@ -62,16 +61,10 @@ internal sealed class CombatResponse
         if(s.Last is not { } r || r.Seq!=before.Seq || r.Effect is "stale" or "disconnected" or "stopped" or "preview")
             return;
         if(r.Command.Op is not (Op.Cast or Op.Heal or Op.Focus or Op.Stomp or Op.Melee or Op.Escape or Op.Kite or Op.CloseRange)) return;
-        // The adapter briefly throttles requests after facing or retargeting.
-        // No ability was attempted. The incoming-damage timer still runs.
-        if(r.Effect is "target" or "face")
-        {
-            if(r.Command.Op==Op.Cast) facing=(r.Command.Id,r.Command.Spell,r.At+.35);
+        // Held spells do not consume attempts. Keep the damage clock and
+        // bounded retries for an unresponsive target selector independent.
+        if(r.Effect is "target" or "face" || r.Effect=="held" && r.Command.Op is Op.Cast or Op.Heal or Op.Stomp)
             return;
-        }
-        if(r.Effect=="held" && r.Command.Op==Op.Cast && facing.id==r.Command.Id &&
-            facing.spell==r.Command.Spell && s.Time<facing.until) return;
-        facing=default;
         lastAttempt=r.Command;
         if(r.Issued) {denials=0;return;}
         if(r.Effect is "busy" or "moving" && (s.Casting || s.Vitals is {Stunned:true} or {Gcd:true})) return;
@@ -118,7 +111,6 @@ internal sealed class CombatResponse
             useful=s.Time;
             hit=s.RecentEnemyHit?s.MobHitAt:-10;
             retryAt=0;
-            facing=default;
             rate=0;
             swing=null;
             swingRate=null;

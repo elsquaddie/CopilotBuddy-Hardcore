@@ -82,13 +82,23 @@ internal static class ServiceContinuityTests
 
     private static void Cooking(Dictionary<int,Snapshot> frames)
     {
-        // Replay another service, holding all actual NPC and lesson data fixed.
-        // Only the other traders disappear on arrival, as at the fishing pier.
+        // The historical record predates menu versions. Check that those raw
+        // frames do not authorize a purchase. Simulate only a single observed
+        // opening for the replay below, keeping all recorded NPCs and prices.
         const int trade=185;
+        var raw=frames[10116];
+        var observed=raw.Camp!.Shops.Single(x=>x.Trade==trade);
+        var version=new TrainerMenu(observed.Id,observed.Entry,10100);
+        Check(!FieldSafety.Allowed(raw,new(Op.Learn,"legacy",Id:observed.Id,Training:raw.Camp.Lessons.Single())),
+            "unversioned history authorized a purchase");
         Snapshot OnlyTeacher(int seq)
         {
             var s=frames[seq];
-            return s with {Camp=s.Camp! with {Shops=s.Camp.Shops.Where(x=>x.Trade==trade).ToArray()}};
+            var camp=s.Camp!;
+            return s with {Camp=camp with {Shops=camp.Shops.Where(x=>x.Trade==trade).ToArray(),
+                Menu=s.Ui.Pane==Pane.Trainer?version:null,
+                Professions=new([new(trade,camp.Skills?.Contains(trade))]),
+                Lessons=camp.Lessons.Select(l=>l with {Menu=version}).ToArray()}};
         }
         var start=frames[10030] with {Sources=[],Radar=null};
         var d=Start(start,trade);

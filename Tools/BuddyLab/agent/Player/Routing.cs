@@ -228,13 +228,26 @@ internal sealed class Pathfinder
 // Distance along the remaining polyline, never distance to the quest giver across a cliff.
 internal sealed class Corridor(Course course,Terrain surface)
 {
+    internal bool ShortRequests {get;set;}
     public Goal Goal => course.Goal;
+    internal Terrain Surface=>surface;
     private readonly Point[] path=course.Route.Path;
     private readonly float[] arc=Lengths(course.Route.Path);
     private int leg=1;
     private float progress;
     public float Remaining=>arc[^1]-progress;
     internal Point[] Ahead=>path.Skip(leg).ToArray();
+    internal ReadOnlySpan<Point> Upcoming=>path.AsSpan(leg);
+    internal bool LootCorridor(Snapshot s)
+    {
+        Point at=s.Pos;
+        foreach(var end in path.AsSpan(leg))
+        {
+            if(!LootRoute.BothWays(s with {Pos=at},end)) return false;
+            at=end;
+        }
+        return true;
+    }
     private Point? lastPosition;
     private double best=double.MaxValue;
     private double advancedAt,observedAt;
@@ -408,6 +421,12 @@ internal sealed class Corridor(Course course,Terrain surface)
             return (null,loop ? "возврат в ту же область" : "нет продвижения по пути");
         samples.Enqueue((s.Time,s.Pos));
         float look=s.Units.Any(u=>u.Hostile && !u.Dead && u.Pos.Flat(s.Pos)<24)?7:12;
+        // A release cannot recall a click already issued. On an ordinary
+        // expedition this bounds residual travel at walking speed to .7s.
+        // Course.Water permits crossing, even on a completely dry path.
+        if(ShortRequests && s.Travel?.Swimming!=true &&
+            (!course.Water || Crossing(s.Pos,Along(Math.Min(arc[^1],progress+look)))==null))
+            look=Math.Min(look,4.9f);
         LastStep=Steer(s.Pos,look);
         if(LastStep.Value.Flat(s.Pos)<.12f) return (null,"нет горизонтального прохода на стыке");
         return (LastStep,null);
@@ -421,15 +440,32 @@ internal sealed class DetourProgress
     private Goal? goal;
     private readonly Queue<(Point pos,double time)> ends=new();
 
+    // A moving patrol shifts the corners on each pass. Test two separated
+    // points inside the shared leg, including elevation, instead of requiring
+    // identical endpoints. One reversal alone is legitimate.
+    private static bool DeliveryLoop(Point a,Point b,Point c,Point d,Point receiver)
+    {
+        if(b.Flat(c)<28 || d.Flat(receiver)+4<b.Flat(receiver)) return false;
+        static bool Near(Point point,Point from,Point to)
+        {
+            float x=to.X-from.X,y=to.Y-from.Y;
+            float t=Math.Clamp(((point.X-from.X)*x+(point.Y-from.Y)*y)/Math.Max(.01f,x*x+y*y),0,1);
+            return Passage.Clearance(point,from,to)<=7 && Math.Abs(from.Z+(to.Z-from.Z)*t-point.Z)<=4;
+        }
+        bool Both(Point point)=>Near(point,a,b) && Near(point,c,d);
+        return Both(b.Toward(c,b.Distance(c)*.25f)) && Both(b.Toward(c,b.Distance(c)*.75f));
+    }
+
     internal bool Repeated(Goal current,Point at,double now)
     {
-        if(goal==null || current.Key!=goal.Key || current.Id!=goal.Id ||
+        if(goal==null || current.Key!=goal.Key || current.Id!=goal.Id || current.Job!=goal.Job || current.Quest!=goal.Quest ||
             current.Target.Flat(goal.Target)>4 || ends.Count>0 && now<ends.Last().time) ends.Clear();
         goal=current;
         while(ends.TryPeek(out var old) && (now-old.time>90 || ends.Count>=48)) ends.Dequeue();
         ends.Enqueue((at,now));
         if(ends.Count<4) return false;
         var p=ends.Select(e=>e.pos).ToArray();
+        if(current.Job==Job.HandIn && DeliveryLoop(p[^4],p[^3],p[^2],at,current.Target)) return true;
         // Repeating an ordered pair of turns is stronger evidence than
         // revisiting a single junction on the way around an obstacle.
         for(int i=1;i<p.Length-2;i++)
@@ -443,12 +479,21 @@ internal sealed class DetourProgress
 
 internal sealed class Travel(bool offline)
 {
+    internal bool ExpeditionSteps {get;set;}
+    // Shared with the expedition survey. A water polygon by itself is not a
+    // reason to send a hurt, airborne or indoors character into the river.
+    internal static bool MaySwim(Snapshot s,bool compatible=true)=>
+        s.Work!=null && !s.Combat && !s.Dead && s.Travel is {Outdoors:true} t &&
+        (t.Swimming || t.Grounded && s.Hp>=85 && compatible);
+
     private readonly Pathfinder planner=new();
     private readonly LocalSpace space=new(offline);
     private DetourProgress sidesteps=new();
+    private readonly JumpApproach jumpApproach=new();
     private (string key,double expires)? wider;
     private bool pendingDetour;
-    private readonly Dictionary<string,double> blocked=new();
+    private Deferrals blocked=new();
+    private bool shared;
     private readonly List<(Point pos,double until)> detours=[];
     private Task<SearchResult>? search;
     private Course[]? pendingRoutes;
@@ -464,6 +509,7 @@ internal sealed class Travel(bool offline)
     public Goal? Focus {get;private set;}
     public string? ActiveKey=>Focus?.Key;
     public float? Remaining=>active?.Remaining;
+    internal ReadOnlySpan<Point> Upcoming=>active==null?[]:active.Upcoming;
     internal Point[] Path=>active?.Ahead??[];
     public void Complete(){Focus=null;failure=null;Interrupt();}
     public void Arrive(Goal task){Interrupt();Focus=task;}
@@ -479,27 +525,77 @@ internal sealed class Travel(bool offline)
         pendingRoutes=null;
         active=null;
         space.Cancel();
+        jumpApproach.Cancel();
         starvedAt=-1;
     }
-    public void Defer(string key,double until)
+    internal void Share(QuestAgenda agenda)
     {
-        blocked[key]=until;
+        if(ReferenceEquals(blocked,agenda.Delays)) return;
+        if(!shared) agenda.Delays.AdoptRoutes(blocked);
+        blocked=agenda.Delays;
+        shared=true;
+    }
+    public void Defer(string key,double until,string reason="временная недоступность подхода")
+    {
+        blocked.Set(new(0,reason,until,false,Key:key,Scope:DeferralScope.Approach,Suspend:false));
         if(ActiveKey==key) Complete();
     }
-    public bool Allowed(string key,double now)=>blocked.GetValueOrDefault(key)<=now;
-    internal void Forget(string key)=>blocked.Remove(key);
+    internal void Defer(Snapshot s,Goal goal,string reason,int seconds,QuestAgenda agenda,bool suspend=true)
+    {
+        Share(agenda);
+        bool delivery=goal.Job==Job.HandIn;
+        if(delivery) seconds=Math.Min(seconds,FieldProgress.DeliveryRetry);
+        var scope=goal.Job switch
+        {
+            Job.HandIn=>DeferralScope.Delivery,
+            Job.Hunt or Job.Gather or Job.PickUp=>DeferralScope.Source,
+            Job.Search=>DeferralScope.Area,
+            _=>DeferralScope.Approach
+        };
+        agenda.Schedule(s,new(goal.Quest,reason,s.Time+seconds,delivery,true,goal.Key,scope,
+            delivery?ReopenOn.ReceiverAvailable:ReopenOn.SourceAvailable,suspend,Map:s.Map,Level:s.Level));
+        if(ActiveKey==goal.Key) Complete();
+    }
+    public bool Allowed(string key,double now)=>blocked.Allowed(key,now);
+    internal void Forget(string key)=>blocked.Forget(key);
     private static ActionPlan Waiting(Snapshot s,string message)=>new(s.Moving ? Op.Halt : Op.Wait,message);
 
     internal void EnterMap(int map)
     {
         if(currentMap==map) return;
         Complete();
-        blocked.Clear();
+        if(currentMap>=0) blocked.EnterMap(map);
         detours.Clear();
         wider=null;
         pendingDetour=false;
         sidesteps=new();
         currentMap=map;
+    }
+
+    // A distant patrol can move four yards before the next bend. Retain only
+    // the active corridor, never a pending search result. Keep the original
+    // anchor so successive small moves cannot accumulate without a replan.
+    internal static bool KeepHuntApproach(Snapshot s,Goal anchor,Goal now)
+    {
+        if(anchor.Job!=Job.Hunt || now.Job!=Job.Hunt || now.Id==0 || now.Id!=anchor.Id ||
+            now.Key!=anchor.Key || now.Quest!=anchor.Quest || now.Target.Distance(anchor.Target)>12 ||
+            s.Pos.Distance(now.Target)<=s.OpeningRange+12 || s.Pos.Distance(anchor.Target)<=s.OpeningRange+12 ||
+            !s.Moving || s.Motion is not {State:"advancing" or "issued",Issued:Point step} ||
+            s.Combat || s.Dead || s.Blocked || s.Casting || s.LinkRecovering || s.Guarding || s.Returning || s.Parking ||
+            s.Ui.Pane!=Pane.None || s.Units.Any(u=>u.Attacker && !u.Dead) || Passage.Unsafe(s,step)) return false;
+        var mob=s.Units.FirstOrDefault(u=>u.Id==now.Id);
+        return mob!=null && mob.Pos==now.Target && s.Wants(now.Quest,mob.Entry) &&
+            !s.CanTurnIn(now.Quest) && s.CanPosition(mob);
+    }
+
+    internal static bool CanResumeDelivery(Snapshot s,Goal goal,Point next)
+    {
+        if(goal.Job!=Job.HandIn || !CanDetour(s,goal) || FieldProgress.Paused(s) ||
+            s.Motion is not {State:"advancing" or "arrived",Issued:Point issued,Obstacles.Length:0} ||
+            issued.Flat(s.Pos)>=1.1f || next.Flat(s.Pos) is <1.2f or >13.5f || Passage.Unsafe(s,next)) return false;
+        // A side step can be heading away from an old bend. Never preserve
+        // the old course solely because a fresh search might turn around.
+        return (next.X-s.Pos.X)*MathF.Cos(s.Facing)+(next.Y-s.Pos.Y)*MathF.Sin(s.Facing)>0;
     }
 
     public ActionPlan Go(Snapshot s,IEnumerable<Goal> candidates,bool rehearse=false,NeuralPolicy? neural=null,OpenAiStrategy? advisor=null,CombatExperience? memory=null)
@@ -532,7 +628,7 @@ internal sealed class Travel(bool offline)
             return s.Time-starvedAt>24 ? new(Op.Stop,"не осталось доступных подходов") :
                 Waiting(s,"жду изменения обстановки или окончания отсрочки");
         }
-        if(active!=null && !goals.Any(g=>Matches(g,active.Goal))) Interrupt();
+        if(active!=null && !goals.Any(g=>Matches(g,active.Goal) || KeepHuntApproach(s,active.Goal,g))) Interrupt();
         if(active==null)
         {
             if(search==null)
@@ -558,20 +654,19 @@ internal sealed class Travel(bool offline)
                         var route=CampaignAreas.Approach(planner,s.Pos,service,threats,s.Map,avoid);
                         return new(route,route==null?[service.Key]:[]);
                     }
-                    bool water=s.Work!=null && !s.Combat && !s.Dead &&
-                        s.Travel is {Outdoors:true} t && (t.Swimming ||
-                        t.Grounded && s.Hp>=85 && goals.All(g=>g.Job is Job.HandIn or Job.Vendor or Job.Inn or
-                            Job.Study or Job.Trainer or Job.Water or Job.Bag or Job.Recipe or Job.PickUp or Job.Gather or Job.Search));
+                    bool water=MaySwim(s,goals.All(g=>g.Job is Job.HandIn or Job.Vendor or Job.Inn or
+                        Job.Study or Job.Trainer or Job.Water or Job.Bag or Job.Recipe or Job.PickUp or Job.Gather or Job.Search));
                     return planner.Choose(s.Pos,goals,avoid,threats,s.Map,water);
                 }
-                search=offline ? Task.FromResult(Plan()) : Task.Run(Plan);
+                bool survey=ExpeditionSteps && goals is [{Job:Job.Recovery}];
+                search=offline && !survey ? Task.FromResult(Plan()) : Task.Run(Plan);
             }
-            if(!search.IsCompleted) return Waiting(s,"строю коридор");
+            if(!search.IsCompleted) return Waiting(s,"строю коридор") with {PlanningRoute=true};
             var batch=search.GetAwaiter().GetResult();
             search=null;
             if(planned!=generation || s.Pos.Distance(origin)>3)
                 return Waiting(s,"старый путь отброшен");
-            foreach(var key in batch.Rejected) blocked[key]=s.Time+20;
+            foreach(var key in batch.Rejected) Defer(key,s.Time+20,"не найден безопасный коридор");
             if(batch.Best is not { } found || !goals.Any(g=>Matches(g,found.Goal)))
             {
                 if(starvedAt<0) starvedAt=s.Time;
@@ -606,7 +701,23 @@ internal sealed class Travel(bool offline)
             space.Start(map);
         }
         var current=active.Goal;
+        if(current.Job==Job.Loot && !active.LootCorridor(s))
+        {
+            // A patrol crossing the actual mesh route can miss the direct chord.
+            Defer(current.Key,s.Time+1);
+            return Waiting(s,"патруль на пути к добыче · перепроверка через секунду");
+        }
+        active.ShortRequests=offline && ExpeditionSteps && current.Job is Job.Search or Job.Gather or Job.PickUp or Job.HandIn;
+        if(jumpApproach.Step(s,current,active.Surface) is {} jump) return jump;
         var (step,issue)=space.Follow(s,active);
+        if(issue==LocalSpace.Reroute && active.LastStep is {} previous && CanResumeDelivery(s,current,previous))
+        {
+            // The side step ended. Reproject actual feet and run the full
+            // floor, local wall and patrol checks before continuing this leg.
+            // A failed rejoin falls back to the normal bounded replanner.
+            var resumed=space.Follow(s,active);
+            if(resumed.step.HasValue) (step,issue)=resumed;
+        }
         if(step.HasValue && current.Job==Job.Hunt && s.Work!=null &&
             s.Units.FirstOrDefault(u=>u.Id==current.Id && u.Hostile && !u.Dead) is { } target)
         {
@@ -617,7 +728,7 @@ internal sealed class Travel(bool offline)
                 // Defer the target instead of consuming the safety margin for a shot.
                 // The first rejection may be a passing patrol. If the same target
                 // fails soon after its cooldown, leave time to try another group.
-                bool repeated=blocked.TryGetValue(current.Key,out double lastUntil) && s.Time-lastUntil<120;
+                bool repeated=blocked.Find(current.Key) is {} last && s.Time-last.Until<120;
                 Defer(current.Key,s.Time+(repeated?180:30));
                 return Waiting(s,repeated?"повторно нет позиции, откладываю цель на 3 минуты":
                     "нет безопасной позиции для заклинания");
@@ -655,7 +766,7 @@ internal sealed class Travel(bool offline)
                 Job.Trainer=>"к учителю класса",
                 _=>"путь к квестодателю"
             },current.Quest,current.Id,step,JumpExit:current.Job==Job.Hunt?null:active.Landing(s,step.Value))
-                {HuntApproach=current.Job==Job.Hunt && s.CarefulHunt};
+                {HuntApproach=current.Job==Job.Hunt};
         }
         if(issue==LocalSpace.Reroute) return Reroute(s,current);
         if(active.LastStep is Point bad) detours.Add((bad,s.Time+45));
@@ -663,7 +774,7 @@ internal sealed class Travel(bool offline)
         if(active.LastStep==null || failure is {} priorFailure &&
             Matches(current,priorFailure.goal) && priorFailure.at.Distance(s.Pos)<4)
         {
-            blocked[current.Key]=s.Time+18;
+            Defer(current.Key,s.Time+18,"перестроение · "+issue);
             Focus=null;
             failure=null;
         }
@@ -701,7 +812,8 @@ internal sealed class Travel(bool offline)
         if(!sidesteps.Repeated(current,s.Pos,s.Time)) return Waiting(s,LocalSpace.Reroute);
         if(TryDetour(s,current))
             return Waiting(s,"проверяю обход к местной цели с другой стороны");
-        Defer(current.Key,s.Time+45);
+        Defer(current.Key,s.Time+(current.Job==Job.HandIn?FieldProgress.DeliveryRetry:45),
+            "обходы возвращают в ту же точку");
         return Waiting(s,"обходы возвращают в ту же точку · меняю цель");
     }
 

@@ -15,7 +15,8 @@ internal static class FieldKitchenSafety
         dish.Item>0 && dish.Index>0 && dish.Owned>=0 && dish.Owned<Portions &&
         dish.Needs is {Length:>0 and <=8} needs && needs.Length==dish.Materials.Length &&
         dish.Materials.SequenceEqual(needs.Select(m=>m.Item)) && dish.Materials.Distinct().Count()==needs.Length &&
-        needs.All(m=>m.Item>0 && m.Required is >0 and <=20 && m.Owned>=0 && !s.Work.Any(w=>w.Item==m.Item)) &&
+        needs.All(m=>m.Item>0 && m.Required is >0 and <=20 && m.Owned>=0 && !s.Work.Any(w=>w.Item==m.Item) &&
+            !(s.Camp?.Professions?.Committed?.GetValueOrDefault(m.Item)>0)) &&
         s.Work.All(w=>w.Item!=dish.Item);
 
     private static bool Supplied(Snapshot s,Dish d)=>Usable(s,d) &&

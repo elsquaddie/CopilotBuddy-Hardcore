@@ -24,6 +24,16 @@ internal static class CombatResponseTests
     private static void Denials()
     {
         foreach(bool healing in new[]{false,true})
+        foreach(var effect in new[]{"face","target","held","stale"})
+        {
+            var d=Auto();
+            var s=Fight() with {Hp=healing?52:94};
+            var first=d.Step(s);
+            var retry=Next(s,.12,first,effect);
+            var after=Next(retry,.12,d.Step(retry),effect);
+            Check(d.Step(after).Spell==first.Spell,$"{effect} was counted as a failed {first.Op}");
+        }
+        foreach(bool healing in new[]{false,true})
         {
             var d=Auto();
             var s=Fight() with {Hp=healing?52:94};
@@ -241,7 +251,9 @@ internal static class CombatResponseTests
             Check(action.Op==Op.CancelCast && action.Spell==spell && FieldSafety.Allowed(busy,action),
                 "recognized non-combat cast blocks first response "+spell);
             var blind=Auto().Defend(busy);
-            Check(blind==action && FieldSafety.DefenseAllowed(busy,blind),"restricted cancellation "+spell);
+            // Independent directors allocate different arrays for identical life events.
+            Check(System.Text.Json.JsonSerializer.Serialize(blind)==System.Text.Json.JsonSerializer.Serialize(action) &&
+                FieldSafety.DefenseAllowed(busy,blind),"restricted cancellation "+spell);
             var healed=Next(busy) with {Vitals=s.Vitals! with {CastingId=Touch.Rank}};
             Check(!FieldSafety.Allowed(healed,action) && !FieldSafety.DefenseAllowed(healed,action) &&
                 !ExecutionLane.Current(busy,healed,new(busy.Seq,action with {TelemetryDefense=true},1)),

@@ -1,11 +1,12 @@
-// Confirm crafting by product count. Readiness handles eating in every location.
+// Require an ingredient debit and product gain. Readiness handles eating.
 internal sealed class Kitchen
 {
     private bool checkedBook,failed;
     internal void FireDeclined()=>failed=true;
     internal bool Reviewed=>checkedBook || failed;
     internal bool Working=>product!=0 || fireUntil>0 || openUntil>0 && !checkedBook;
-    private int crafted,product,previous;
+    private int crafted,product;
+    private Snapshot? ingredients;
     private double openUntil,expectUntil,settle,fireUntil;
 
     public void Sent(Snapshot s,Receipt r)
@@ -40,11 +41,12 @@ internal sealed class Kitchen
         }
         if(product!=0)
         {
-            var added=k.Dishes.FirstOrDefault(d=>d.Item==product)?.Owned>previous;
+            bool added=ingredients!=null && TradeEvidence.Crafted(ingredients,s,product);
             if(!added && s.Time<expectUntil) return new(Op.Wait,"проверяю приготовленную порцию");
             if(!added) failed=true;
             else crafted++;
             product=0;
+            ingredients=null;
         }
         if(!checkedBook && !k.Open && openUntil>0)
         {
@@ -65,7 +67,7 @@ internal sealed class Kitchen
                 .ThenBy(d=>d.Materials.Length).FirstOrDefault();
             if(!failed && dish!=null && crafted<FieldKitchenSafety.Portions && FieldKitchenSafety.Warm(s,k))
             {
-                previous=dish.Owned;
+                ingredients=s;
                 return new(Op.Cook,dish.Bonus?"приготовить еду с бонусом":"повысить кулинарию",Item:dish.Item);
             }
             return new(Op.CloseKitchen,"закрыть свою книгу кулинарии");

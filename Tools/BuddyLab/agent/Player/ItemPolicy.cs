@@ -9,6 +9,10 @@ internal sealed record BagItem(Junk Stack,bool Evaluated=false,bool Quest=false,
 
 internal static class ItemPolicy
 {
+    internal static bool IsEquipment(Snapshot s,int id)=>s.Bag?.Equipped?.Contains(id)==true ||
+        s.Bag?.Weapon==id || s.Bag?.Chest==id || s.Camp?.Professions?.Tools?.Contains(id)==true ||
+        s.Camp?.Professions?.Equipment?.Contains(id)==true;
+
     private static bool Located(BagItem[] items,Junk stack)
     {
         if(stack is not {Guid:>0,Item:>0,Bag:>=0 and <=4,Slot:>0,Count:>0}) return false;
@@ -39,11 +43,13 @@ internal static class ItemPolicy
         return best;
     }
 
-    private static string? Keep(Snapshot s,BagItem[] items,int id)
+    private static string? Keep(Snapshot s,BagItem[] items,Junk sale,TradeReserve? reserve)
     {
-        if(s.Work?.Any(w=>w.Item==id)==true) return "quest";
-        if(s.Camp?.Ingredients?.Contains(id)==true) return "reagent";
-        if(s.Bag?.Equipped?.Contains(id)==true || s.Bag?.Weapon==id || s.Bag?.Chest==id) return "equipped";
+        int id=sale.Item;
+        if(s.WorkItem(id) || s.Camp?.Professions?.Committed?.GetValueOrDefault(id)>0) return "quest";
+        if((s.Camp?.Ingredients?.Contains(id)==true || reserve?.Covers(id)==true) &&
+            reserve?.Surplus(s,sale)!=true) return "reagent";
+        if(IsEquipment(s,id)) return "equipped";
         if(s.Bag?.Wear?.Item==id) return "upgrade";
         if(id==6948 || WaterPack.Standard(id) || s.Bag?.Drink==id || s.Bag?.Food==id ||
             s.Camp?.Kitchen?.Food==id || s.Camp?.Pouch?.Item==id) return "reserve";
@@ -60,11 +66,11 @@ internal static class ItemPolicy
         return null;
     }
 
-    public static string? Reject(Snapshot s,BagItem[] items,Junk sale)
+    public static string? Reject(Snapshot s,BagItem[] items,Junk sale,TradeReserve? reserve=null)
     {
         if(!Located(items,sale)) return "sale-changed";
         if(sale.Price<=0 || sale.Quality<0 || s.Bag==null) return "unknown";
-        if(Keep(s,items,sale.Item) is { } reason) return reason;
+        if(Keep(s,items,sale,reserve) is { } reason) return reason;
         var item=items.First(i=>i.Stack==sale);
         if(item.Special) return "special";
         return sale.Kind switch

@@ -112,6 +112,8 @@ if($Mode -eq 'Play'){
     if($LabClient -eq $ExternalClient){throw 'Choose exactly one client with -LabClient or -ExternalClient'}
     $gate=[IO.File]::Open((Join-Path $data 'restart.lock'),'OpenOrCreate','ReadWrite','None')
     try {
+        $releaseId=& "$PSScriptRoot/FieldRelease.ps1" -SourceOnly
+        Write-Host "BuddyLab · $releaseId · сборка проверена" -ForegroundColor Cyan
         $cancel=if(Test-Path -LiteralPath $cancelFile){[IO.File]::ReadAllText($cancelFile)}
         function Assert-PlayRequested {
             $now=if(Test-Path -LiteralPath $cancelFile){[IO.File]::ReadAllText($cancelFile)}
@@ -202,7 +204,10 @@ if($Mode -eq 'Play'){
                 Start-Sleep -Milliseconds 350
             } while($true)
             if($upgradeHero -and $snapshot.heroId -cne $upgradeHero){throw 'Character changed during observer upgrade'}
-            if((Get-FileHash -LiteralPath $active).Hash -eq (Get-FileHash -LiteralPath $adapter).Hash){break}
+            if((Get-FileHash -LiteralPath $active).Hash -eq (Get-FileHash -LiteralPath $adapter).Hash){
+                $null=& "$PSScriptRoot/FieldRelease.ps1" -Snapshot $snapshot -Observer
+                break
+            }
             # Only an explicit Play may replace the same idle observer. A running
             # controller never reaches this point. No forced close or retry.
             if(!$available.Count -or $upgradeHero -or !(Test-FieldShelter $snapshot) -or
@@ -411,6 +416,7 @@ if ($Mode -in 'Practice','Replay','Ravine','Learn'){
 if ($Mode -in 'Stage','Open','Observe'){
     if(Get-Process -Name CopilotBuddy -ErrorAction SilentlyContinue){throw 'Another CopilotBuddy is running'}
     if($Mode -eq 'Stage'){
+        $null=& "$PSScriptRoot/FieldRelease.ps1" -SourceOnly
         & (Join-Path $PSScriptRoot 'Install-FieldUpdate.ps1')
         foreach($folder in 'Bots','Settings','Logs','Plugins','Routines','temp','local','roaming'){
             New-Item -Path (Join-Path $work $folder) -ItemType Directory -Force | Out-Null
@@ -436,7 +442,8 @@ if ($Mode -in 'Stage','Open','Observe'){
         }
         Copy-Item -LiteralPath $adapter -Destination (Join-Path $work 'Bots') -Force
         Set-Content -LiteralPath (Join-Path $work terrain.txt) -Value $env:BUDDYLAB_MAPS -Encoding utf8
-        Write-Output "Staged $work"
+        $stagedId=& "$PSScriptRoot/FieldRelease.ps1"
+        Write-Output "Staged $work ($stagedId)"
         return
     }
     $exePath=if($LabClient){'clients\wow335a\Wow.exe'}else{'..\..\Wow.exe'}
@@ -562,7 +569,8 @@ if($Mode -eq 'F31'){
             $background=if($live.answer.Capture.State -eq 'minimized'){' WoW свёрнут, работают данные клиента.'}
                 elseif($live.answer.Capture.State -eq 'telemetry'){' Данные клиента подтверждены, захват изображения восстанавливается.'}
                 else{''}
-            Write-Output "BuddyLab active ($($live.endpoint)).$background E3 $($live.answer.Advice.Tactics), E4 $($live.answer.Advice.PaceSamples). $($live.answer.Action.Reason)"
+            $runningId=& "$PSScriptRoot/FieldRelease.ps1" -Snapshot $live -ExpectedSession $row.session
+            Write-Output "BuddyLab active ($($live.endpoint)) · $runningId · оба модуля подтверждены.$background E3 $($live.answer.Advice.Tactics), E4 $($live.answer.Advice.PaceSamples). $($live.answer.Action.Reason)"
             return
         }
     } while([DateTimeOffset]::UtcNow -lt $deadline)

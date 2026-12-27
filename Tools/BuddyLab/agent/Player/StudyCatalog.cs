@@ -9,7 +9,7 @@ internal static class StudyCatalog
         [164]=2020,[165]=2155,[171]=2275,[182]=2372,[186]=2581,[197]=3911,
         [202]=4039,[333]=7414,[393]=8615,[755]=25245,[773]=45375
     };
-    public static bool Primary(int skill)=>primary.ContainsKey(skill);
+    public static bool Primary(int skill)=>ProfessionFrame.IsPrimary(skill);
 
     internal sealed record Course(int Token,int Level,int Price,int Trade,int[] Requires)
     {
@@ -25,7 +25,8 @@ internal static class StudyCatalog
     {
         var book=spells.ToHashSet();
         return courses.Where(c=>c.Available(level,book) && (c.Trade==0 || !skills.Contains(c.Trade)))
-            .Select((c,i)=>new Lesson(i+1,c.Token,c.Trade==0?$"Урок {c.Token}":$"Профессия {c.Trade}",c.Price,c.Trade))
+            .Select((c,i)=>new Lesson(i+1,c.Token,c.Trade==0?$"Урок {c.Token}":$"Профессия {c.Trade}",c.Price,c.Trade)
+                {TeachingSpell=c.Token,TeachingLevel=c.Level})
             .ToArray();
     }
 
@@ -78,7 +79,8 @@ internal static partial class WorldCompiler
                 throw new InvalidDataException($"Conflicting training facts for {token}");
             result[token]=course;
         }
-        if(trades.Keys.Except(result.Keys).Any() || !result.Values.Any(c=>c.Trade==0))
+        if(trades.Keys.Except(result.Keys).Any() || !result.Values.Any(c=>c.Trade==0) ||
+            !trades.Values.Where(x=>!Secondary.Trades.ContainsKey(x)).ToHashSet().SetEquals(ProfessionFrame.MainSkills))
             throw new InvalidDataException("Missing apprentice or druid training data");
         return result.Values.OrderBy(c=>c.Level).ThenBy(c=>c.Token).ToArray();
     }

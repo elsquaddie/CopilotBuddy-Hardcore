@@ -5,7 +5,7 @@ internal sealed class LocalServicePlan
     internal const string RoutePrefix="local-service/";
     private sealed record Request(LocalSite Site,ActionPlan Action,long Seq,double Sent,int Coins);
     private readonly LocalSite[] sites;
-    private readonly HashSet<int> uncertainSkills=[];
+    private Request? unresolved;
     private Request? pending;
     private Request? dropped;
     private LocalSite? opened;
@@ -50,6 +50,12 @@ internal sealed class LocalServicePlan
     {
         if(!double.IsFinite(s.Time)) return;
         var frame=s.Local is {Nodes:not null,Skills:not null,Npcs:not null} state?state:null;
+        if(unresolved is {} prior && frame!=null && s.Seq>prior.Seq && s.Time>=prior.Sent &&
+            prior.Site.Map==s.Map && prior.Site.City==frame.City && !s.Dead && !s.LinkRecovering && Paid(prior,frame))
+        {
+            unresolved=null;
+            ConfirmedSkills++;
+        }
         if(frame==null || destination is {} towards && !towards.Near(s.Map,s.Zone,s.Pos,frame.City))
         {
             destination=null;
@@ -98,8 +104,7 @@ internal sealed class LocalServicePlan
                     owner=act.Id;
                     pending=null;
                     return;
-                case Op.StudySkill when act.Course is { } course && frame.Skills.Contains(course.Skill) &&
-                    frame.Coins==request.Coins-course.Cost:
+                case Op.StudySkill when Paid(request,frame):
                     ConfirmedSkills++;
                     pending=null;
                     return;
@@ -113,15 +118,19 @@ internal sealed class LocalServicePlan
         if(pending!=null)
         {
             Unconfirmed++;
-            if(act.Course is { } missing) uncertainSkills.Add(missing.Skill);
+            if(act.Course!=null) unresolved=request;
         }
         travel.Defer(request.Site.Key,s.Time+30);
         if(act.Op==Op.LeaveMaster) retryClose=s.Time+3;
         pending=null;
     }
 
+    private static bool Paid(Request request,LocalFrame frame)=>request.Action.Course is {} course &&
+        frame.Skills.Contains(course.Skill) && frame.Coins==request.Coins-course.Cost;
+
     private bool Missing(Snapshot s,LocalFrame state,LocalCourse c)=>
-        s.Level>=c.Level && !state.Skills.Contains(c.Skill) && !uncertainSkills.Contains(c.Skill);
+        unresolved==null && s.Level>=c.Level && !state.Skills.Contains(c.Skill) &&
+        !ProfessionFrame.IsPrimary(c.Skill) && !Secondary.Trades.ContainsKey(c.Skill);
 
     private static bool Affordable(LocalFrame state,LocalCourse offer)=>
         offer.Cost>=0 && state.Reserve>=0 && (long)offer.Cost+state.Reserve<=state.Coins;
@@ -131,7 +140,7 @@ internal sealed class LocalServicePlan
         // A discount is safe, while a changed type, raised price or duplicate
         // listing calls for a fresh review. Never trust an old menu index.
         return npc.Lessons.Where(offer=>Affordable(state,offer) && Missing(s,state,offer) &&
-                npc.Lessons.Count(row=>row.Skill==offer.Skill)==1 &&
+                TrainerMenu.Weapon(state,npc,offer) &&
                 provider.Lessons.Any(c=>c.Spell==offer.Spell && c.Skill==offer.Skill &&
                     c.Level==offer.Level && c.Cost>=offer.Cost))
             .OrderBy(c=>c.Cost).ThenBy(c=>c.Skill).FirstOrDefault();

@@ -1,58 +1,48 @@
-using System.Text.Json;
-
 // A quest outlives its path, its current mob and temporary trips to a vendor.
-internal sealed class QuestAgenda
+internal sealed partial class QuestAgenda
 {
-    private sealed record Delay(int Quest,string Reason,long Until,bool Ready,bool RouteOnly=false);
-    private sealed record Saved(int Version,int Quest,Delay[] Delays,Stage Phase,int Remaining);
     private Stage confirmed;
     private int remaining=-1;
     private readonly HashSet<int> withdrawn=[];
     internal int[] Withdrawn=>withdrawn.Order().ToArray();
     private HashSet<int>? observed;
+    internal const int MissingSeconds=12;
+    internal static bool FreshJournal(Snapshot s)=>s.Journal!=null && s.Completed!=null &&
+        !s.LinkRecovering && !s.Blocked && !s.Dead && !FieldProgress.Dropped(s);
 
     // Only complete journal snapshots are authoritative. A missing quest may
     // be a manual abandonment or a delayed reward; neither permits reacquiring
     // it. A later journal entry or reward corrects the provisional exclusion.
     internal void Reconcile(Snapshot s,int[] prior)
     {
-        if(s.Journal==null || s.Completed==null) return;
+        if(!FreshJournal(s)) return;
         observed??=prior.Where(q=>q>0).ToHashSet();
         foreach(int q in observed)
-            if(s.Status(q)==Stage.Absent) withdrawn.Add(q);
+            if(s.Status(q)==Stage.Absent)
+            {
+                withdrawn.Add(q);
+                progress?.Withdraw(q);
+            }
         withdrawn.RemoveWhere(q=>s.Status(q)!=Stage.Absent);
         observed.Clear();
-        foreach(var entry in s.Journal) observed.Add(entry.Id);
+        foreach(var entry in s.Journal!) observed.Add(entry.Id);
         if(Primary>0 && withdrawn.Contains(Primary)) Change(0,"задание исчезло из журнала без подтверждения награды");
     }
     internal bool Removed(int id)=>withdrawn.Contains(id);
-    private readonly Dictionary<int,(double until,string reason,bool ready,bool routeOnly)> deferred=[];
-    private readonly Dictionary<int,int> guardedSearch=[];
+    internal Deferrals Delays {get;}=new();
     internal const int GuardRetry=300;
     internal void DelayGather(Snapshot s,string why)
     {
         if(Primary==0 || Deliver) return;
-        guardedSearch[Primary]=s.Level;
-        Defer(s,why,GuardRetry,routeOnly:true);
+        Pause(s,Primary,why,GuardRetry,false,true,ReopenOn.SafeGather);
     }
-
-    private bool SearchOpened(Snapshot s,int quest)
-    {
-        if(!guardedSearch.TryGetValue(quest,out int level)) return false;
-        return s.Level>level || s.Resources?.Any(n=>n.Id!=0 && !n.Cache && s.Wants(quest,n.Entry,true) &&
-            s.Pos.Distance(n.Pos)<=40 && !s.Units.Any(u=>u.Hostile && !u.Dead &&
-                Math.Min(u.Pos.Flat(n.Pos),s.Ahead(u).Flat(n.Pos))<Passage.Buffer(u)))==true;
-    }
-    private readonly string? file;
-    private Delay[]? restore;
     private double? missing,unsupported;
-    private double retryWrite;
     private bool dirty;
     private string reason="выбор задания";
     public int Primary {get;private set;}
     public bool Deliver {get;private set;}
     internal bool ReturningForReward {get;private set;}
-    public bool Checking=>missing.HasValue || unsupported.HasValue;
+    public bool Checking=>restore!=null || missing.HasValue || unsupported.HasValue;
     private readonly Dictionary<int,int> levelWork=[];
     internal bool Leveling=>levelWork.Count!=0;
     internal int NextLevel=>levelWork.Values.DefaultIfEmpty().Min();
@@ -68,13 +58,16 @@ internal sealed class QuestAgenda
     private void PlanLevels(Snapshot s,QuestEligibility? rules)
     {
         levelWork.Clear();
-        if(!s.CarefulHunt || rules==null) return;
+        if(rules==null) return;
         foreach(var row in s.Journal!)
         {
             int id=row.Id;
-            if(row.Phase!=Stage.Active || s.CanTurnIn(id) || id==nominated ||
-                rules.Find(id) is not {Level:>0,Classes:0,TimeAllowed:0} rule ||
-                s.Level>=rule.Level+3 || rules.RejectWork(s,id)!=null) continue;
+            if(row.Phase!=Stage.Active || s.CanTurnIn(id) ||
+                rules.Find(id) is not {Level:>0,TimeAllowed:0} rule) continue;
+            var rejected=rules.RejectWork(s,id);
+            if(rejected=="red") levelWork[id]=rule.Level-4;
+            else if(rejected!=null) continue;
+            if(!s.CarefulHunt || id==nominated || rule.Classes!=0 || s.Level>=rule.Level+3) continue;
             // The green-level preference is an opening policy. Keep earned
             // progress through level-ups, unloading and restart. Danger and
             // route cooldowns still apply.
@@ -93,76 +86,28 @@ internal sealed class QuestAgenda
     internal void DelayGuarded(Snapshot s,int quest)
     {
         if(!s.CanTurnIn(quest)) return;
-        const string why="нет доступного охранника · повторная проверка сдачи через 45 с";
-        deferred[quest]=(s.Time+45,why,true,false);
-        dirty=true;
-        if(Primary==quest) Change(0,why);
+        Pause(s,quest,"нет доступного охранника · перепроверю сдачу",FieldProgress.DeliveryRetry,
+            true,false,ReopenOn.ReceiverAvailable);
     }
     public bool Cooling(int quest,double time)=>WaitingForLevel(quest) ||
-        deferred.TryGetValue(quest,out var pause) && pause.until>time;
-    internal bool CanFightHere(int quest,double time)=>
-        (!deferred.TryGetValue(quest,out var delay) || delay.until<=time || delay.routeOnly);
-
-    private int Earliest(Snapshot s)=>deferred.Where(p=>p.Value.until>s.Time &&
-        s.Status(p.Key) is Stage.Active or Stage.Ready).OrderBy(p=>p.Value.until).FirstOrDefault().Key;
-
-    internal double? NextRetry(Snapshot s)=>Earliest(s) is >0 and var id?deferred[id].until:null;
-    internal bool PendingDelivery(Snapshot s)=>deferred.Any(p=>p.Value.routeOnly && p.Value.ready &&
-        p.Value.until>s.Time && s.CanTurnIn(p.Key));
+        Delays.Held(quest,time,true)!=null || Delays.Held(quest,time,false)!=null;
+    internal bool WorkOpen(Snapshot s,int quest)=>!WaitingForLevel(quest) && s.Status(quest)==Stage.Active &&
+        Delays.Held(quest,s.Time,false)==null &&
+        (!s.CanTurnIn(quest) || Delays.Held(quest,s.Time,true)!=null);
+    internal bool DeliveryBlocked(Snapshot s,Goal goal)=>Delays.Scheduled.Any(d=>
+        d.Ready && d.Quest==goal.Quest && d.Until>s.Time && (!d.Specific || d.Key==goal.Key));
+    internal bool CanFightHere(int quest,double time)=>Delays.Held(quest,time,false)?.RouteOnly!=false;
+    internal Deferral? NextReview(Snapshot s)=>Delays.Scheduled.Where(d=>d.Suspend && d.Until>s.Time &&
+        s.Status(d.Quest) is Stage.Active or Stage.Ready).MinBy(d=>d.Until);
+    internal double? NextRetry(Snapshot s)=>NextReview(s)?.Until;
+    internal bool PendingDelivery(Snapshot s)=>Delays.Scheduled.Any(d=>d.Ready &&
+        d.RouteOnly && d.Until>s.Time && s.CanTurnIn(d.Quest));
 
     public ActionPlan? WaitForRetry(Snapshot s)
     {
-        if(!s.Calm || Primary!=0 || deferred.Count==0) return null;
-        int id=Earliest(s);
-        if(id==0) return null;
-        var left=Math.Ceiling(deferred[id].until-s.Time);
-        return new(s.Moving?Op.Halt:Op.Wait,$"повторная оценка через {left} с · {deferred[id].reason}",id);
-    }
-
-    public QuestAgenda(string? owner=null):this(owner is {Length:64} && owner.All(Uri.IsHexDigit)
-        ? new FileInfo(Path.Combine(Paths.Root,"datasets","agent","goals",owner+".json")) : null) { }
-    private bool simulated;
-    internal static QuestAgenda Isolated(FileInfo file)=>new(file){simulated=true};
-    private long Clock(double time)=>simulated?(long)time:DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-    private QuestAgenda(FileInfo? stateFile)
-    {
-        file=stateFile?.FullName;
-        if(file==null) return;
-        try
-        {
-            if(!File.Exists(file) || new FileInfo(file).Length is <=0 or >32768) return;
-            var state=JsonSerializer.Deserialize<Saved>(File.ReadAllBytes(file));
-            if(state is not {Version:1,Quest:>=0,Delays.Length:<=25}) return;
-            Primary=state.Quest;
-            confirmed=state.Phase;
-            remaining=state.Remaining;
-            restore=state.Delays;
-            reason="восстановлено, сверяю журнал";
-        }
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException)
-        {Console.Error.WriteLine("Quest state unavailable: "+e.GetType().Name);}
-    }
-
-    // Persist only transitions. A save never contains an instruction to start Auto.
-    public void Save(double time)
-    {
-        if(!dirty || file==null || time<retryWrite) return;
-        string temp=file+"."+Environment.ProcessId+".tmp";
-        try
-        {
-            long now=Clock(time);
-            var delays=deferred.Where(p=>p.Value.until>time)
-                .Select(p=>new Delay(p.Key,p.Value.reason,now+(long)Math.Ceiling(p.Value.until-time),p.Value.ready,p.Value.routeOnly)).ToArray();
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllBytes(temp,JsonSerializer.SerializeToUtf8Bytes(new Saved(1,Primary,delays,confirmed,remaining)));
-            File.Move(temp,file,true);
-            dirty=false;
-        }
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException)
-        {
-            retryWrite=time+10;
-            Console.Error.WriteLine("Quest state not saved: "+e.GetType().Name);
-        }
+        if(!s.Calm || Primary!=0 || NextReview(s) is not {} d) return null;
+        var left=Math.Ceiling(d.Until-s.Time);
+        return new(s.Moving?Op.Halt:Op.Wait,$"повторная оценка через {left} с · {d.Reason}",d.Quest);
     }
 
     private void Change(int next,string why)
@@ -179,41 +124,45 @@ internal sealed class QuestAgenda
     }
 
     internal RecoveryDecision? Recovery {get;set;}
-    private readonly HashSet<int> retryable=[];
-    internal bool Retryable(int id,double time)=>retryable.Contains(id) && !WaitingForLevel(id) && Cooling(id,time);
+    internal bool Retryable(int id,double time)=>!WaitingForLevel(id) &&
+        Delays.Held(id,time,false)?.Recoverable==true;
     internal bool Revisit(Snapshot s,int id,string why)
     {
         if(Primary!=0 || !Retryable(id,s.Time) || s.Status(id) is not (Stage.Active or Stage.Ready)) return false;
-        retryable.Remove(id);
-        deferred.Remove(id);
-        dirty=true;
+        Delays.Forget(Delays.Held(id,s.Time,false)!.Key);
         Commit(s,id,why);
         return Primary==id;
     }
     public void Defer(Snapshot s,string why,int seconds,bool recoverable=false,bool routeOnly=false)
     {
         if(Primary==0) return;
-        if(recoverable) retryable.Add(Primary); else retryable.Remove(Primary);
-        deferred[Primary]=(s.Time+seconds,why,s.CanTurnIn(Primary),routeOnly);
-        Change(0,why);
+        bool delivery=Deliver && s.CanTurnIn(Primary);
+        Pause(s,Primary,why,seconds,delivery,routeOnly,delivery ? ReopenOn.ReceiverAvailable :
+            routeOnly || recoverable ? ReopenOn.SourceAvailable : ReopenOn.JournalChange,recoverable);
+    }
+
+    private void Pause(Snapshot s,int id,string why,int seconds,bool delivery,bool routeOnly,
+        ReopenOn release,bool recoverable=false)
+    {
+        if(delivery) seconds=Math.Min(seconds,FieldProgress.DeliveryRetry);
+        var d=new Deferral(id,why,s.Time+seconds,delivery,routeOnly,Deferral.TaskKey(id,delivery),
+            delivery?DeferralScope.Delivery:DeferralScope.Work,release,Recoverable:recoverable,Level:s.Level);
+        Schedule(s,d);
+    }
+
+    internal void Schedule(Snapshot s,Deferral d)
+    {
+        map=s.Map;
+        Delays.Set(d with {WasOpen=d.Open(s)});
+        if(d.Suspend && Primary==d.Quest) Change(0,d.Reason);
     }
 
     public void Observe(Snapshot s,QuestEligibility? rules=null)
     {
+        RestoreIfReady(s);
+        if(restore!=null || !FreshJournal(s) || s.Work==null) return;
         PlanLevels(s,rules);
-        if(restore!=null)
-        {
-            long now=Clock(s.Time);
-            foreach(var d in restore)
-                if(d is {Quest:>0,Reason.Length:>0 and <=240} && d.Until>now)
-                    deferred[d.Quest]=(s.Time+Math.Min(180,d.Until-now),d.Reason,d.Ready,d.RouteOnly);
-            restore=null;
-        }
-        if(deferred.Count>0)
-            foreach(var id in deferred.Keys.Where(q=>deferred[q].until<=s.Time ||
-                s.Status(q) is Stage.Rewarded or Stage.Failed || !deferred[q].ready && s.CanTurnIn(q) ||
-                SearchOpened(s,q)).ToArray())
-            {deferred.Remove(id);guardedSearch.Remove(id);retryable.Remove(id);dirty=true;}
+        Delays.Observe(s);
         if(Primary==0) return;
         var phase=s.Status(Primary);
         if(phase==Stage.Rewarded){Change(0,"награда подтверждена");return;}
@@ -221,7 +170,7 @@ internal sealed class QuestAgenda
         if(phase is Stage.Absent or Stage.Unknown)
         {
             missing??=s.Time;
-            if(s.Time-missing>=12) Change(0,"задание исчезло без подтверждённой награды");
+            if(s.Time-missing>=MissingSeconds) Change(0,"задание исчезло без подтверждённой награды");
             return;
         }
         missing=null;
@@ -236,7 +185,8 @@ internal sealed class QuestAgenda
 
     private bool Refresh(Snapshot s)
     {
-        Deliver=s.CanTurnIn(Primary);
+        map=s.Map;
+        Deliver=s.CanTurnIn(Primary) && Delays.Held(Primary,s.Time,true)==null;
         int left=0;
         if(!Deliver)
         {
@@ -255,6 +205,16 @@ internal sealed class QuestAgenda
     {
         Commit(s,id,"к ожидающей награде");
         if(Deliver && Primary==id) ReturningForReward=true;
+    }
+    internal void BeginReturn(Snapshot s,Goal receiver)
+    {
+        int id=receiver.Quest;
+        if(!s.CanTurnIn(id) || DeliveryBlocked(s,receiver)) return;
+        // An independently verified contact may serve the same quest. Keep
+        // the original route closed, but no longer suspend the delivery.
+        foreach(var d in Delays.Scheduled)
+            if(d.Applies(id,true,s.Time)) Delays.Set(d with {Suspend=false});
+        BeginReturn(s,id);
     }
     internal void SwitchFromMap(Snapshot s,int id)
     {
@@ -282,8 +242,7 @@ internal sealed class QuestAgenda
         foreach(int id in quests)
             if(s.Status(id)==Stage.Active && !Cooling(id,s.Time))
             {
-                deferred[id]=(s.Time+30,why,false,true);
-                dirty=true;
+                Pause(s,id,why,30,false,true,ReopenOn.SourceAvailable);
                 reason=why;
             }
     }
@@ -308,8 +267,9 @@ internal sealed class QuestAgenda
 
     public void Commit(Snapshot s,int id,string why)
     {
-        if(Primary!=0 || id<=0 || Cooling(id,s.Time)) return;
-        if(!s.CanTurnIn(id) && !s.Work!.Any(t=>t.Quest==id && t.Current<t.Need && s.Status(id)==Stage.Active)) return;
+        if(restore!=null || Primary!=0 || id<=0 || WaitingForLevel(id)) return;
+        bool delivery=s.CanTurnIn(id) && Delays.Held(id,s.Time,true)==null;
+        if(!delivery && (!WorkOpen(s,id) || s.Work?.Any(t=>t.Quest==id && t.Current<t.Need)!=true)) return;
         Change(id,why);
         Refresh(s);
     }
@@ -324,7 +284,7 @@ internal sealed class QuestAgenda
             action.Quest!=Primary ? "задание сохранено · "+action.Reason : reason;
         if(Priority!=null) why+=" · "+Priority;
         return new(Primary,Primary>0?s.Status(Primary):Stage.Unknown,Primary==0?0:remaining,why,
-            deferred.Select(p=>new QuestDelay(p.Key,p.Value.reason,Math.Max(0,Math.Ceiling(p.Value.until-s.Time))))
+            Delays.Scheduled.Select(d=>new QuestDelay(d.Quest,d.Reason,Math.Max(0,Math.Ceiling(d.Until-s.Time))))
                 .Concat(levelWork.Select(p=>new QuestDelay(p.Key,$"охота до уровня {p.Value}",0)
                     {UntilLevel=p.Value})).ToArray(),Recovery);
     }
